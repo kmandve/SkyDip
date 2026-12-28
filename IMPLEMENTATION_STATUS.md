@@ -1,17 +1,31 @@
 # SkyDip development record
 
-**Source build for Apple silicon · 2026-12-28.** The app is installable from source. Default interaction is local. Keep experimental cloud profiles disabled for ordinary regression tests. See [first run](README.md#your-first-minute) and [recovery](docs/SkyDip-build.md#restore-or-remove).
+**Source build for Apple silicon · 2026-12-28.** The app is installable from source. Default interaction is local. Keep experimental cloud profiles disabled for ordinary regression tests. See [first run](README.md#your-first-minute) and [recovery](docs/SkyDip-build.md#restore-or-remove). Check the [desktop exercise](examples/skydip/controls.html) and [workbook example](docs/SkyDip-sheets.md) when resuming work.
 
 ## What ships
 
-1. **Isolation and control.** SkyDip has its own bundle identifier, preferences, Keychain namespace and runtime. Only the native executor can act. Cancellation invalidates queued work and stale replies. The Python service authenticates a private loopback session and exposes only reasoning and CSV comparison.
-2. **Speech and reasoning.** Apple speech, typed input, caption previews, push-to-talk, continuous listening and optional speech output run on the Mac. Native commands bypass inference. For other requests the app uses an on-device model or an explicitly selected experimental route. A structured proposal is gated by the original request, current foreground app and evidence. Model-proposed changes require review.
-3. **Execution.** The committed grammar, Accessibility checks, time-aligned pointer history, numbered disambiguation, window OCR and bounded sequences live in Swift. A comparison can collect two to five visible tab excerpts and start a single local inference while navigating back. Remembered selections and local CSV reconciliation handle larger inputs without a cloud loop. CSV export verifies a new copy.
+1. **Isolation and control.** SkyDip has its own bundle identifier, preferences, Keychain namespace and runtime. Only the native executor can act. Cancellation invalidates queued work and stale replies. The Python service authenticates a private loopback session and handles reasoning, CSV reconciliation and Excel workbook processing.
+2. **Speech and reasoning.** Apple speech, typed input, caption previews, push-to-talk, continuous listening and optional speech output run on the Mac. Native commands bypass inference. For other requests the app uses an on-device model or an explicitly selected experimental route. A structured proposal is gated by the original request, current foreground app and evidence. Model-proposed changes normally require review. Direct Control allows ordinary clicks and empty-field entries without a per-action prompt. Draft insertions and each cloud request still need review.
+3. **Execution.** The committed grammar, Accessibility checks, time-aligned pointer history, numbered disambiguation, window OCR and bounded sequences live in Swift. A comparison can collect two to five visible tab excerpts and start a single local inference while navigating back. Remembered selections and local CSV reconciliation handle larger inputs without a cloud loop. Both file tools verify new copies. See [window control and recovery](docs/SkyDip-control.md) and [workbook commands](docs/SkyDip-sheets.md).
 4. **Packaging and recovery.** The source installer builds the arm64 app, checks signatures and preserves the prior SkyDip build. Two rollback swaps restored both bundles byte for byte on the test Mac. The restored build passed service startup, invoice preview, correction, process restart and readback. The actual remove and restore scripts were also tested on a copy in a disposable home directory. The restored copy matched byte for byte and passed signature verification.
 
 The base is [MiniSkydive 6b1879a](https://github.com/MiG-NJU/MiniSkydive/commit/6b1879aba6bfd1e5c805eb148313190ae6629417). [MiniSkydive-Pro b768c6b](https://github.com/chensnathan/MiniSkydive-Pro/commit/b768c6b48c7cd6a88bd8a157d6db1817a735f7cb) informed the bounded timeline. These profiles share a Swift package and source tree. The SkyDip executable takes its own narrow execution path so running it cannot silently inherit upstream tools, provider credentials, capture settings or an existing backend registration.
 
-## Measurement record
+## Window control and workbook measurements
+
+A disposable test app displayed native AppKit controls and a local WKWebView. Each form trial set a Unicode string, pressed a specific button and checked a reply from the helper. The canvas had no separate button at the requested coordinates. Its script checked the trusted pointer events at the expected local position and changed the window title. There was no external site, microphone or account.
+
+| Release run at [9fcca9b](https://github.com/kmandve/SkyDip/commit/9fcca9b46d778a721d7fcbbd537ffc8e26f8e7aa) | Verified | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Native field and button | 30/30 | 34.14 ms | 54.94 ms |
+| WebKit field and button | 30/30 | 16.60 ms | 20.96 ms |
+| WebKit pointer click on canvas | 30/30 | 10.63 ms | 23.71 ms |
+
+These numbers include input queueing, target checks, Accessibility traversal for forms, native dispatch, verification and helper readback. They exclude the task controller, model, approval, speech, app startup and display refresh. Separate checks covered stale targets, protected fields, a Send button, a nonempty field, repeated action IDs and an inert control. The WebKit helper uses ephemeral page data.
+
+**Workbook processing.** The [local benchmark](scripts/benchmark_workbook.py) highlights 500 cells in a generated 10,000-cell file. It times the edit through reopening and verifying the output. Outside the timer an independent XML check verifies the exact highlights and all 1,000 unaffected formulas with cached values. On Linux x86-64 with Python 3.12, two warmups and 30 measured previews per version, the original editor took 275.99 ms median and 282.73 ms p95. Comparing the reopened XML trees directly and caching namespace lookups reduced them to 182.83 ms and 190.72 ms. A repeat after adding full-range conditions measured 184.57 ms median and 188.02 ms p95. This excludes local service transport, file pickers, disk access and spreadsheet recalculation. Separately, openpyxl read back 500 highlights and 100 unchanged formulas in each of two files generated with openpyxl and XlsxWriter.
+
+## Earlier release measurements
 
 Test machine reported Apple M5, 16 GiB, macOS 27.3.1, Xcode 27.3 and Swift 6.4.4. English synthetic audio came from the installed Samantha voice. There was no microphone capture, cloud inference, external messaging or paid inference. The packaged executable was built from the code at [952a73b](https://github.com/kmandve/SkyDip/commit/952a73bd9915402fcccd539c55cdd9a6b1b2601f). Its arm64 signature and installed runtime dependency checks passed. The native measurements below use different start and end events. Do not add percentiles from separate runs.
 
@@ -36,7 +50,7 @@ Test machine reported Apple M5, 16 GiB, macOS 27.3.1, Xcode 27.3 and Swift 6.4.4
 
 | Check | Baseline | SkyDip result |
 | --- | --- | --- |
-| Python, Linux x86-64 and Xvfb | 353 passed, 3 skipped | 476 passed, 3 skipped, 44 warnings in 52.73 s |
+| Python, Linux x86-64 and Xvfb | 353 passed, 3 skipped | 576 passed, 3 skipped, 44 warnings in 52.76 s |
 | Python, macOS arm64 | 349 passed, 7 skipped | 471 passed, 7 skipped, two warnings. The additional README example passed separately. |
 | Swift, macOS | 18 passed | 51 regular tests passed at e6b7f33. The three opt-in benchmarks are run separately. |
 | Long-task simulation | New harness | 120/120 passed, 30 seeds per case, zero network requests |
@@ -61,6 +75,7 @@ python3.12 -m venv .venv
 .venv/bin/python -m pip install --no-deps silero-vad
 .venv/bin/python -m pytest -q -rs --tb=short
 .venv/bin/python scripts/benchmark.py replay --suite release --seed 42 --trials 30
+.venv/bin/python scripts/benchmark_workbook.py
 (cd app && xcrun swift build && xcrun swift test)
 bash app/scripts/skydip-build.sh --install
 app="$HOME/Applications/SkyDip.app/Contents/MacOS/SkyDip"
@@ -73,10 +88,11 @@ app="$HOME/Applications/SkyDip.app/Contents/MacOS/SkyDip"
 (cd app && SKYDIP_SPEECH_TAB_BENCHMARK=30 xcrun swift test -c release --filter SkyDipSpeechBenchmark.speechToVerifiedTab)
 ```
 
-The model check needs a ready system model. The speech checks need an installed English transcription asset. The following additional test briefly activates a disposable helper window and sends it real Control-Tab events. Run only in an unlocked test session with existing Accessibility and event posting rights. Leave the keyboard and pointer alone until the test exits.
+The model check needs a ready system model. The speech checks need an installed English transcription asset. The following opt-in tests activate disposable helper windows. They post real keyboard and pointer events and write to synthetic fields. Run only in an unlocked test session with existing Accessibility and event posting rights. Leave the keyboard and pointer alone until the test exits.
 
 ```bash
 (cd app && SKYDIP_AX_TAB_BENCHMARK=30 xcrun swift test -c release --filter SkyDipAXTabTests)
+(cd app && SKYDIP_AX_FORM_BENCHMARK=30 xcrun swift test -c release --filter SkyDipAXFormTests)
 ```
 
 For Linux, use CPython 3.12 and the [desktop libraries from CI](.github/workflows/ci.yml), including Xvfb, Tk, xauth, xdotool and PortAudio. Install `mss` in the virtual environment and run `xvfb-run -a .venv/bin/python -m pytest -q -rs --tb=short`. Run Graphify locally with `graphify update .` and `graphify explain SkyDipInput`.
