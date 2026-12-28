@@ -2,7 +2,7 @@
 
 **Say “next tab.” Get the next tab.** SkyDip is a voice and keyboard assistant for Apple silicon Macs, built on [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive). It lives in a floating bar and the menu bar. English speech recognition, common commands and file comparisons run on the Mac. No subscription, API key or Codex session is required.
 
-On an M5 MacBook Pro with 16 GiB, **30 of 30** paced “next tab” replays changed the correct AppKit tab, with a **219 ms median** and **227 ms p95** from the last voiced sample to verified pixels. This test uses synthesized speech and an offscreen tab view. It excludes the microphone, external browser, Accessibility round trips and display refresh. [Read the measurements and reproduce them](IMPLEMENTATION_STATUS.md).
+On an M5 MacBook Pro with 16 GiB, **30 of 30** paced “next tab” replays changed the correct AppKit tab, with a **222 ms median** and **501 ms p95** from the last voiced sample to verified pixels. Twenty-eight finished within 275 ms. This test uses synthesized speech and an offscreen tab view. It excludes the microphone, external browser, Accessibility round trips and display refresh. [Read the measurements and reproduce them](IMPLEMENTATION_STATUS.md).
 
 ## Install from source
 
