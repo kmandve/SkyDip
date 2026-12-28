@@ -19,7 +19,10 @@ struct SkyDipPlanTests {
         #expect(choice.id == 1)
         let answer = try SkyDipChoice.decode(#"{"action":"answer","text":"Six rows"}"#)
         #expect(answer.text == "Six rows")
+        let quoted = try SkyDipChoice.decode(#"{"action":"answer","text":"Label: \"4:30\""}"#)
+        #expect(quoted.text == "Label: \"4:30\"")
         for data in [
+            #"{"action":"previous","action":"next"}"#, #"{"action":"choose","id":2,"\u0069d":3}"#,
             #"{"action":"choose","id":0}"#, #"{"action":"choose","id":81}"#,
             #"{"action":"choose","id":1,"x":15}"#, #"{"action":"choose","id":"1"}"#,
             #"{"action":"next","text":"send"}"#, #"{"action":"clarify","text":"  "}"#,

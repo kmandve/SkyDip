@@ -11,10 +11,25 @@ public struct SkyDipChoice: Codable, Equatable, Sendable {
     public let id: Int?
     public let text: String?
 
+    // The wire schema is flat. JSONDecoder and JSONSerialization may pick
+    // different occurrences of a repeated key, so also count the actual pairs.
+    private static func fieldCount(_ bytes: Data) -> Int {
+        var quoted = false, escaped = false
+        var fields = 0
+        for byte in bytes {
+            if escaped { escaped = false; continue }
+            if quoted && byte == 92 { escaped = true; continue } // backslash
+            if byte == 34 { quoted.toggle() } // quote
+            if !quoted && byte == 58 { fields += 1 }
+        }
+        return fields
+    }
+
     public static func decode(_ raw: String) throws -> Self {
         let data = Data(raw.utf8)
         guard data.count <= 8192,
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              fieldCount(data) == obj.count,
               let choice = try? JSONDecoder().decode(Self.self, from: data)
         else { throw SkyDipBlock.invalid }
         switch choice.action {
