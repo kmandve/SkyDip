@@ -40,3 +40,9 @@ swift --version
 ```
 
 For each milestone, record what changed, the exact test command, observed results, remaining failures and the next safe step. Keep identifying information, credentials and screen content out of this file.
+
+## SkyDip integration · 2026-12-28
+
+The public fork is now SkyDip. The upstream native baseline at `89dc1c7` built on macOS with all 18 Swift tests passing. SkyDip keeps the original entry points separate. Its own authenticated loopback service owns no desktop input and reads no legacy registration. The provider and workflow suites use synthetic inputs. Live billing and private desktop data remain outside these checks.
+
+Reproduce the portable checks with `.venv/bin/python -m pytest -q tests/test_skydip_*.py`. Next check the native executor against focused-window changes and cancellation on the Mac.

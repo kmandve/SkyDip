@@ -1,0 +1,178 @@
+"""One owned SkyDip backend per app. No legacy configuration or input executor."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import json
+import logging
+import os
+from pathlib import Path
+import secrets
+import sys
+from typing import Any
+
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+
+PROTOCOL = 1
+MAX_REQUEST = 14 * 1024**2
+MAX_TEXT = 12_000
+LEDGER = Path.home() / "Library/Application Support/SkyDip/usage.sqlite3"
+
+
+class Invalid(ValueError):
+    pass
+
+
+def _text(data: dict, key: str, limit: int) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value.strip() or len(value.encode()) > limit:
+        raise Invalid("Invalid field: " + key)
+    return value
+
+
+def _reconcile(data: dict) -> dict:
+    from .workflows import reconcile_csv, WorkflowError
+
+    exclude = data.get("exclude", [])
+    if not isinstance(exclude, list) or any(not isinstance(x, str) for x in exclude):
+        raise Invalid("Invalid exclusion list.")
+    month = data.get("month")
+    if month is not None and not isinstance(month, str):
+        raise Invalid("Invalid month.")
+    try:
+        return reconcile_csv(
+            _text(data, "invoices", 2 << 20), _text(data, "payments", 2 << 20),
+            as_of=_text(data, "as_of", 10), month=month or None, exclude=exclude,
+        )
+    except WorkflowError as e:
+        raise Invalid(str(e)[:180]) from None
+
+
+class Session:
+    """Only two capabilities. Disconnect discards the in-memory credential and job."""
+    def __init__(self, ledger: Path):
+        self.ledger = ledger
+        self.provider = None
+        self._profile = None
+
+    async def close(self):
+        if self.provider is not None:
+            await self.provider.aclose()
+            self.provider = self._profile = None
+
+    async def handle(self, method: str, data: dict) -> dict:
+        if method == "reconcile":
+            return await asyncio.to_thread(_reconcile, data)
+        if method != "reason":
+            raise Invalid("Unknown method.")
+        from .providers import Profile, Provider, ProviderError
+
+        options = data.get("profile")
+        if not isinstance(options, dict) or options.get("consent") is not True:
+            raise Invalid("Enable a verified free profile first.")
+        provider = _text(options, "provider", 16)
+        if provider not in ("vercel", "sail") or options.get("dedicated_free") is not True or options.get("auto_billing") is not False:
+            raise Invalid("Only a dedicated free account with billing disabled is allowed.")
+        if type(options.get("cycle_end")) is not int or data.get("confirmed") is not True:
+            raise Invalid("Confirm this request and the free credit period.")
+        prompt = _text(data, "prompt", MAX_TEXT)
+        images = ()
+        if "jpeg" in data:
+            if options.get("allow_images") is not True:
+                raise Invalid("Image sharing is off.")
+            try:
+                jpeg = base64.b64decode(_text(data, "jpeg", 2 << 20), validate=True)
+            except ValueError:
+                raise Invalid("Invalid image.") from None
+            if not jpeg.startswith(b"\xff\xd8") or not jpeg.endswith(b"\xff\xd9"):
+                raise Invalid("Expected a cropped JPEG.")
+            images = (jpeg,)
+        effort = data.get("effort")
+        if effort not in ("none", "low", "high"):
+            raise Invalid("Unknown effort.")
+        try:
+            if self._profile != options:
+                await self.close()
+                profile = Profile(provider=provider, account=_text(options, "account", 128),
+                                  api_key=_text(options, "api_key", 1024),
+                                  cycle_end=options["cycle_end"], free_usd=_text(options, "free_usd", 18),
+                                  enabled=True, dedicated_free=True, auto_billing=False,
+                                  allow_images=options.get("allow_images") is True,
+                                  sail_rates_verified=options.get("sail_rates_verified") is True)
+                self.provider = Provider(profile, self.ledger)
+                self._profile = options.copy()
+            high = effort == "high"
+            answer = await self.provider.complete(prompt, images=images, effort=effort,
+                                                  max_tokens=2048 if high else 256,
+                                                  timeout=18.0 if high else 6.0)
+            return {"answer": answer, "budget": self.provider.budget()}
+        except ProviderError as e:
+            raise Invalid(str(e)[:200]) from None
+
+
+async def connection(socket, token: str, port: int, ledger: Path):
+    session = Session(ledger)
+    active = None
+    try:
+        host = socket.request.headers.get("Host", "")
+        if host != f"127.0.0.1:{port}" or socket.request.path != "/v1/session":
+            return await socket.close(1008)
+        raw = await asyncio.wait_for(socket.recv(), 3)
+        if not isinstance(raw, str) or not raw.isascii() or not secrets.compare_digest(raw, token):
+            return await socket.close(1008)
+        await socket.send(json.dumps({"v": PROTOCOL, "ready": True, "drive": False}))
+        seen = set()
+
+        async def reply(request_id, method, payload):
+            try:
+                async with asyncio.timeout(24):
+                    result = await session.handle(method, payload)
+                message = {"id": request_id, "result": result}
+            except Invalid as e:
+                message = {"id": request_id, "error": str(e)}
+            except Exception:
+                # Never include request bodies, account identifiers or provider errors in logs.
+                message = {"id": request_id, "error": "Request failed. Check the inputs and free profile."}
+            await socket.send(json.dumps(message, ensure_ascii=False, allow_nan=False))
+
+        async for raw in socket:
+            request = json.loads(raw)
+            if not isinstance(request, dict) or request.get("v") != PROTOCOL:
+                return await socket.close(1008)
+            rid = request.get("id")
+            payload = request.get("payload")
+            if (not isinstance(rid, str) or not 1 <= len(rid) <= 64 or rid in seen
+                    or len(seen) >= 4096 or not isinstance(payload, dict)
+                    or (active is not None and not active.done())):
+                return await socket.close(1008)
+            seen.add(rid)
+            active = asyncio.create_task(reply(rid, request.get("method"), payload))
+    except (ConnectionClosed, TimeoutError, ValueError, TypeError, KeyError):
+        pass
+    finally:
+        if active:
+            active.cancel()
+            await asyncio.gather(active, return_exceptions=True)
+        await session.close()
+
+
+async def run():
+    os.umask(0o077)
+    logging.disable(logging.CRITICAL)
+    loop = asyncio.get_running_loop()
+    done = asyncio.Event()
+    # The private stdin pipe closes on quit or a parent crash.
+    loop.add_reader(sys.stdin.fileno(), done.set)
+    token = secrets.token_urlsafe(32)
+    async with serve(lambda ws: connection(ws, token, port, LEDGER),
+                     "127.0.0.1", 0, origins=[None], compression=None, max_size=MAX_REQUEST,
+                     max_queue=2, close_timeout=0.3, ping_interval=None) as server:
+        port = server.sockets[0].getsockname()[1]
+        print(json.dumps({"port": port, "token": token, "v": PROTOCOL}), flush=True)
+        await done.wait()
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

@@ -1,0 +1,357 @@
+"""Offline, synthetic provider contract and accounting checks."""
+
+import asyncio
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from decimal import Decimal as D
+
+import httpx
+import pytest
+
+from skydive_agent.skydip.ledger import Ledger
+from skydive_agent.skydip.providers import Profile, Provider, ProviderError, token_cost
+
+VERCEL = "deepseek/deepseek-v4.1-flash-1214"
+SAIL = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+VULTR = "deepseek-v4.1-flash-1214:free"
+IMAGE = b"\xff\xd8synthetic\xff\xd9"
+EXPIRY = int(time.time()) + 7200
+
+
+def profile(provider="vercel", **options):
+    p = Profile(provider=provider, account="dedicated-account", api_key="test-only-" + provider,
+                cycle_end=EXPIRY, free_usd="4.50", enabled=True, dedicated_free=True,
+                auto_billing=False, sail_rates_verified=True)
+    return replace(p, **options)
+
+
+def chunks(text="café", charge="0.0004", provider="particle", reason="stop"):
+    metadata = {"generationId": "gen_trial", "routing": {"finalProvider": provider},
+                "cost": "0.012"}
+    if charge is not None:
+        metadata["gatewayCost"] = charge
+    return [
+        {"id": "gen_trial", "choices": [{"delta": {"reasoning_content": "do not expose"}}]},
+        {"id": "gen_trial", "choices": [{"delta": {"content": text}}]},
+        {"id": "gen_trial", "choices": [{"delta": {"provider_metadata": {"gateway": metadata}},
+                                         "finish_reason": reason}]},
+        {"choices": [], "usage": {"cost": 2, "prompt_tokens": 1000, "completion_tokens": 200,
+                                  "prompt_tokens_details": {"cached_tokens": 100}}},
+    ]
+
+
+class Stream(httpx.AsyncByteStream):
+    def __init__(self, events, done=True, stall=False):
+        self.events = events
+        self.done = done
+        self.stall = stall
+
+    async def __aiter__(self):
+        yield b": heartbeat\r\n\r\n"
+        for event in self.events:
+            encoded = json.dumps(event, ensure_ascii=False).encode()
+            for byte in b"data: " + encoded + b"\r\n\r\n":
+                yield bytes([byte])
+        if self.stall:
+            await asyncio.sleep(60)
+        if self.done:
+            yield b"data: [DONE]\r\n\r\n"
+
+
+class Service:
+    def __init__(self, events=None, codes=(), done=True, stall=False):
+        self.events = chunks() if events is None else events
+        self.codes = list(codes)
+        self.done, self.stall = done, stall
+        self.posts = []
+        self.gets = []
+        self.endpoints = {"data": {
+            "id": VERCEL, "reasoning": {"supported_efforts": ["none", "low", "high"]},
+            "endpoints": [{"provider_name": "particle", "context_length": 1048576,
+                           "pricing": {"prompt": "0.00000005", "completion": "0.0000009",
+                                       "input_cache_read": "0.000000003", "image": "0"},
+                           "has_no_training": True, "status": 0, "tags": ["vision", "reasoning"]}]}}
+        self.catalog = {
+            "request_context_availability": {"http": {"status": "available"}},
+            "data": [{"id": VERCEL, "model_eligibility": {
+                "status": "eligible", "evaluated_runtime": "http"}}],
+        }
+        self.credits = {"balance": "4.50"}
+        self.sail = {"available": True, "balance_unavailable": False, "balance": 450}
+        self.vultr = {"data": [
+            {"id": VULTR, "requires_funding": False, "pricing": {"prompt": "0", "completion": "0"},
+             "rate_limits": {"text": {"requests_per_minute": 30, "concurrent_requests": 4}},
+             "reasoning": {"supported_efforts": ["low", "high"]}}
+        ]}
+
+    def client(self, path, p=None, **kw):
+        return Provider(p or profile(), path, transport=httpx.MockTransport(self), **kw)
+
+    async def __call__(self, request):
+        if request.method == "GET":
+            self.gets.append(request)
+            path = request.url.raw_path.decode()
+            return httpx.Response(200, json={
+                "/v1/models?include_availability": self.catalog,
+                f"/v1/models/{VERCEL}/endpoints": self.endpoints,
+                "/v1/credits": self.credits,
+                "/v2/usage/summary": self.sail,
+                "/v1/models?format=openrouter": self.vultr,
+                "/v1/generation?id=gen_trial": {"data": {
+                    "id": "gen_trial", "gateway_cost": 0.00013, "provider_name": "particle",
+                    "model": VERCEL, "is_byok": False}},
+            }[path])
+        self.posts.append(request)
+        assert request.url.path == "/v1/chat/completions"
+        if self.codes:
+            return httpx.Response(self.codes.pop(0), headers={"Retry-After": "0"})
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                              stream=Stream(self.events, done=self.done, stall=self.stall))
+
+
+def ask(client, **options):
+    async def run():
+        try:
+            return await client.complete("choose one", **options)
+        finally:
+            await client.aclose()
+    return asyncio.run(run())
+
+
+def test_vercel_split_unicode_trailing_usage_and_request_shape(tmp_path):
+    service = Service()
+    client = service.client(tmp_path / "db", profile(allow_images=True))
+    assert ask(client, images=(IMAGE, IMAGE), effort="none") == "café"
+    req, = service.posts
+    assert req.url.host == "ai-gateway.vercel.sh"
+    body = json.loads(req.content)
+    assert body["model"] == VERCEL and body["reasoning_effort"] == "none"
+    assert "reasoning" not in body and body["max_completion_tokens"] == 256
+    gateway = body["providerOptions"]["gateway"]
+    assert gateway["only"] == ["particle"] and gateway["has"] == ["vision"]
+    assert gateway["disallowPromptTraining"] is True
+    assert len(body["messages"][0]["content"]) == 3
+    assert client.budget() == {"confirmed": "0.0004", "estimated": "0", "pending": "0", "remaining": "4.4996"}
+    data = (tmp_path / "db").read_bytes()
+    assert all(x not in data for x in (b"dedicated-account", b"choose one", IMAGE, b"test-only"))
+
+
+@pytest.mark.parametrize("overrides", [
+    {"enabled": False}, {"dedicated_free": False}, {"auto_billing": True},
+    {"provider": "other"}, {"account": ""}, {"api_key": ""}, {"cycle_end": 123},
+    {"free_usd": "0"}, {"free_usd": "-1"}, {"free_usd": "nan"}, {"free_usd": "6.00"},
+    {"provider": "sail", "sail_rates_verified": False},
+])
+def test_disabled_by_default_and_reject_invalid_enrollment(tmp_path, overrides):
+    service = Service()
+    with pytest.raises(ProviderError):
+        service.client(tmp_path / "db", Profile())
+    with pytest.raises(ProviderError):
+        service.client(tmp_path / "db", profile(**overrides))
+    assert not service.gets
+
+
+@pytest.mark.parametrize("mutation", ["eligibility", "credit", "quota", "paid", "rate", "privacy", "fee"])
+def test_ambiguous_free_status_fails_closed(tmp_path, mutation):
+    service = Service()
+    endpoint = service.endpoints["data"]["endpoints"][0]
+    if mutation == "eligibility":
+        service.catalog["data"][0]["model_eligibility"]["status"] = "unknown"
+    elif mutation == "credit":
+        service.credits["balance"] = "0"
+    elif mutation == "paid":
+        service.credits["token_pass"] = {"remaining": "5"}
+    elif mutation == "quota":
+        service.catalog["request_context_availability"]["http"] = "unavailable"
+    elif mutation == "rate":
+        endpoint["pricing"]["prompt"] = "0.9"
+    elif mutation == "privacy":
+        endpoint["has_no_training"] = False
+    else:
+        endpoint["pricing"]["image"] = "0.1"
+    with pytest.raises(ProviderError):
+        ask(service.client(tmp_path / "db"))
+    assert service.posts == []
+
+
+@pytest.mark.parametrize("events,done", [
+    (chunks(reason="length"), True), (chunks(provider="other"), True),
+    (chunks(text=""), True), (chunks(), False), (chunks()[:2], False),
+    (chunks()[:2] + [{"error": "bad"}], True), (chunks() + chunks(), True),
+    ([{"choices": [{"delta": {"tool_calls": ["click"]}}]}], True),
+    ([{"choices": [{"delta": {"content": "ok"}}, {"delta": {}}]}], True),
+    (chunks()[:2] + [{"choices": [{}]}], True),
+])
+def test_invalid_or_incomplete_stream_never_returns(tmp_path, events, done):
+    service = Service(events, done=done)
+    with pytest.raises(ProviderError):
+        ask(service.client(tmp_path / "db"))
+    assert len(service.posts) == 1
+
+
+def test_sail_exact_cost_idempotency_and_balance(tmp_path):
+    assert token_cost(92000, 0, 8200) == D("0.010740")
+    assert token_cost(92000, 32476, 8200) == D("0.008012016")
+    service = Service(codes=[429])
+    client = service.client(tmp_path / "db", profile("sail", allow_images=True))
+    assert ask(client, images=(IMAGE,) * 6) == "café"
+    a, b = service.posts
+    assert a.url.host == "api.sailresearch.com"
+    assert a.headers["Idempotency-Key"] == b.headers["Idempotency-Key"]
+    assert a.content == b.content
+    body = json.loads(a.content)
+    assert body["model"] == SAIL and body["service_tier"] == "asap"
+    assert "providerOptions" not in body
+    budget = client.budget()
+    assert D(budget["estimated"]) == token_cost(1000, 100, 200)
+    assert D(budget["pending"]) > 0  # uncertain first attempt
+    assert D(budget["remaining"]) + D(budget["estimated"]) + D(budget["pending"]) == D("4.50")
+    service.sail["balance"] = 0.01
+    with pytest.raises(ProviderError):
+        ask(service.client(tmp_path / "new", profile("sail")))
+    assert len(service.posts) == 2
+
+
+def test_vultr_free_synthetic_only(tmp_path):
+    service = Service()
+    with pytest.raises(ProviderError):
+        ask(service.client(tmp_path / "db", profile("vultr")))
+    assert not service.gets
+    assert ask(service.client(tmp_path / "db", profile("vultr")), synthetic=True) == "café"
+    req, = service.posts
+    body = json.loads(req.content)
+    assert req.url.host == "api.vultrinference.com"
+    assert body["model"] == VULTR and body["max_tokens"] == 256
+    service.vultr["data"][0]["pricing"]["completion"] = "1"
+    with pytest.raises(ProviderError):
+        ask(service.client(tmp_path / "db", profile("vultr")), synthetic=True)
+    assert len(service.posts) == 1
+
+
+@pytest.mark.parametrize("codes", [[401], [402], [403], [400], [307], [429, 429], [500, 503]])
+def test_retry_limits(tmp_path, codes):
+    service = Service(codes=codes)
+    client = service.client(tmp_path / "db")
+    with pytest.raises(ProviderError):
+        ask(client)
+    assert len(service.posts) == len(codes)
+    assert D(client.budget()["pending"]) > 0
+
+
+def test_recover_late_charge_after_restart(tmp_path):
+    service = Service(events=chunks(charge=None))
+    client = service.client(tmp_path / "db")
+    assert ask(client) == "café"
+    assert D(client.budget()["pending"]) > 0
+
+    async def lookup():
+        restarted = service.client(tmp_path / "db")
+        try:
+            assert restarted.budget() == client.budget()
+            assert await restarted.reconcile() == 1
+            assert await restarted.reconcile() == 0
+            assert restarted.budget()["confirmed"] == "0.00013"
+            assert restarted.budget()["pending"] == "0"
+        finally:
+            await restarted.aclose()
+    asyncio.run(lookup())
+
+
+def test_deadline_keeps_unresolved_reservation(tmp_path):
+    service = Service(stall=True)
+    client = service.client(tmp_path / "db")
+    with pytest.raises(ProviderError):
+        ask(client, timeout=0.1)
+    assert len(service.posts) == 1
+    assert D(client.budget()["pending"]) > 0
+
+
+def test_concurrent_reservations_and_cycle_guard(tmp_path):
+    path = tmp_path / "ledger"
+    account = profile(free_usd=".01").validate()
+    one, two = Ledger(path, account), Ledger(path, account)
+
+    def claim(ledger):
+        try:
+            return ledger.reserve(D(".006"), D(".01"), seconds=5)
+        except ProviderError:
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        successes = [r for r in pool.map(claim, (one, two)) if r]
+    assert len(successes) == 1
+    assert Ledger(path, profile().validate()).budget()["remaining"] == "0.004"
+    with pytest.raises(ProviderError):
+        Ledger(path, replace(account, expires=EXPIRY + 1))
+    assert Ledger(path, profile("sail").validate()).budget()["pending"] == "0"
+    with pytest.raises(ProviderError):
+        two.settle(successes[0], D(".007"))
+    assert one.budget()["remaining"] == "0"
+
+
+def test_account_rotation_and_cap(tmp_path):
+    service = Service()
+    path = tmp_path / "db"
+    client = service.client(path, profile(account="other", api_key="second-only"), max_usd=".00001")
+    with pytest.raises(ProviderError):
+        ask(client)
+    assert not service.posts
+    assert all(r.headers["Authorization"] == "Bearer second-only" for r in service.gets)
+    assert ask(service.client(path)) == "café"
+    assert service.posts[0].headers["Authorization"] == "Bearer test-only-vercel"
+    assert client.budget()["confirmed"] == "0"
+
+
+@pytest.mark.parametrize("enabled,count", [(False, 1), (True, 7)])
+def test_image_privacy_and_attachment_cap(tmp_path, enabled, count):
+    service = Service()
+    with pytest.raises(ProviderError):
+        ask(service.client(tmp_path / "db", profile(allow_images=enabled)), images=(IMAGE,) * count)
+    assert not service.gets and not service.posts
+
+
+def test_lagging_balance_cannot_extend_approved_funds(tmp_path):
+    ledger = Ledger(tmp_path / "ledger", profile().validate())
+    attempt = ledger.reserve(D(".003"), D(".004"), seconds=12)
+    ledger.settle(attempt, D(".002"))
+    assert ledger.budget()["remaining"] == "0.002"
+    with pytest.raises(ProviderError):
+        ledger.reserve(D(".003"), D(".004"), seconds=12)
+
+
+def test_vultr_in_flight_and_rate_limits_survive_restart(tmp_path):
+    path = tmp_path / "db"
+    account = profile("vultr").validate()
+    ledger = Ledger(path, account)
+
+    def reserve(ledger):
+        return ledger.reserve(D(0), D(0), seconds=5)
+
+    in_flight = [reserve(ledger) for _ in range(4)]
+    with pytest.raises(ProviderError):
+        reserve(Ledger(path, account))
+    for attempt in in_flight:
+        ledger.settle(attempt, D(0))
+    for _ in range(26):
+        ledger.settle(reserve(ledger), D(0))
+    with pytest.raises(ProviderError):
+        reserve(Ledger(path, account))
+
+
+def test_cancelled_stream_never_retries_or_releases_balance(tmp_path):
+    service = Service(stall=True)
+    path = tmp_path / "db"
+    client = service.client(path)
+
+    async def run():
+        task = asyncio.create_task(client.complete("choose one"))
+        while not service.posts:
+            await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await client.aclose()
+    asyncio.run(run())
+    assert D(Ledger(path, profile().validate()).budget()["pending"]) > 0
+    assert len(service.posts) == 1
