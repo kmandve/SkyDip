@@ -79,6 +79,12 @@ struct SkyDipAXTransferTests {
         return AXIsProcessTrusted()
     }
 
+    /// SwiftPM runs the test without NSApplication.run(). Give AppKit a turn
+    /// to update NSWorkspace.frontmostApplication on each change of helper.
+    @MainActor private static func refreshWorkspace() {
+        CFRunLoopRunInMode(.defaultMode, 0.002, false)
+    }
+
     private final class Helper {
         let process = Process()
         let id = "io.github.kmandve.SkyDip.FieldFixture." + UUID().uuidString
@@ -103,11 +109,12 @@ struct SkyDipAXTransferTests {
             process.standardOutput = replies
         }
 
-        func launch(peer: Helper? = nil) async throws -> SkyDipTarget {
+        @MainActor func launch(peer: Helper? = nil) async throws -> SkyDipTarget {
             process.arguments = [label, value] + (peer.map { [String($0.process.processIdentifier), $0.id] } ?? [])
             try #require(SkyDipAXTransferTests.ready())
             try process.run()
             for _ in 0..<120 {
+                SkyDipAXTransferTests.refreshWorkspace()
                 if let target = current() { return target }
                 try await Task.sleep(for: .milliseconds(25))
             }
@@ -134,8 +141,10 @@ struct SkyDipAXTransferTests {
                 try requests.fileHandleForWriting.write(contentsOf: Data([command]))
                 let reader = replies.fileHandleForReading
                 var fd = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
-                guard poll(&fd, 1, 1000) == 1 else { return false }
-                return try reader.read(upToCount: 512) == Data(expected.utf8)
+                guard poll(&fd, 1, 1000) == 1, fd.revents & Int16(POLLIN) != 0 else { return false }
+                // read(upToCount:) can wait for more bytes or EOF, but the
+                // helper keeps the pipe open for the next short reply.
+                return reader.availableData == Data(expected.utf8)
             } catch { return false }
         }
     }
@@ -210,7 +219,10 @@ struct SkyDipAXTransferTests {
                 try await desk.runSteps(job, scope: desk.interaction, generation: input.generation, pid: origin.pid)
             }
             defer { task.cancel(); desk.resolve(false) }
-            for _ in 0..<250 where desk.review == nil { try await Task.sleep(for: .milliseconds(10)) }
+            for _ in 0..<250 where desk.review == nil {
+                Self.refreshWorkspace()
+                try await Task.sleep(for: .milliseconds(10))
+            }
             let review = try #require(desk.review)
             let old = stale ? source.value : destination.value
             let new = stale ? "Revised" : source.value
