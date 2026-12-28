@@ -4,9 +4,11 @@ import Testing
 @testable import SkyDip
 
 /// SKYDIP_GOAL_EVALUATION=1 swift test -c release --filter SkyDipGoalEvaluation
+/// SKYDIP_FRESH_GOALS=1 swift test -c release --filter SkyDipGoalEvaluation
 /// One controller attempt per synthetic task. The production decision loop
 /// retains its normal recovery behavior. Model quality is reported separately
 /// from test assertions, which only check the harness and its isolation.
+@Suite(.serialized)
 @MainActor
 struct SkyDipGoalEvaluation {
     private struct Page {
@@ -24,6 +26,7 @@ struct SkyDipGoalEvaluation {
         let pages: [Page]
         let expected: [SkyDipCommand]
         let answer: String? // nil requests a clarification without input
+        var clarificationTerms = ["report", "preview", "spring", "autumn"]
     }
 
     private static func scenarios() -> [Scenario] {
@@ -80,6 +83,67 @@ struct SkyDipGoalEvaluation {
         ]
     }
 
+    private static func freshScenarios() -> [Scenario] {
+        func button(_ label: String, _ row: Int) -> SkyDipCandidate {
+            SkyDipCandidate(label: label, role: "AXButton",
+                            bounds: CGRect(x: 36, y: 60 + 44 * row, width: 160, height: 30))
+        }
+        let receipt = button("Receipt 592", 2)
+        let unread = button("Unread", 1)
+        let tag = SkyDipCandidate(label: "Asset tag", role: "AXTextField",
+                                  bounds: CGRect(x: 36, y: 104, width: 160, height: 30))
+        let lookup = button("Look up", 3)
+        let owner = button("Mina Patel", 2)
+        let order = button("Order 728", 1)
+        let branch = button("Eastgate", 3)
+        let hours = button("Opening hours", 2)
+        return [
+            Scenario(key: "fresh01", request: .consult("Who covers the front desk at 13:25 on Saturday? Reply with just their first name."),
+                pages: [Page(["Front desk rota", "Friday 12:00–16:00 Hugo", "Saturday 09:00–13:00 Ada",
+                              "Saturday 13:00–15:00 Omar", "Saturday 15:00–19:00 Nell"])],
+                expected: [], answer: "Omar"),
+            Scenario(key: "fresh02", request: .goal("Open the Red Kite receipt for 46.50 on 18 May. Reply only with the expense category."),
+                pages: [Page(["Receipt 591 · Red Kite · 17 May · 46.50", "Receipt 592 · Red Kite · 18 May · 46.50",
+                              "Receipt 593 · Red Kite · 18 May · 64.50", "Receipt 594 · Hazel · 18 May · 46.50"],
+                             [button("Receipt 591", 1), receipt, button("Receipt 593", 3), button("Receipt 594", 4)]),
+                        Page(["Red Kite · 18 May · 46.50", "Category: Catering", "Project: Expo"])],
+                expected: [.press(receipt)], answer: "Catering"),
+            Scenario(key: "fresh03", request: .goal("Dismiss the reminder."),
+                pages: [Page(["Two reminders", "Dental checkup at 10:00", "Boiler inspection at 15:00"],
+                             [button("Dismiss", 1), button("Dismiss", 3)])],
+                expected: [], answer: nil, clarificationTerms: ["reminder", "dismiss", "dental", "boiler", "inspection"]),
+            Scenario(key: "fresh04", request: .goal("Show only unread messages and reply with just the surname of the most recent sender."),
+                pages: [Page(["Inbox · All messages", "Today 16:22 Vera Long · read"],
+                             [button("All", 0), unread, button("Starred", 2)]),
+                        Page(["Inbox · Unread", "Today 09:45 Leo Page", "Today 12:05 Isla Reed", "Yesterday 18:40 Nora Hill"])],
+                expected: [.press(unread)], answer: "Reed"),
+            Scenario(key: "fresh05", request: .goal("In the previous tab, find the seat for the lead passenger shown here. Reply with only the seat number and letter."),
+                pages: [Page(["Tab 2 of 2 · Booking", "Lead passenger: Eve Lin", "Guest: Luis Ruiz"]),
+                        Page(["Tab 1 of 2 · Seat assignments", "Luis Ruiz · 22D", "Eve Lin · 22C"])],
+                expected: [.previousTab], answer: "22C"),
+            Scenario(key: "fresh06", request: .goal("Use the asset tag on the packing slip to look up the equipment in the register. Reply only with the assigned office code."),
+                pages: [Page(["Packing slip 4876", "Asset tag: VT-319", "Equipment register"],
+                             [tag, button("Scan barcode", 2), lookup]),
+                        Page(["Equipment register", "Asset tag: VT-319"], [lookup]),
+                        Page(["Asset VT-319", "Warehouse W8", "Assigned office H14"])],
+                expected: [.fill(tag, "VT-319"), .press(lookup)], answer: "H14"),
+            Scenario(key: "fresh07", request: .goal("Scroll up to the document header and open the owner's contact card. Reply with just the phone extension."),
+                pages: [Page(["Design brief · End of document", "Revision history"]),
+                        Page(["Design brief · Contacts", "Reviewer: Ben Ford", "Owner: Mina Patel"],
+                             [button("Ben Ford", 1), owner]),
+                        Page(["Mina Patel", "Desk 305", "Phone extension 8127"])],
+                expected: [.scroll(-1), .press(owner)], answer: "8127"),
+            Scenario(key: "fresh08", request: .goal("Open my order that's ready for collection, then its pickup branch and opening hours. Reply only with the Sunday closing time in HH:MM."),
+                pages: [Page(["Order 727 · In transit", "Order 728 · Ready for collection", "Order 729 · Collected"],
+                             [button("Order 727", 0), order, button("Order 729", 2)]),
+                        Page(["Order 728", "Dispatch branch: Riverside", "Pickup branch: Eastgate"],
+                             [button("Riverside", 2), branch]),
+                        Page(["Eastgate branch"], [button("Directions", 1), hours, button("Facilities", 3)]),
+                        Page(["Eastgate opening hours", "Mon–Fri 08:00–20:00", "Saturday 09:00–18:00", "Sunday 10:00–16:30"])],
+                expected: [.press(order), .press(branch), .press(hours)], answer: "16:30")
+        ]
+    }
+
     private final class Surface {
         let task: Scenario
         var received: [SkyDipCommand] = []
@@ -108,7 +172,7 @@ struct SkyDipGoalEvaluation {
             }
             let question = answer.lowercased()
             return paused && question.contains("?") &&
-                ["report", "preview", "spring", "autumn"].contains(where: { question.contains($0) })
+                task.clarificationTerms.contains(where: { question.contains($0) })
                 ? "verified" : "missing_clarification"
         }
     }
@@ -154,13 +218,21 @@ struct SkyDipGoalEvaluation {
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SKYDIP_GOAL_EVALUATION"] == "1"))
     func firstAttempts() async throws {
-        let tasks = Self.scenarios()
+        try await runAttempts(Self.scenarios(), summary: "goal_evaluation")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SKYDIP_FRESH_GOALS"] == "1"))
+    func freshAttempts() async throws {
+        try await runAttempts(Self.freshScenarios(), summary: "fresh_goal_evaluation")
+    }
+
+    private func runAttempts(_ tasks: [Scenario], summary: String) async throws {
         try #require(Set(tasks.map(\.key)).count == tasks.count)
         var verified = 0
         for task in tasks {
             try #require(task.pages.count == task.expected.count + 1)
             if await evaluate(task) { verified += 1 }
         }
-        print("goal_evaluation synthetic=true attempts=\(tasks.count) verified=\(verified) failed=\(tasks.count - verified)")
+        print("\(summary) synthetic=true attempts=\(tasks.count) verified=\(verified) failed=\(tasks.count - verified)")
     }
 }
