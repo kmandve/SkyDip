@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>SkyDip</string>
+	<key>CFBundleExecutable</key>
+	<string>SkyDip</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.kmandve.SkyDip</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>SkyDip</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.3.0</string>
+	<key>CFBundleVersion</key>
+	<string>2</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>SkyDip observes your screen so it can understand your visual context and verify actions.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>SkyDip listens to your voice so you can speak naturally and trigger desktop actions.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Transcribe your commands on this Mac with local speech recognition.</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>SkyDip uses Accessibility to click, type, and draw on macOS while stopping immediately when you take over.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Apache-2.0 License</string>
+</dict>
+</plist>

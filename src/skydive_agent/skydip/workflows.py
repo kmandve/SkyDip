@@ -79,11 +79,13 @@ class TaskState:
 
     def __init__(
         self, goal: str, *, constraints: dict | None = None, exclude: Iterable[str] = (),
-        max_steps: int = 128, timeout: float = 300, clock: Callable[[], float] = time.monotonic,
+        max_steps: int = 128, max_decisions: int = 12, timeout: float = 300,
+        clock: Callable[[], float] = time.monotonic,
     ):
-        if (type(max_steps) is not int or max_steps < 1 or type(timeout) not in (int, float)
+        if (type(max_steps) is not int or max_steps < 1 or type(max_decisions) is not int
+                or max_decisions < 0 or type(timeout) not in (int, float)
                 or not math.isfinite(timeout) or timeout <= 0):
-            raise WorkflowError("Provide positive task limits.")
+            raise WorkflowError("Invalid task limits.")
         self.goal = _text(goal)
         self.revision = 1
         self._constraints = _record({} if constraints is None else constraints)
@@ -91,6 +93,7 @@ class TaskState:
         self._steps: dict[str, _Step] = {}
         self._instructions: list[str] = []
         self._max_steps = max_steps
+        self._decisions_left = max_decisions
         self._clock = clock
         self._deadline = clock() + timeout
         self._state = "active"
@@ -108,6 +111,9 @@ class TaskState:
         self._check(revision)
         if self._pending is not None:
             raise WorkflowError("An independent decision is already pending.")
+        if not self._decisions_left:
+            raise WorkflowError("Decision limit reached. Check the remaining items.")
+        self._decisions_left -= 1
         decision = asyncio.ensure_future(decide())
         index = asyncio.create_task(asyncio.to_thread(read))
         pending = self._pending = asyncio.gather(index, decision)
@@ -200,7 +206,7 @@ class TaskState:
         self._step(command_id, revision, "dispatched").status = "unknown"
 
     def observe(self, command_id: str, actual: dict, *, revision: int) -> bool:
-        step = self._step(command_id, revision, "prepared", "dispatched", "unknown")
+        step = self._step(command_id, revision, "prepared", "dispatched")
         ok = _matches(step.expected, _record(actual))
         step.status = "verified" if ok else "failed"
         return ok
@@ -241,6 +247,7 @@ class TaskState:
             "instructions": list(self._instructions), "constraints": deepcopy(self._constraints),
             "exclude": sorted(self._excluded), "steps_remaining": self._max_steps - len(self._steps),
             "seconds_remaining": max(0, self._deadline - self._clock()),
+            "decisions_remaining": self._decisions_left,
             "steps": {
                 cid: {"operation": s.operation, "target": s.target, "revision": s.revision,
                       "expected": deepcopy(s.expected), "status": s.status}

@@ -1,0 +1,146 @@
+import AppKit
+import ApplicationServices
+import MiniSkydiveKit
+import ScreenCaptureKit
+import Vision
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
+
+struct Captured: @unchecked Sendable {
+    let image: CGImage
+    let source: SkyDipTarget
+    let capturedAt: TimeInterval
+    let windowID: CGWindowID
+
+    func labels() throws -> [String] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        request.recognitionLanguages = ["en-US"]
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).prefix(50).compactMap {
+            $0.topCandidates(1).first.map { String($0.string.prefix(100)) }
+        }
+    }
+}
+
+enum SkyVision {
+    static func isExcluded(_ id: String, exclusions: String) -> Bool {
+        let extra = exclusions.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        let blocked = ["password", "keychain", "authenticator", "terminal", "iterm", "warp", "bitwarden",
+                       "systempreferences", "strongbox", "chrome.remote", "wallet", "keepass"]
+        return id.isEmpty || id == Bundle.main.bundleIdentifier ||
+            extra.contains(id.lowercased()) || blocked.contains(where: id.lowercased().contains)
+    }
+
+    private static func read(_ node: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(node, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private static func frame(_ position: Any, _ size: Any) -> CGRect? {
+        guard CFGetTypeID(position as CFTypeRef) == AXValueGetTypeID(),
+              CFGetTypeID(size as CFTypeRef) == AXValueGetTypeID() else { return nil }
+        var origin = CGPoint.zero, dimensions = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { return nil }
+        return CGRect(origin: origin, size: dimensions)
+    }
+
+    static func inspect(_ target: SkyDipTarget, pointer: CGPoint, time: TimeInterval) throws -> SkyDipView {
+        let app = AXUIElementCreateApplication(target.pid)
+        AXUIElementSetMessagingTimeout(app, 0.065)
+        guard let element = read(app, kAXFocusedWindowAttribute),
+              CFGetTypeID(element) == AXUIElementGetTypeID() else { throw SkyDipBlock.changed }
+        if let focus = read(app, kAXFocusedUIElementAttribute), CFGetTypeID(focus) == AXUIElementGetTypeID() {
+            let focused = focus as! AXUIElement
+            if read(focused, kAXSubroleAttribute) as? String == "AXSecureTextField" ||
+                read(focused, "AXProtectedContent") as? Bool == true {
+                throw SkyError("Protected field. Screen reading is paused.")
+            }
+        }
+        let fields = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXPosition", "AXSize",
+                      "AXChildren", "AXHidden", "AXProtectedContent"] as CFArray
+        var queue = [element as! AXUIElement], found: [SkyDipCandidate] = []
+        var index = 0
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.15
+        let roles = ["AXRow", "AXCheckBox", "AXRadioButton", "AXTab", "AXButton", "AXLink"]
+        while index < queue.count && index < 350 && found.count < 80 {
+            try Task.checkCancellation()
+            guard ProcessInfo.processInfo.systemUptime < deadline else { break }
+            let node = queue[index]
+            index += 1
+            AXUIElementSetMessagingTimeout(node, 0.04)
+            var result: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(node, fields, [], &result) == .success,
+                  let values = result as? [Any], values.count == 9,
+                  let role = values[0] as? String, values[7] as? Bool != true else { continue }
+            if values[1] as? String == "AXSecureTextField" || values[8] as? Bool == true {
+                throw SkyError("Protected window. Choose a different window.")
+            }
+            if let nested = values[6] as? [AXUIElement], queue.count < 600 {
+                queue.append(contentsOf: nested.prefix(600 - queue.count))
+            }
+            guard roles.contains(role), let box = frame(values[4], values[5]), !box.isEmpty,
+                  target.bounds.contains(box.midpoint) else { continue }
+            let label = [values[2], values[3]].compactMap { $0 as? String }.first {
+                !$0.isEmpty && $0.count <= 100 && !$0.contains("\n")
+            }
+            if let label { found.append(.init(label: label, role: role, bounds: box)) }
+        }
+        return SkyDipView(target: target, candidates: found, pointer: pointer, time: time)
+    }
+
+    /// One foreground window only. No unfiltered display fallback or recording at idle.
+    static func capture(_ target: SkyDipTarget, maxEdge: Int = 1280) async throws -> Captured {
+        guard #available(macOS 14.0, *), CGPreflightScreenCaptureAccess() else {
+            throw SkyError("Window images need Screen Recording access on macOS 14 or later.")
+        }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        try Task.checkCancellation()
+        let matches = content.windows.filter {
+            $0.owningApplication?.processID == target.pid && $0.windowLayer == 0 &&
+            abs($0.frame.minX - target.bounds.minX) < 2 && abs($0.frame.minY - target.bounds.minY) < 2 &&
+            abs($0.frame.width - target.bounds.width) < 2 && abs($0.frame.height - target.bounds.height) < 2
+        }
+        guard matches.count == 1, let window = matches.first else { throw SkyDipBlock.changed }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let config = SCStreamConfiguration()
+        let size = ScreenCaptureEngine.scaledDimensions(width: Int(window.frame.width * 2),
+                                                       height: Int(window.frame.height * 2), maxEdge: maxEdge)
+        config.width = size.0
+        config.height = size.1
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        let time = ProcessInfo.processInfo.systemUptime
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        try Task.checkCancellation()
+        return Captured(image: image, source: target, capturedAt: time, windowID: window.windowID)
+    }
+
+    static func local(prompt: String, frame: Captured?) async throws -> String {
+        #if compiler(>=6.2) && canImport(FoundationModels)
+        if #available(macOS 26.0, *), SystemLanguageModel.default.availability == .available {
+            let session = LanguageModelSession(model: SystemLanguageModel.default)
+            let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: 384)
+            #if compiler(>=6.4)
+            if #available(macOS 27.0, *), let frame, SystemLanguageModel.default.capabilities.contains(.vision) {
+                let response = try await session.respond(options: options) {
+                    prompt
+                    Attachment(frame.image)
+                }
+                return response.content
+            }
+            #endif
+            return try await session.respond(to: prompt, options: options).content
+        }
+        #endif
+        throw SkyError("Enable Apple Intelligence or choose a verified free profile. Shortcuts still work.")
+    }
+}
+
+private extension CGRect {
+    var midpoint: CGPoint { CGPoint(x: midX, y: midY) }
+}

@@ -1,0 +1,218 @@
+import AppKit
+import SwiftUI
+import MiniSkydiveKit
+
+@main
+enum SkyDipApp {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        if CommandLine.arguments.contains("--benchmark") || CommandLine.arguments.contains("--self-test") {
+            Task { @MainActor in
+                do {
+                    if let i = CommandLine.arguments.firstIndex(of: "--benchmark") {
+                        try await SkyDipBench.run(trials: Int(CommandLine.arguments.dropFirst(i + 1).first ?? "30") ?? 0)
+                    } else {
+                        try await selfTest()
+                    }
+                    exit(0)
+                } catch {
+                    fputs("SkyDip test failed. \(error)\n", stderr)
+                    exit(1)
+                }
+            }
+            app.run()
+            return
+        }
+        let delegate = SkyDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    @MainActor static func selfTest() async throws {
+        let service = Service()
+        defer { service.stop() }
+        let files: JSONObject = [
+            "invoices": "invoice_id,due_date,amount\nA,2026-06-20,55\nB,2026-06-21,40\nC,2026-06-21,60",
+            "payments": "invoice_id,amount\nB,40\nA,10", "as_of": "2026-07-01", "month": "2026-06"
+        ]
+        var data = files
+        for pass in 0...2 {
+            if pass == 1 { data["exclude"] = ["A"] }
+            if pass == 2 { service.stop() }
+            let result = try await service.call("reconcile", data)
+            guard result["verified"] as? Bool == true,
+                  result["ids"] as? [String] == (pass == 0 ? ["A","C"] : ["C"]) else { throw SkyDipBlock.invalid }
+        }
+        print("SkyDip passed local service startup, CSV readback, correction and reconnect.")
+    }
+}
+
+final class FloatingPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let desk = Desk()
+    let bar = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 408, height: 120),
+                            styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
+    var options: NSWindow?
+    var highlighter: NSPanel?
+    var icon: NSStatusItem?
+    var monitors: [Any] = []
+    let hotkeys = GlobalHotkeyMonitor()
+    var settingsTab = 0
+    var lastPointer = CGPoint.zero
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        desk.showBar = { [weak self] in self?.openBar() }
+        desk.showSettings = { [weak self] in self?.settings(0) }
+        desk.showFiles = { [weak self] in self?.settings(2) }
+        desk.hideMarks = { [weak self] in self?.highlighter?.orderOut(nil) }
+        desk.mark = { [weak self] rect in self?.highlight(rect) }
+        desk.connect()
+        bar.isOpaque = false
+        bar.backgroundColor = .clear
+        bar.hasShadow = true
+        bar.isFloatingPanel = true
+        bar.hidesOnDeactivate = false
+        bar.isReleasedWhenClosed = false
+        bar.isMovableByWindowBackground = true
+        bar.level = .floating
+        bar.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        bar.sharingType = .none
+        let view = Companion(desk: desk, close: { [weak self] in self?.hideBar() },
+                             resize: { [weak self] height in
+            DispatchQueue.main.async { self?.resize(height) }
+        })
+        bar.contentView = NSHostingView(rootView: view)
+        place()
+        openBar()
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "SkyDip")
+        let menu = NSMenu()
+        for (text, action) in [("Show SkyDip", #selector(openBar)), ("Settings…", #selector(optionsMenu)),
+                               ("Compare invoices…", #selector(filesMenu)), ("Stop", #selector(halt)),
+                               ("Pause or resume", #selector(togglePrivacy)), ("Quit SkyDip", #selector(quit))] {
+            let entry = menu.addItem(withTitle: text, action: action, keyEquivalent: "")
+            entry.target = self
+        }
+        item.menu = menu
+        icon = item
+        installMonitors()
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+                     NSWorkspace.screensDidSleepNotification] {
+            workspace.addObserver(self, selector: #selector(lock), name: name, object: nil)
+        }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(lock),
+            name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(displayChange),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    func installMonitors() {
+        hotkeys.onEscapePressed = { [weak self] _ in self?.halt() }
+        hotkeys.onToggleFloatingBar = { [weak self] in
+            guard let self else { return }
+            if self.bar.isVisible { self.hideBar() } else { self.openBar() }
+        }
+        hotkeys.onToggleVoiceMute = { [weak self] in self?.openBar(); self?.desk.listen() }
+        hotkeys.onToggleDrawMode = { [weak self] in self?.togglePrivacy() }
+        // Use a dedicated chord set to avoid taking over the upstream app's shortcuts.
+        let keys: [GlobalHotkeyAction: UInt16] = [.toggleVoice: 9, .toggleBar: 1, .toggleDraw: 35]
+        let bindings = keys.compactMapValues { code -> GlobalShortcut? in
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: [.control, .option, .command], timestamp: 0, windowNumber: 0, context: nil,
+                characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: code)
+            else { return nil }
+            return GlobalShortcut(event: event)
+        }
+        hotkeys.start(shortcuts: bindings)
+        let types: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+                                          .scrollWheel, .leftMouseDragged, .mouseMoved]
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: types, handler: { [weak self] event in
+            guard let self, event.cgEvent?.getIntegerValueField(.eventSourceUserData) != MiniSkydiveConstants.syntheticEventTag
+            else { return }
+            if event.type == .mouseMoved {
+                if self.desk.review != nil { return }
+                let current = NSEvent.mouseLocation
+                let previous = self.lastPointer
+                self.lastPointer = current
+                if hypot(current.x - previous.x, current.y - previous.y) < 3 { return }
+            }
+            self.desk.physicalInput()
+        }) { monitors.append(monitor) }
+    }
+
+    func place() {
+        if let frame = NSScreen.main?.visibleFrame {
+            bar.setFrameOrigin(NSPoint(x: frame.midX - 204, y: frame.minY + 32))
+        }
+    }
+
+    func resize(_ height: CGFloat) {
+        guard height.isFinite, height > 20 else { return }
+        var f = bar.frame
+        f.size = NSSize(width: 408, height: ceil(height))
+        if let screen = bar.screen?.visibleFrame {
+            f.origin.y = max(screen.minY, min(f.minY, screen.maxY - f.height))
+        }
+        if bar.frame != f { bar.setFrame(f, display: true) }
+    }
+
+    func highlight(_ quartz: CGRect) {
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let rect = NSRect(x: quartz.minX, y: top - quartz.maxY, width: quartz.width, height: quartz.height)
+        let mark = NSPanel(contentRect: rect.insetBy(dx: -3, dy: -3), styleMask: [.borderless, .nonactivatingPanel],
+                           backing: .buffered, defer: false)
+        mark.isOpaque = false
+        mark.backgroundColor = .clear
+        mark.level = .floating
+        mark.ignoresMouseEvents = true
+        mark.hidesOnDeactivate = false
+        mark.contentView = NSHostingView(rootView: RoundedRectangle(cornerRadius: 6)
+            .strokeBorder(Color.orange, lineWidth: 3))
+        highlighter?.orderOut(nil)
+        highlighter = mark
+        mark.orderFrontRegardless()
+    }
+
+    func settings(_ tab: Int) {
+        guard desk.review == nil else { return }
+        desk.mute()
+        desk.stop("Choose a setting or return to your app.")
+        settingsTab = tab
+        if options == nil {
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 556, height: 538),
+                               styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            win.title = "SkyDip"
+            win.isReleasedWhenClosed = false
+            win.delegate = self
+            win.center()
+            options = win
+        }
+        let binding = Binding<Int>(get: { self.settingsTab }, set: { self.settingsTab = $0 })
+        options?.contentView = NSHostingView(rootView: OptionsView(desk: desk, tab: binding))
+        bar.orderOut(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        options?.makeKeyAndOrderFront(nil)
+    }
+    func windowWillClose(_ notification: Notification) { openBar() }
+    func hideBar() { desk.mute(); desk.stop(); bar.orderOut(nil) }
+    @objc func openBar() { NSApp.unhideWithoutActivation(); bar.orderFrontRegardless() }
+    @objc func optionsMenu() { settings(0) }
+    @objc func filesMenu() { settings(2) }
+    @objc func halt() { desk.mute(); desk.stop() }
+    @objc func lock() { desk.privacyPause() }
+    @objc func displayChange() { desk.stop("Display changed."); place() }
+    @objc func togglePrivacy() { if desk.paused { desk.resume() } else { desk.privacyPause() }; openBar() }
+    @objc func quit() { NSApp.terminate(nil) }
+    func applicationWillTerminate(_ notification: Notification) {
+        desk.privacyPause()
+        hotkeys.stop()
+        monitors.forEach { NSEvent.removeMonitor($0) }
+    }
+}

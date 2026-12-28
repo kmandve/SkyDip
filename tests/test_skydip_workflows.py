@@ -188,6 +188,8 @@ def test_lost_ack_then_late_result_requires_fresh_proof():
     state.propose("1", "save", "A", {"version": 2}, revision=1)
     state.dispatch("1", revision=1)
     state.unknown("1", revision=1)
+    with pytest.raises(WorkflowError):
+        state.observe("1", {"version": 2}, revision=1)
     state.correct("Only B", exclude=["A"])
     state.propose("2", "save", "B", {"version": 4}, revision=2)
     with pytest.raises(WorkflowError):
@@ -311,5 +313,26 @@ def test_parallel_task_deadline_is_not_reset_by_correction():
         with pytest.raises(WorkflowError, match="Time limit"):
             await state.prepare(lambda: (), blocked, revision=revision)
         assert state.snapshot()["status"] == "expired"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("limit", [0, 1])
+def test_decision_limit_is_literal_and_survives_corrections(limit):
+    state = TaskState("Review", max_decisions=limit)
+    calls = []
+
+    async def decide():
+        calls.append(True)
+        return 42
+
+    async def run():
+        if limit:
+            assert await state.prepare(lambda: 7, decide, revision=1) == (7, 42)
+        revision = state.correct("Skip IL17", exclude=["IL17"])
+        with pytest.raises(WorkflowError, match="Decision limit"):
+            await state.prepare(lambda: 8, decide, revision=revision)
+        assert state.snapshot()["decisions_remaining"] == 0
+        assert len(calls) == limit
 
     asyncio.run(run())

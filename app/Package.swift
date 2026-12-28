@@ -28,6 +28,7 @@ let package = Package(
     products: [
         .library(name: "MiniSkydiveKit", targets: ["MiniSkydiveKit"]),
         .executable(name: "MiniSkydiveApp", targets: ["MiniSkydiveApp"]),
+        .executable(name: "SkyDip", targets: ["SkyDip"]),
     ],
     targets: [
         .target(
@@ -57,6 +58,9 @@ let package = Package(
                 .linkedFramework("Carbon"),
                 .linkedFramework("Security"),
             ]
+        ),
+        .executableTarget(
+            name: "SkyDip", dependencies: ["MiniSkydiveKit"], swiftSettings: swift5Mode
         ),
         .testTarget(
             name: "MiniSkydiveTests",
