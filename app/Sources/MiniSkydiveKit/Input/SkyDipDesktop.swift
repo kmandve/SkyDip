@@ -138,6 +138,8 @@ enum SkyDipDesktop {
         case .draft(let text): return draft(text, expected, permit)
         case .press(let item): return SkyDipControls.press(item, expected, permit)
         case .fill(let item, let text): return SkyDipControls.fill(item, text, expected, permit)
+        case .replace(let snapshot, let text): return SkyDipControls.replace(snapshot, text, expected, permit)
+        case .gesture(let gesture): return gesture.perform(expected, permit)
         case .tap(let point, let label): return SkyDipControls.tap(point, label, expected, permit)
         default: return .unavailable
         }
@@ -169,7 +171,7 @@ enum SkyDipDesktop {
 
     /// Target the captured process. No modifier key is held across an await.
     /// Even a takeover between down and up must deliver the matching release.
-    private static func key(_ code: Int, _ flags: CGEventFlags, _ expected: SkyDipTarget,
+    static func key(_ code: Int, _ flags: CGEventFlags, _ expected: SkyDipTarget,
                             _ permit: SkyDipPermit) -> Bool {
         guard permit.active, stillFocused(expected),
               let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true),

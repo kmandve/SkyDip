@@ -15,6 +15,8 @@ public enum SkyDipCommand: Equatable, Sendable {
     // Desk authorizes these separately. None are reachable from the text grammar.
     case press(SkyDipCandidate)
     case fill(SkyDipCandidate, String)
+    case replace(SkyDipFieldSnapshot, String)
+    case gesture(SkyDipGesture)
     case tap(CGPoint, String)
     case blocked(String)
 
@@ -34,7 +36,11 @@ public enum SkyDipCommand: Equatable, Sendable {
         "textedit": "com.apple.TextEdit", "text edit": "com.apple.TextEdit",
         "mail": "com.apple.mail", "preview": "com.apple.Preview",
         "reminders": "com.apple.reminders", "music": "com.apple.Music",
-        "maps": "com.apple.Maps", "messages": "com.apple.MobileSMS"
+        "maps": "com.apple.Maps", "messages": "com.apple.MobileSMS",
+        "numbers": "com.apple.iWork.Numbers", "pages": "com.apple.iWork.Pages",
+        "excel": "com.microsoft.Excel", "microsoft excel": "com.microsoft.Excel",
+        "word": "com.microsoft.Word", "microsoft word": "com.microsoft.Word",
+        "keynote": "com.apple.iWork.Keynote"
     ]
 
     public static func parse(_ text: String) -> SkyDipCommand? {

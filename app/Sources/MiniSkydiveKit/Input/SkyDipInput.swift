@@ -28,11 +28,15 @@ public struct SkyDipTarget: Equatable, @unchecked Sendable {
     }
 
     public func sameWindow(as rhs: Self) -> Bool {
-        let lhs = self
-        guard lhs.pid == rhs.pid, lhs.bundleID == rhs.bundleID,
-              lhs.bounds == rhs.bounds else { return false }
-        switch (lhs.window, rhs.window) {
-        case (nil, nil): return true
+        bounds == rhs.bounds && sameIdentity(as: rhs)
+    }
+
+    /// A named step may be resolved again after a resize. A coordinate or
+    /// previous observation must still match its original geometry.
+    public func sameIdentity(as rhs: Self) -> Bool {
+        guard pid == rhs.pid, bundleID == rhs.bundleID else { return false }
+        switch (window, rhs.window) {
+        case (nil, nil): return bounds == rhs.bounds
         case let (a?, b?): return CFEqual(a, b)
         default: return false
         }
@@ -59,14 +63,14 @@ public struct SkyDipResult: Equatable, Sendable {
 /// All effects, including those originating in the model, pass through this queue.
 /// Cancellation never waits behind queued work, AX observation or model output.
 public final class SkyDipInput: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "SkyDip.input", qos: .userInitiated)
+    let queue = DispatchQueue(label: "SkyDip.input", qos: .userInitiated)
     private let lock = NSLock()
     private var epoch: UInt64 = 0
     // Only the serial queue accesses receipts. The old epoch is rejected even
     // after its receipts are gone. A full epoch fails closed instead of evicting IDs.
     private var receiptEpoch: UInt64 = 0
     private var receipts: [UUID: SkyDipResult] = [:]
-    private let observe: (pid_t?) -> SkyDipTarget?
+    let observe: (pid_t?) -> SkyDipTarget?
     private let perform: (SkyDipCommand, SkyDipTarget?, SkyDipPermit) -> SkyDipResult
 
     public init() {
@@ -166,6 +170,10 @@ public final class SkyDipInput: @unchecked Sendable {
         case .tap(let point, let label):
             guard let target, target.pid > 0, point.x.isFinite, point.y.isFinite,
                   target.bounds.contains(point), Self.safeLabel(label) else { return .unavailable }
+        case .gesture(let gesture):
+            guard let target, gesture.accepts(target) else { return .unavailable }
+        case .replace(let snapshot, let text):
+            guard snapshot.accepts(text, in: target) else { return .unavailable }
         case .press(let item):
             guard SkyDipControls.accepts(item, in: target, roles: SkyDipControls.pressable) else { return .unavailable }
         case .fill(let item, let text):
@@ -211,15 +219,13 @@ public final class SkyDipInput: @unchecked Sendable {
         case .openApp, .calculate: return true
         case .newTab, .find: return browser
         case .nextTab, .previousTab: return browser || bundle == "com.apple.finder"
-        case .press, .fill, .tap: return SkyDipControls.allows(bundle)
+        case .press, .fill, .replace, .tap, .gesture: return SkyDipControls.allows(bundle)
         case .draft:
             // Only apps with a plain, local document editor. In particular,
             // editable browser controls can include URL bars or JS consoles.
             return ["com.apple.TextEdit", "com.apple.Notes", "com.apple.mail"].contains(bundle)
         case .click, .scroll:
-            return browser || SkyDipCommand.apps.values.contains(bundle) ||
-                ["com.apple.iWork.Numbers", "com.apple.iWork.Pages", "com.microsoft.Excel",
-                 "com.microsoft.Word", "com.apple.iWork.Keynote"].contains(bundle)
+            return browser || SkyDipCommand.apps.values.contains(bundle)
         default: return false
         }
     }
