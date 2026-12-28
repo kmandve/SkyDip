@@ -9,6 +9,9 @@ import Speech
 public final class SkyDipSpeech {
     public var onText: ((String, Bool) -> Void)?
     public var onActivity: (() -> Void)?
+    /// Midpoint of the final referent word on the same uptime clock as AX samples.
+    public var onReference: ((TimeInterval) -> Void)?
+    private var streamOrigin: TimeInterval = 0
     /// Release listening UI and transient observations even if there is no command.
     public var onEmptyUtterance: (() -> Void)?
     public var onError: ((String) -> Void)?
@@ -103,7 +106,7 @@ public final class SkyDipSpeech {
                 self?.capture = mic
                 for try await buffer in mic.buffers {
                     guard let self, self.generation == token else { return }
-                    self.consume(buffer)
+                    self.consume(buffer.audio, blockEnd: buffer.end)
                 }
                 guard let self, self.generation == token else { return }
                 self.capture = nil
@@ -158,7 +161,7 @@ public final class SkyDipSpeech {
     }
 
     /// The tap and file replay both supply owned, 16 kHz mono Int16 blocks.
-    func consume(_ buffer: AVAudioPCMBuffer) {
+    func consume(_ buffer: AVAudioPCMBuffer, blockEnd: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard let factory, let samples = buffer.int16ChannelData?[0] else { return }
         let session = generation
         let count = Int(buffer.frameLength)
@@ -181,6 +184,7 @@ public final class SkyDipSpeech {
             // A barge-in invalidates a previous, still pending command.
             resetUtterance()
             let id = utterance
+            streamOrigin = blockEnd - Double(preRollFrames) / 16_000
             onActivity?()
             guard session == generation, id == utterance else { return }
             let decoder = factory { [weak self] event in
@@ -244,6 +248,11 @@ public final class SkyDipSpeech {
 
     private func receive(_ event: SkyDipSpeechEvent) {
         switch event {
+        case .reference(let seconds):
+            let time = streamOrigin + seconds
+            if seconds.isFinite, seconds >= 0, time <= ProcessInfo.processInfo.systemUptime + 0.04 {
+                onReference?(time)
+            }
         case .partial(let text):
             guard text != preview else { return }
             preview = text
@@ -406,8 +415,12 @@ final class SkyDipSpeechConverter {
 private final class SkyDipMicrophone {
     private let engine = AVAudioEngine()
     private var observer: NSObjectProtocol?
-    private let continuation: AsyncThrowingStream<AVAudioPCMBuffer, Error>.Continuation
-    let buffers: AsyncThrowingStream<AVAudioPCMBuffer, Error>
+    struct Block {
+        let audio: AVAudioPCMBuffer
+        let end: TimeInterval
+    }
+    private let continuation: AsyncThrowingStream<Block, Error>.Continuation
+    let buffers: AsyncThrowingStream<Block, Error>
 
     init() throws {
         guard MicCaptureEngine.systemHasDefaultAudioInputDevice() else {
@@ -423,10 +436,13 @@ private final class SkyDipMicrophone {
         }
         let converter = SkyDipSpeechConverter()
         input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate * 0.02),
-                         format: nil) { [continuation] buffer, _ in
+                         format: nil) { [continuation] buffer, when in
+            let end = when.isHostTimeValid
+                ? AVAudioTime.seconds(forHostTime: when.hostTime) + Double(buffer.frameLength) / buffer.format.sampleRate
+                : ProcessInfo.processInfo.systemUptime
             do {
                 if let block = try converter.convert(buffer),
-                   case .dropped = continuation.yield(block) {
+                   case .dropped = continuation.yield(Block(audio: block, end: end)) {
                     continuation.finish(throwing: SpeechFailure("Microphone input fell behind. Please try again."))
                 }
             } catch {
@@ -453,6 +469,7 @@ private final class SkyDipMicrophone {
 }
 
 enum SkyDipSpeechEvent {
+    case reference(TimeInterval)
     case partial(String)
     case finished(String)
     case failed(String)
@@ -477,7 +494,11 @@ private final class LegacyRecognition: SkyDipRecognition {
         request.taskHint = .dictation
         task = recognizer.recognitionTask(with: request) { result, error in
             let event: SkyDipSpeechEvent
+            var anchor: TimeInterval?
             if let result {
+                if result.isFinal, let segment = result.bestTranscription.segments.first(where: {
+                    SkyDipSpeechTranscript.refersToPointer($0.substring)
+                }) { anchor = segment.timestamp + segment.duration / 2 }
                 let text = result.bestTranscription.formattedString
                 event = result.isFinal ? .finished(text) : .partial(text)
             } else if let error {
@@ -485,7 +506,10 @@ private final class LegacyRecognition: SkyDipRecognition {
             } else {
                 return
             }
-            Task { @MainActor in report(event) }
+            Task { @MainActor [anchor] in
+                if let anchor { report(.reference(anchor)) }
+                report(event)
+            }
         }
     }
 
@@ -506,10 +530,14 @@ struct SkyDipSpeechTranscript {
         var range: CMTimeRange
         var text: String
         var final: Bool
+        var reference: TimeInterval?
+    }
+    static func refersToPointer(_ text: String) -> Bool {
+        ["that", "above"].contains(text.lowercased().trimmingCharacters(in: CharacterSet.letters.inverted))
     }
     private var parts: [Segment] = []
 
-    mutating func update(range: CMTimeRange, text: String, final: Bool) {
+    mutating func update(range: CMTimeRange, text: String, final: Bool, reference: TimeInterval? = nil) {
         func overlaps(_ part: Segment) -> Bool {
             part.range.start == range.start || !part.range.intersection(range).isEmpty
         }
@@ -517,11 +545,12 @@ struct SkyDipSpeechTranscript {
         parts.removeAll(where: overlaps)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            parts.append(Segment(range: range, text: trimmed, final: final))
+            parts.append(Segment(range: range, text: trimmed, final: final, reference: reference))
             parts.sort { $0.range.start < $1.range.start }
         }
     }
 
+    var reference: TimeInterval? { parts.filter(\.final).compactMap(\.reference).first }
     var preview: String { parts.map(\.text).joined(separator: " ") }
     var final: String { parts.allSatisfy(\.final) ? preview : "" }
 }
@@ -548,10 +577,24 @@ private final class AnalyzerRecognition: SkyDipRecognition {
                 var transcript = SkyDipSpeechTranscript()
                 for try await result in module.results {
                     guard !Task.isCancelled else { return }
-                    transcript.update(range: result.range, text: String(result.text.characters), final: result.isFinal)
+                    var reference: TimeInterval?
+                    if result.isFinal {
+                        for run in result.text.runs {
+                            guard let range = run.audioTimeRange,
+                                  SkyDipSpeechTranscript.refersToPointer(String(result.text[run.range].characters))
+                            else { continue }
+                            reference = range.start.seconds + range.duration.seconds / 2
+                            break
+                        }
+                    }
+                    transcript.update(range: result.range, text: String(result.text.characters),
+                                      final: result.isFinal, reference: reference)
                     report(.partial(transcript.preview))
                 }
-                if !Task.isCancelled { report(.finished(transcript.final)) }
+                if !Task.isCancelled {
+                    if let reference = transcript.reference { report(.reference(reference)) }
+                    report(.finished(transcript.final))
+                }
             } catch {
                 if !Task.isCancelled { report(.failed(error.localizedDescription)) }
             }

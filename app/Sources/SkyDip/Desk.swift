@@ -122,6 +122,10 @@ final class Desk: ObservableObject {
                 self.status = "No speech detected. Hold to try again."
             }
         }
+        voice.onReference = { [weak self] time in
+            guard let self, self.listening, !self.paused else { return }
+            self.reference = time
+        }
         voice.onText = { [weak self] text, final in
             guard let self, self.listening, !self.paused else { return }
             self.caption = text
@@ -132,9 +136,6 @@ final class Desk: ObservableObject {
                     self.mute()
                 }
                 return
-            }
-            if lower.contains("that") || lower.contains("above") {
-                if self.reference == nil { self.reference = ProcessInfo.processInfo.systemUptime }
             }
             if final {
                 self.observeTask?.cancel()

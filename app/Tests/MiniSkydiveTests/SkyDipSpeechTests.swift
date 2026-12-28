@@ -257,6 +257,25 @@ struct SkyDipSpeechTests {
         #expect(r.finals.isEmpty)
     }
 
+    @Test func timestampsUseTheAudioClockAndRejectOldDecoders() throws {
+        let r = Replay()
+        var times: [Double] = []
+        r.speech.onReference = { times.append($0) }
+        let audio = try #require(AVAudioPCMBuffer(pcmFormat: SkyDipSpeechConverter.format, frameCapacity: 320))
+        audio.frameLength = 320
+        audio.int16ChannelData![0].update(repeating: 2400, count: 320)
+        r.speech.consume(audio, blockEnd: 1.02)
+        let decoder = try #require(r.decoders.first)
+        decoder.report(.reference(0.01))
+        decoder.report(.reference(.nan))
+        decoder.report(.reference(-20))
+        r.speech.stop()
+        decoder.report(.reference(0.02))
+        #expect(times == [1.01])
+        #expect(SkyDipSpeechTranscript.refersToPointer(" That,"))
+        #expect(!SkyDipSpeechTranscript.refersToPointer("thatched"))
+    }
+
     @Test func transcriptReplacesVolatileTimeRanges() {
         var t = SkyDipSpeechTranscript()
         let first = CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1))
