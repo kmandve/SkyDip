@@ -152,3 +152,43 @@ public struct SkyDipJob {
         return commands
     }
 }
+
+/// A duplicate label never grants a model permission to guess. The user can
+/// refer to a short-lived number only while the exact set of matches survives.
+public struct SkyDipNumbers: Sendable {
+    public let view: SkyDipView
+    public let items: [SkyDipCandidate]
+    public let marking: Bool
+    public let id = UUID()
+
+    public init(view: SkyDipView, matches: [SkyDipCandidate], marking: Bool) throws {
+        guard (2...9).contains(matches.count), let first = matches.first, !first.key.isEmpty,
+              view.candidates.filter({ $0.key == first.key }) == matches else { throw SkyDipBlock.ambiguous }
+        for (index, item) in matches.enumerated() {
+            guard view.target.bounds.contains(item.point), item.bounds.width >= 12, item.bounds.height >= 12,
+                  !matches.dropFirst(index + 1).contains(where: { $0.bounds.intersects(item.bounds) })
+            else { throw SkyDipBlock.ambiguous }
+        }
+        self.view = view
+        self.items = matches
+        self.marking = marking
+    }
+
+    public static func index(_ raw: String) -> Int? {
+        let parts = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!"))
+            .split(whereSeparator: \.isWhitespace)
+        let allowed = ["", "number", "choose", "choose number", "select", "select number"]
+        guard let last = parts.last, allowed.contains(parts.dropLast().joined(separator: " ")) else { return nil }
+        let words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+        if let n = words.firstIndex(of: String(last)) { return n }
+        guard last.count == 1, let n = Int(last), (1...9).contains(n) else { return nil }
+        return n - 1
+    }
+
+    public func resolve(index: Int, fresh: SkyDipView) throws -> SkyDipCandidate {
+        guard items.indices.contains(index), fresh.time >= view.time, fresh.time - view.time <= 15,
+              fresh.target == view.target, fresh.candidates.filter({ $0.key == items[index].key }) == items
+        else { throw SkyDipBlock.changed }
+        return items[index]
+    }
+}

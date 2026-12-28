@@ -72,7 +72,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let bar = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 408, height: 120),
                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
     var options: NSWindow?
-    var highlighter: NSPanel?
+    var highlighters: [NSPanel] = []
     var icon: NSStatusItem?
     var monitors: [Any] = []
     let hotkeys = GlobalHotkeyMonitor()
@@ -82,7 +82,13 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         desk.showBar = { [weak self] in self?.openBar() }
         desk.showSettings = { [weak self] in self?.settings(0) }
         desk.showFiles = { [weak self] in self?.settings(2) }
-        desk.hideMarks = { [weak self] in self?.highlighter?.orderOut(nil) }
+        desk.hideMarks = { [weak self] in
+            self?.highlighters.forEach { $0.orderOut(nil) }
+            self?.highlighters.removeAll()
+        }
+        desk.number = { [weak self] boxes in
+            for (i, box) in boxes.enumerated() { self?.highlight(box, number: i + 1) }
+        }
         desk.mark = { [weak self] rect in self?.highlight(rect) }
         desk.connect()
         bar.isOpaque = false
@@ -192,7 +198,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if bar.frame != f { bar.setFrame(f, display: true) }
     }
 
-    func highlight(_ quartz: CGRect) {
+    func highlight(_ quartz: CGRect, number: Int? = nil) {
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         let rect = NSRect(x: quartz.minX, y: top - quartz.maxY, width: quartz.width, height: quartz.height)
         let mark = NSPanel(contentRect: rect.insetBy(dx: -3, dy: -3), styleMask: [.borderless, .nonactivatingPanel],
@@ -202,10 +208,16 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mark.level = .floating
         mark.ignoresMouseEvents = true
         mark.hidesOnDeactivate = false
-        mark.contentView = NSHostingView(rootView: RoundedRectangle(cornerRadius: 6)
-            .strokeBorder(Color.orange, lineWidth: 3))
-        highlighter?.orderOut(nil)
-        highlighter = mark
+        mark.sharingType = .none
+        mark.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        mark.contentView = NSHostingView(rootView: ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 6).strokeBorder(Color.orange, lineWidth: 3)
+            if let number {
+                Text(String(number)).font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(.black).frame(width: 18, height: 18).background(Color.orange, in: Circle())
+            }
+        })
+        highlighters.append(mark)
         mark.orderFrontRegardless()
     }
 

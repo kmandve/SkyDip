@@ -53,6 +53,31 @@ final class Desk: ObservableObject {
     var showBar: () -> Void = {}
     var hideMarks: () -> Void = {}
     var mark: (CGRect) -> Void = { _ in }
+    var number: ([CGRect]) -> Void = { _ in }
+    private var pending: SkyDipNumbers?
+    private var expiry: Task<Void, Never>?
+
+    private func forgetMarks() {
+        expiry?.cancel()
+        expiry = nil
+        pending = nil
+        hideMarks()
+    }
+
+    private func offer(_ matches: [SkyDipCandidate], in view: SkyDipView, marking: Bool) throws -> String {
+        let choices = try SkyDipNumbers(view: view, matches: matches, marking: marking)
+        forgetMarks()
+        pending = choices
+        number(matches.map(\.bounds))
+        let token = choices.id
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard !Task.isCancelled, let self, self.pending?.id == token else { return }
+            self.forgetMarks()
+            if !self.working { self.status = "Numbers expired. Please name the control again." }
+        }
+        return "Which one? Say or type a number from 1 to \(matches.count)."
+    }
 
     private var task: Task<Void, Never>?
     private var observeTask: Task<Void, Never>?
@@ -164,7 +189,7 @@ final class Desk: ObservableObject {
         screen = false
         timeline = SkyDipTimeline()
         reference = nil
-        hideMarks()
+        forgetMarks()
         status = message
     }
 
@@ -207,6 +232,7 @@ final class Desk: ObservableObject {
     }
 
     func physicalInput(pointerOnly: Bool = false) {
+        if !pointerOnly && pending != nil { forgetMarks() }
         if !pointerOnly && origin != nil { mute(); stop("You took over."); return }
         if working || output.isSpeaking { stop("You took over.") }
     }
@@ -241,8 +267,9 @@ final class Desk: ObservableObject {
             text.lowercased().hasPrefix($0)
         }
         let old = correction ? (inProgress ?? previous) : nil
+        let choices = pending
         if working || review != nil { stop(preserve: correction) }
-        else { input.cancel(); output.stop(); hideMarks() }
+        else { input.cancel(); output.stop(); forgetMarks() }
         observeTask?.cancel()
         timeline = SkyDipTimeline()
         reference = nil
@@ -276,6 +303,23 @@ final class Desk: ObservableObject {
                 let msg: String
                 if case .blocked(let why) = simple, old == nil {
                     throw SkyError(why)
+                } else if let choices, let index = SkyDipNumbers.index(text) {
+                    let expected = choices.view.target
+                    guard drive, expected.pid == pid, await input.target() == expected,
+                          !SkyVision.isExcluded(expected.bundleID, exclusions: exclusions) else { throw SkyDipBlock.changed }
+                    try guardCurrent(id)
+                    let now = try await observe(expected)
+                    let item = try choices.resolve(index: index, fresh: now)
+                    try guardCurrent(id)
+                    guard await input.target() == expected else { throw SkyDipBlock.changed }
+                    try guardCurrent(id)
+                    if choices.marking {
+                        mark(item.bounds)
+                        msg = "Marked \(item.label)."
+                    } else {
+                        msg = try await perform(.click(item.point, item.label), expected: expected, scope: id,
+                                                generation: generation, pid: pid)
+                    }
                 } else if let command = simple, old == nil {
                     msg = try await self.perform(command, expected: nil, scope: id, generation: generation, pid: pid)
                 } else if let workflow = SkyDipWorkflow.parse(text), old == nil {
@@ -409,11 +453,12 @@ final class Desk: ObservableObject {
                 try guardCurrent(scope)
                 guard await input.target() == target else { throw SkyDipBlock.changed }
             }
-            if let view = observation, selecting, job.instructions.count == 1 {
+            if let view = observation, selecting, !readOnly, job.instructions.count == 1 {
+                try guardCurrent(scope)
                 let needle = original.split(separator: " ").dropFirst().joined(separator: " ")
                     .trimmingCharacters(in: .punctuationCharacters)
                 let matches = view.candidates.filter { $0.key == needle }
-                if matches.count > 1 { throw SkyDipBlock.ambiguous }
+                if matches.count > 1 { return try offer(matches, in: view, marking: marking) }
                 var direct = matches.first
                 if needle.contains("that one") || needle.contains("above it") || needle == "that" {
                     guard let anchor, anchor.target == view.target else { throw SkyDipBlock.ambiguous }
@@ -486,7 +531,10 @@ final class Desk: ObservableObject {
             case .choose:
                 guard selecting, !readOnly, let view = observation, let id = choice.id,
                       view.candidates.indices.contains(id - 1) else { throw SkyDipBlock.unauthorized }
-                let item = try view.unique(view.candidates[id-1])
+                let selected = view.candidates[id-1]
+                let matches = view.candidates.filter { $0.key == selected.key }
+                if matches.count > 1 { return try offer(matches, in: view, marking: marking) }
+                let item = try view.unique(selected)
                 let now = try await observe(view.target)
                 let current = try now.unique(item)
                 guard current == item else { throw SkyDipBlock.changed }
