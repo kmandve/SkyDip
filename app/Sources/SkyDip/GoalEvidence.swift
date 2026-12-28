@@ -60,6 +60,32 @@ enum GoalEvidence {
                                          "minimum", "maximum", "best", "compare", "fastest", "earliest", "latest"])
     }
 
+    /// Add arithmetic to the evidence for price comparisons. Limit this to
+    /// single, explicit additions. Never evaluate source text or infer taxes,
+    /// percentage discounts, currencies or missing costs.
+    static func sums(_ lines: [String]) -> [String] {
+        let locale = Locale(identifier: "en_US_POSIX")
+        return lines.map { line in
+            guard !line.contains("%"), !line.contains("://"), !line.contains("-") else { return line }
+            let words = line.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+            let signs = words.indices.filter { words[$0] == "plus" || words[$0] == "+" }
+            guard signs.count == 1, let sign = signs.first, sign > 0, sign + 1 < words.count,
+                  words.filter({ $0.contains(where: \.isNumber) }).count == 2 else { return line }
+            func quantity(_ text: String) -> (Decimal, String)? {
+                let unit = String(text.prefix { "$€£".contains($0) })
+                let value = String(text.dropFirst(unit.count))
+                let parts = value.components(separatedBy: ".")
+                guard unit.count <= 1, parts.count <= 2, (1...9).contains(parts[0].count),
+                      parts.count == 1 || (1...2).contains(parts[1].count),
+                      parts.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }),
+                      let number = Decimal(string: value, locale: locale) else { return nil }
+                return (number, unit)
+            }
+            guard let (a, u) = quantity(words[sign - 1]), let (b, v) = quantity(words[sign + 1]), u == v else { return line }
+            return line + " [sum " + u + NSDecimalNumber(decimal: a + b).stringValue + "]"
+        }
+    }
+
     /// Rank only when clipping is necessary, keeping neighbors of a matching
     /// line together and retaining the original reading order within a tier.
     static func prioritized(_ lines: [String], for goal: String, bytes: Int) -> [String] {

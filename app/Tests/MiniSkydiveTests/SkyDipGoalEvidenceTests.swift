@@ -21,6 +21,12 @@ struct SkyDipGoalEvidenceTests {
         #expect(GoalEvidence.exactAnswer("explain the route", lines: ["Route 45"]) == nil)
     }
 
+    @Test func localArithmeticOnlyAnnotatesCompleteSums() {
+        let skip = ["10 plus 15%", "$8 + €7", "1 + 2 + 3", "1,234 + 1", "1.01+1", "10 + 3.2.5"]
+        #expect(GoalEvidence.sums(skip) == skip)
+        #expect(GoalEvidence.sums(["Shipping $10.70 + $0.25"]) == ["Shipping $10.70 + $0.25 [sum $10.95]"])
+    }
+
     @Test func denseViewsKeepImportantEvidence() {
         var lines = (0..<90).map { "Item " + String($0) }
         lines[82] = "Compare subscriptions"

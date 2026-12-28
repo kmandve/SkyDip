@@ -199,9 +199,10 @@ extension Desk {
             offered.append(id)
             available -= row.utf8.count + 4
         }
+        let lines = route == .local && GoalEvidence.comparison(goal) ? GoalEvidence.sums(page.lines) : page.lines
         var packet: JSONObject = [
             "goal": goal, "corrections": job.adjustments, "verified": Array(job.history.suffix(10)),
-            "controls": controls, "visible": condensed(GoalEvidence.prioritized(page.lines, for: goal, bytes: 2300), bytes: 2300)
+            "controls": controls, "visible": condensed(GoalEvidence.prioritized(lines, for: goal, bytes: 2300), bytes: 2300)
         ]
         if route == .local { packet["recentChanges"] = String(awareness.context(for: page.view.target).prefix(440)) }
         var data = try JSONSerialization.data(withJSONObject: packet, options: [.sortedKeys])
