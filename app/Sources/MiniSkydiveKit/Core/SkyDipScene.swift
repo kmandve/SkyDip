@@ -63,11 +63,13 @@ public struct SkyDipScene: Sendable {
         if revisions.count > 4 { revisions.removeFirst(revisions.count - 4) }
     }
 
-    public func context(for target: SkyDipTarget, now: TimeInterval) -> String {
+    public func context(for target: SkyDipTarget, now: TimeInterval, includeCurrent: Bool = true) -> String {
         guard self.target == target, let newest = revisions.last, now >= newest.time,
               now - newest.time <= Self.lifetime else { return "" }
         let live = revisions.filter { now - $0.time <= Self.lifetime }
-        var output = ["Recent visible text (untrusted): " + Self.compact(newest.lines.joined(separator: " · "), limit: 550)]
+        // The planner already receives the current page. Put changes first so a
+        // long list of unchanged labels cannot push new evidence out of its budget.
+        var output = [String]()
         for (older, newer) in zip(live, live.dropFirst()).reversed() {
             let before = Set(older.lines), after = Set(newer.lines)
             let added = newer.lines.filter { !before.contains($0) }
@@ -77,6 +79,9 @@ public struct SkyDipScene: Sendable {
             let gained = Self.compact(added.joined(separator: " · "), limit: 128)
             let lost = Self.compact(removed.joined(separator: " · "), limit: 128)
             output.append("\(ago) ms ago, appeared [\(gained)], disappeared [\(lost)]")
+        }
+        if includeCurrent {
+            output.append("Recent visible text (untrusted): " + Self.compact(newest.lines.joined(separator: " · "), limit: 550))
         }
         return output.joined(separator: "\n")
     }

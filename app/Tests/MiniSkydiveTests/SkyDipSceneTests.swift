@@ -34,6 +34,18 @@ struct SkyDipSceneTests {
         #expect(!scene.context(for: next.target, now: 5).contains("Beta"))
     }
 
+    @Test func newEvidenceSurvivesACrowdedPage() {
+        let first = snapshot(10)
+        let shared = (1...45).map { "Unchanged item \($0)" }
+        var scene = SkyDipScene()
+        scene.observe(first, text: shared + ["Working"])
+        #expect(scene.context(for: first.target, now: 10, includeCurrent: false).isEmpty)
+        scene.observe(snapshot(10.5), text: shared + ["Finished"])
+        let evidence = scene.context(for: first.target, now: 11, includeCurrent: false)
+        #expect(evidence == "500 ms ago, appeared [Finished], disappeared [Working]")
+        #expect(scene.context(for: first.target, now: 11).hasPrefix(evidence))
+    }
+
     @Test func boundedEvenAcrossManyChangesAndLargeUnicode() {
         let large = String(repeating: "✨", count: 500)
         var scene = SkyDipScene()

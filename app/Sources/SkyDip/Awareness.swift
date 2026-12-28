@@ -56,7 +56,7 @@ final class SkyAwareness {
 
     func context(for target: SkyDipTarget) -> String {
         guard valid(target) else { return "" }
-        return scene.context(for: target, now: ProcessInfo.processInfo.systemUptime)
+        return scene.context(for: target, now: ProcessInfo.processInfo.systemUptime, includeCurrent: false)
     }
 
     func latest(for target: SkyDipTarget, age: TimeInterval) -> Captured? {
