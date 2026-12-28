@@ -1,4 +1,14 @@
-# Contributing to MiniSkydive / 贡献指南
+# Contributing to SkyDip
+
+Target [kmandve/SkyDip](https://github.com/kmandve/SkyDip) on `main`. Keep changes focused and describe the command, expected outcome, platform and checks you ran. Include synthetic fixtures for new control or reasoning behavior. Keep screenshots of real apps, raw session data, personal paths and credentials private.
+
+Start with the [build guide](docs/SkyDip-build.md) and [reproducible checks](IMPLEMENTATION_STATUS.md). A useful speed report includes the input, hardware, number of trials, number correct, the start and end events and whether input was injected. For safety changes, include a cancellation or stale-target regression case. CI and local tests should work without paid services or external inference.
+
+## Inherited MiniSkydive guidance
+
+The original project guidelines below apply to its source tree and upstream submissions.
+
+## Contributing to MiniSkydive / 贡献指南
 
 Thank you for your interest in contributing to **MiniSkydive**! / 感谢你参与 **MiniSkydive** 开源共建！
 

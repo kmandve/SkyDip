@@ -1,5 +1,5 @@
 name: Bug Report / 问题反馈
-description: Report a bug or crash in MiniSkydive / 反馈程序故障或崩溃
+description: Report a bug or crash in SkyDip / 反馈程序故障或崩溃
 labels: ["bug"]
 body:
   - type: dropdown
@@ -26,7 +26,7 @@ body:
     id: repro
     attributes:
       label: Steps to Reproduce / 复现步骤
-      placeholder: 1. Launch MiniSkydive...
+      placeholder: 1. Launch SkyDip...
     validations:
       required: true
   - type: textarea
@@ -38,5 +38,5 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Logs or Screenshots / 日志或截图（请脱敏 API Key 与隐私路径）
-      placeholder: Paste relevant lines from brain.log / client.log (redact any API keys!)
+      label: Synthetic test result / 日志或截图（请脱敏 API Key 与隐私路径）
+      placeholder: Use only synthetic data. Omit credentials, screenshots, transcripts and raw logs.

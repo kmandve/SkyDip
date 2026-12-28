@@ -1,0 +1,6 @@
+invoice_id,due_date,amount,project
+I-14,2026-06-12,500.00,Maple
+I-15,2026-06-18,720.00,Cedar
+I-16,2026-06-30,250.00,Birch
+I-17,2026-05-31,96.00,Aspen
+I-18,,50.00,Oak

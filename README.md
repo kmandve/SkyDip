@@ -1,57 +1,66 @@
 # SkyDip
 
-**Voice control for Apple silicon Macs, with a fast way to take over.**
+**Say “next tab.” Get the next tab.** SkyDip is a voice and keyboard assistant for Apple silicon Macs, built on [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive). It lives in a floating bar and the menu bar. English speech recognition, common commands and file comparisons run on the Mac. No subscription, API key or Codex session is required.
 
-SkyDip is an independent fork of [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive). A sky dip is a little skydive.
+On an M5 MacBook Pro with 16 GiB, **30 of 30** paced “next tab” replays changed the correct AppKit tab, with a **219 ms median** and **227 ms p95** from the last voiced sample to verified pixels. This test uses synthesized speech and an offscreen tab view. It excludes the microphone, external browser, Accessibility round trips and display refresh. [Read the measurements and reproduce them](IMPLEMENTATION_STATUS.md).
 
-The goal is to make “scroll down twice” feel like a shortcut, let you point out “the row above that one,” and stop the instant you take over. Everyday commands should work without an API key or subscription.
+## Install from source
 
-> [!IMPORTANT]
-> **Development baseline.** This checkout still runs MiniSkydive. The SkyDip features below are planned. There is no SkyDip installer or Mac performance result yet. See the [test record and next steps](IMPLEMENTATION_STATUS.md).
-
-## What we're building toward
-
-| When you say… | Expected behavior |
-| --- | --- |
-| “Next tab” | Switch once and check that the selection changed. Keep the command on the Mac. |
-| “Open Chrome… actually, Safari” | Wait for the correction. Open only Safari. |
-| “Click that one” | Match what you pointed at when you spoke. Check that it still exists. Ask if two targets fit. |
-| “Stop” | Cancel queued input and speech locally. Physical Escape must work even if the backend stalls. |
-| “Send this” | Show the destination and content in a native confirmation. A changed recipient cancels approval. |
-
-The performance measure starts at the last voiced sample and ends at the first **correct visible change**. We count errors, retries and abandoned tasks too. Speed claims will include the hardware, sample size, settings and test commands.
-
-## Try the baseline tests
-
-Use a fresh checkout and Python 3.12. The Python tests use synthetic inputs and mock services. No inference key is required. On macOS, use a Swift 6 toolchain for the native tests.
+Use an arm64 shell, Xcode with Swift 6 and a native Python 3.11 or newer. The app targets macOS 13+. Use a current macOS and Xcode for Apple Intelligence and the latest speech APIs. This early source release is ad hoc signed locally. The first build installs a small private Python runtime and needs internet access or a [local wheel directory](docs/SkyDip-build.md).
 
 ```bash
 git clone https://github.com/kmandve/SkyDip.git
 cd SkyDip
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
-.venv/bin/python -m pip install --no-deps silero-vad
-.venv/bin/python -m pytest -q -rs
+bash app/scripts/skydip-build.sh --install
+open "$HOME/Applications/SkyDip.app"
 ```
 
-On a Mac, build and test the Swift package without installing the app or changing the backend registration.
+The app installs alongside MiniSkydive. Use the SkyDip build script above for this profile. The inherited MiniSkydive executables and other platform guides use separate settings, providers and permissions. [Build, rollback and removal instructions](docs/SkyDip-build.md)
 
-```bash
-(cd app && swift build && swift test)
-```
+## Your first minute
 
-For Linux desktop tests, use the [Xvfb setup in CI](.github/workflows/ci.yml) and the [baseline commands](IMPLEMENTATION_STATUS.md#reproduce-the-linux-check). The [Arena](skydive-arena/README.md) provides interactive tasks for separate evaluations.
+1. Open the sliders in the floating bar. In **General**, enable **Control the foreground app**, allow Accessibility when prompted and return to your browser. For the first test, use a window with two disposable tabs.
+2. Type **next tab** and press Return. You can also hold **Hold to talk**, speak, then release. macOS asks for microphone access on first use. The microphone icon switches continuous listening on or off. Use an installed English speech asset.
+3. Press **Esc** to stop a task and listening. The paper plane menu brings the bar back. **Control–Option–Command–S** toggles the bar, **–V** toggles voice and **–P** pauses or resumes. Privacy pause clears captured context and turns control off.
+4. For visual tasks, enable **Use window images for visual requests** and grant Screen Recording access. SkyDip captures a matching foreground window on demand. Leave this off for keyboard shortcuts.
 
-## Before running the app
+Control, microphone, window images and cloud access start off. macOS may require quitting and reopening the app after a permission change.
 
-The inherited [settings](config.toml) allow desktop input, screen monitoring, screenshot storage, actions during partial speech and a shell tool. Model providers you configure may receive screen content and charge for requests. Use a disposable test account with synthetic content. Keep real credentials, private screens and personal messages out of tests and issue reports.
+## What to try
 
-The upstream bundle script can replace an existing MiniSkydive backend registration. Stick to the package tests above until the fork has an isolated app identity and data folder.
+| Request | What SkyDip does |
+| --- | --- |
+| “Next tab”, “previous tab”, “new tab”, “find Blue Team” | Uses native browser shortcuts and checks accessible state. |
+| “Scroll down twice” or “next tab then scroll down” | Executes a bounded sequence locally and stops on an unverified step. |
+| “Open Chrome… actually Safari” | Waits for committed speech before launching the corrected app. |
+| “Mark that one” or “select the row above it” | Matches the pointer to recent visible controls and checks the target again. SkyDip can number duplicate matches. Say a number within 15 seconds. A changed set cancels the selection. |
+| “Scroll down until Returns” | Uses local text recognition, stopping on a match, repeated content, loss of focus or ten scrolls. |
+| “Compare these three tabs and list the prices” | Reads visible excerpts across two to five distinct tabs, checks its way back and asks for one comparison. On-device inference can overlap the return trip. Interrupted navigation can leave you on another tab. |
+| “Remember selection” in two documents, then “compare selections” | Keeps up to five short excerpts in memory. “Forget selections” clears them. |
+| “Type the words next tab” | Previews literal, single-line text for a supported editor. Insertion requires a click and leaves the draft unsent. |
+| “Compare invoices” | Opens the local CSV tool. The [example files](examples/skydip/) work without desktop or microphone permissions. |
 
-## Contributing and credit
+Browser and editor support depends on what the app exposes to Accessibility. A failed readback can mean a change already occurred. Inspect the result before repeating it. SkyDip limits selection to supported controls, including rows and checkboxes. It cannot freely click buttons, run shell commands, purchase, delete or send messages. Check model answers against the source material.
 
-[Open a SkyDip issue](https://github.com/kmandve/SkyDip/issues/new) with a small, reproducible case, expected behavior and observed result. Follow the [contribution guide](CONTRIBUTING.md) and target this fork for SkyDip changes. Never include raw session logs or private screenshots.
+## Test a longer task without sharing data
 
-SkyDip builds on the work of [MiG-NJU and MiniSkydive contributors](https://github.com/MiG-NJU/MiniSkydive/graphs/contributors). The [original README, citations and acknowledgments](https://github.com/MiG-NJU/MiniSkydive/blob/6b1879aba6bfd1e5c805eb148313190ae6629417/README.md) describe the upstream system and its published results. This fork has rewritten the English README for its own setup and roadmap. Other platform guides still describe upstream.
+Open **Compare CSVs**. Choose [invoices.csv](examples/skydip/invoices.csv) and [payments.csv](examples/skydip/payments.csv), enter **2026-07-01** as the cutoff and **2026-06** as the due month, then click **Compare**. The preview should flag I-14 and I-16 as overdue and report I-18's missing date for review. Exclude I-14 and compare again. Only I-16 should remain overdue.
 
-Source code is available under [Apache 2.0](LICENSE). Third-party assets, model weights and voices have their own terms. This project is independent of OpenAI and the MiniSkydive maintainers.
+**Save new copy** adds status, outstanding balance and review notes, then reads back the saved bytes. Use trusted UTF-8 CSVs up to 2 MiB each. Input fields, including formulas, are preserved. Supply ISO dates and amounts in the same currency. Without a payment date, payments are treated as a snapshot through the cutoff. This tool leaves the original files unchanged.
+
+## Where the work runs
+
+- **Shortcuts and file operations** use native Swift and an on-demand local service. A supported command bypasses model inference. No model polls the screen at idle.
+- **Reasoning** defaults to Apple Intelligence on supported Macs. Local OCR works with the window image permission. System model vision requires a compatible macOS 27 SDK, system and model. If the model is unavailable, native commands continue to work.
+- **Optional DeepSeek** uses a separately configured Vercel or Sail profile. Cloud inference is experimental. Review the text, including any recognized screen text, before each request. An optional crop around the pointer has its own unchecked box. Audio stays local. Providers may retain shared content.
+- **Cost controls** require a dedicated free-only account, no automatic billing, a verified balance and cycle end. SkyDip reserves against a persistent cap of at most $4.50 in free credits per configured account cycle. Published rates and available credits can change. The app cannot independently verify every billing setting. Stay local if in doubt. There is no paid fallback. [Provider setup and failure behavior](docs/SkyDip-build.md#optional-cloud-reasoning)
+
+## Development
+
+Use [the development record](IMPLEMENTATION_STATUS.md) for exact checks, coverage and known gaps. The [Swift app](app/Sources/SkyDip/), [native controls](app/Sources/MiniSkydiveKit/Input/) and [Python service](src/skydive_agent/skydip/) share this repository. The [contribution guide](CONTRIBUTING.md) covers the rest of the upstream tree. [Report an issue](https://github.com/kmandve/SkyDip/issues/new) with synthetic examples, macOS version and reproduction steps. Keep personal screenshots, transcripts, keys and session logs out of public reports.
+
+## Credits and license
+
+SkyDip is an independent fork of [MiG-NJU/MiniSkydive](https://github.com/MiG-NJU/MiniSkydive) with a Swift adaptation of the time-aligned observation buffer in [MiniSkydive-Pro](https://github.com/chensnathan/MiniSkydive-Pro/blob/b768c6b48c7cd6a88bd8a157d6db1817a735f7cb/src/skydive_agent/audio/av_sync.py). Thanks to both projects and their contributors. See the [upstream README, credits and citations](https://github.com/MiG-NJU/MiniSkydive/blob/6b1879aba6bfd1e5c805eb148313190ae6629417/README.md).
+
+Source is licensed under [Apache 2.0](LICENSE). Third-party assets, voices and model weights have their own terms. SkyDip is independent of OpenAI and the original maintainers.

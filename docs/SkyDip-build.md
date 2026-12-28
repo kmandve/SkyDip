@@ -31,3 +31,23 @@ bash app/scripts/skydip-build.sh --remove
 There is one backup slot at `~/Applications/.SkyDip.previous`. An update or removal replaces the prior backup. After removal, `--rollback` restores the removed app. The helper refuses unrelated items, symbolic links and damaged signatures. Move an unexpected item aside after reviewing it.
 
 To uninstall permanently, move the app, its hidden backup and the dedicated `Runtime` directory to the Trash in Finder. The scripts preserve preferences, Keychain entries and credit accounting. Keep the ledger for any unresolved charges. No administrator privileges or Gatekeeper changes are needed.
+
+## Optional cloud reasoning
+
+Local mode needs no API key. The two cloud profiles are experimental and disabled at launch. The Mac app can use DeepSeek V4.1 Flash 1214 through Vercel AI Gateway or Sail for a decision. Each request uses a single route. A failure returns control to you.
+
+1. Independently check a dedicated free account. Confirm there is no payment method that can be charged, automatic reload, additional fee, purchased credit or upstream provider key. If unsure, keep **On this Mac** selected. The APIs cannot verify every one of these conditions.
+2. Open **Settings → Reasoning**. Choose the provider and enter a stable account ID, free credit balance in USD and the exact cycle end within 32 days. Use the same ID and expiry for the entire cycle. The accepted starting allocation is greater than zero and at most $5. SkyDip limits the cycle to the lesser of your declared balance and $4.50. Do not use the same account from multiple devices or other tools.
+3. Enter a key for that provider or use its saved Keychain entry. Keys stay in process memory unless you click **Save to Keychain**. Use **Remove key** with the matching provider and account to delete a saved key. Reconfirm the free-account conditions after changing credentials or limits. For Sail, verify the displayed Starter ASAP rates independently.
+4. Review the exact request when prompted. Screen labels, document excerpts and OCR can include personal information. A preview crop is sent only if you select it for this request. A selection or tab comparison sends excerpts as text. If the preview contains anything sensitive, cancel and return to local mode.
+5. Cloud status reports confirmed, estimated, pending and remaining credit. A temporary failure can cause one bounded retry with another reservation. The app refuses requests when it cannot confirm enough credit. A cancelled or interrupted request may still have reached the provider, so its reservation can remain pending. Never delete the ledger to bypass a limit.
+
+The Vercel route checks model eligibility, balance, Particle endpoint metadata and the returned provider. The Sail route checks availability and balance, with rates verified by the user. Use the [provider tests](../tests/test_skydip_providers.py) to review exact assumptions. Vultr is confined to the synthetic benchmark. No live account has qualified a default cloud route in this release.
+
+## Local data and troubleshooting
+
+- The helper starts on demand on an ephemeral IPv4 loopback port. A private launch pipe delivers a random secret scoped to that helper process. Only CSV comparison and reasoning are available. It receives no desktop controls. It normally exits after 90 seconds idle or on cancellation.
+- The app keeps user-defined bundle exclusions in its own preferences. Cloud accounting lives in `~/Library/Application Support/SkyDip/usage.sqlite3`. This can include provider generation IDs, account hashes, dates and amounts. It excludes prompts, audio, images and keys.
+- Privacy pause clears the active task, selections and file preview. It cannot undo input already issued, retract an upload or delete an exported file. Hide and mute have different effects. Use privacy pause before opening sensitive content.
+- Use `"$HOME/Applications/SkyDip.app/Contents/MacOS/SkyDip" --permissions` to check the calling process without a prompt. Permissions may differ when launched from Finder. If a microphone or screen prompt was declined, use System Settings → Privacy & Security. Restart the app after changing permissions.
+- An unavailable model or an incomplete reply stops the decision. Try a shorter selection, use the whole-command shortcuts or enable a supported system model. If a browser exposes no selected tab, document or scrollbar through Accessibility, the action can be unverified. Inspect the window before retrying.
