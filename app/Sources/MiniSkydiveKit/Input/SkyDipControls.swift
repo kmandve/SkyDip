@@ -33,13 +33,16 @@ extension SkyDipInput {
     /// Share the same label selection with observation and execution. In
     /// particular, never substitute the contents of an editor for its label.
     public static func controlLabel(_ node: AXUIElement) -> String? {
-        SkyDipControls.metadata(node)?.label
+        // Retain an unsafe link's visible label to detect duplicates. Its
+        // destination is still unbound, so it cannot be authorized or pressed.
+        SkyDipControls.metadata(node, labelOnly: true)?.label
     }
 }
 
 enum SkyDipControls {
     static let fields: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
     static let buttons: Set<String> = ["AXButton", "AXLink", "AXDisclosureTriangle", "AXPopUpButton"]
+    static let pressable = buttons.union(["AXRow"])
 
     static let blockedWords: Set<Substring> = [
         "delete", "remove", "send", "publish", "post", "buy", "pay", "payment", "purchase", "subscribe",
@@ -52,7 +55,9 @@ enum SkyDipControls {
         "terminal", "console", "cmd", "command", "shell", "bash", "zsh", "sudo", "script", "scripts", "eval",
         "javascript", "automation", "passwd", "passcodes", "payments", "paypal", "venmo", "transaction",
         "url", "uri", "address", "omnibox", "omnibar", "location", "file", "files", "folder", "path",
-        "save", "overwrite", "replace", "reset", "format", "quit", "close", "connect", "merge", "deploy"
+        "save", "overwrite", "replace", "reset", "format", "quit", "close", "connect", "merge", "deploy",
+        "unsubscribe", "reply", "forward", "resend", "mailto", "verify", "verification", "authenticate",
+        "auth", "oauth", "sso", "mfa", "authenticator", "activate", "redeem", "accept", "recovery", "unenroll"
     ]
     static let blockedPhrases: Set<String> = [
         "signin", "signout", "signup", "login", "logout", "password", "passcode", "passkey", "onetimecode",
@@ -61,7 +66,8 @@ enum SkyDipControls {
         "urlbar", "webaddress", "websitename", "smartsearch", "applescript", "accesskey", "appleid",
         "confirmorder", "placebid", "bankaccount", "deleteaccount", "saveas", "filename", "username",
         "userid", "accesscode", "passwordfield", "passwordinput", "ccnumber", "cvvcode", "expdate",
-        "loginid", "webauthn", "apikeyfield", "ccexp", "cccsc", "bankdetails"
+        "loginid", "webauthn", "apikeyfield", "ccexp", "cccsc", "bankdetails",
+        "magiclink", "twofa", "multifactor", "sendmail", "sendmessage", "replyall", "unsubscribe"
     ]
 
     static func allows(_ bundle: String) -> Bool {
@@ -77,6 +83,8 @@ enum SkyDipControls {
 
     static func accepts(_ item: SkyDipCandidate, in target: SkyDipTarget?, roles: Set<String>) -> Bool {
         guard let target, target.pid > 0, roles.contains(item.role), SkyDipInput.safeLabel(item.label),
+              item.role != "AXLink" || item.destination != nil,
+              item.role != "AXRow" || item.mailRecord != nil,
               item.bounds.size.width > 0, item.bounds.size.height > 0,
               item.point.x.isFinite, item.point.y.isFinite else { return false }
         return target.bounds.contains(item.bounds)
@@ -92,15 +100,31 @@ enum SkyDipControls {
         let label: String?
         let bounds: CGRect
         let parent: AXUIElement?
+        let destination: SkyDipDestination?
     }
 
     /// Only ordinary web links. Never open a URL ourselves or dispatch a
     /// custom protocol, local file or credential-bearing address.
     static func safeLink(_ url: URL) -> Bool {
         guard ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
-              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-              url.absoluteString.utf8.count <= 4096 else { return false }
-        return url.pathComponents.dropFirst().allSatisfy(SkyDipInput.safeLabel)
+              url.absoluteString.utf8.count <= 4096, url.user == nil, url.password == nil,
+              let host = url.host, !host.isEmpty, host.utf8.count <= 253,
+              (1...65535).contains(url.port ?? 443),
+              host.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ label in
+                  (1...63).contains(label.count) && label.first != "-" && label.last != "-" &&
+                  label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+              }), let parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              parts.percentEncodedHost == host else { return false }
+        // Veto encoded actions and embedded redirects in any component. The
+        // browser still owns navigation. We only ever press the original node.
+        for encoded in [host, parts.percentEncodedPath, parts.percentEncodedQuery,
+                        parts.percentEncodedFragment].compactMap({ $0 }) {
+            guard let component = encoded.removingPercentEncoding, !component.contains("://"),
+                  !component.contains("\\"), !component.contains("%"),
+                  component.split(whereSeparator: { "/?&=#".contains($0) })
+                    .allSatisfy({ SkyDipInput.safeLabel(String($0)) }) else { return false }
+        }
+        return true
     }
 
     private static func staticLabel(_ title: AXUIElement, of node: AXUIElement) -> String? {
@@ -110,7 +134,7 @@ enum SkyDipControls {
         return AX.value(title, "AXValue") as? String
     }
 
-    static func metadata(_ node: AXUIElement) -> Metadata? {
+    static func metadata(_ node: AXUIElement, labelOnly: Bool = false) -> Metadata? {
         let a = AX.attributes(node, names)
         guard let role = a["AXRole"] as? String, role != "AXSecureTextField",
               a["AXProtectedContent"] as? Bool != true,
@@ -126,9 +150,11 @@ enum SkyDipControls {
         if let title = AX.element(a["AXTitleUIElement"]), let text = staticLabel(title, of: node) {
             labels.append(text)
         }
+        var destination: SkyDipDestination?
         if role == "AXLink" {
             let url = (a["AXURL"] as? URL) ?? (a["AXURL"] as? String).flatMap(URL.init(string:))
-            guard let url, safeLink(url) else { return nil }
+            destination = url.flatMap(SkyDipDestination.init)
+            guard labelOnly || destination != nil else { return nil }
             // Some web engines expose the link text only on a static child.
             var children: CFArray?
             if AXUIElementCopyAttributeValues(node, "AXChildren" as CFString, 0, 2, &children) == .success,
@@ -144,7 +170,8 @@ enum SkyDipControls {
         guard AX.read(a["AXPosition"], type: .cgPoint, into: &origin),
               AX.read(a["AXSize"], type: .cgSize, into: &size) else { return nil }
         return Metadata(role: role, label: labels.first { !$0.isEmpty },
-                        bounds: CGRect(origin: origin, size: size), parent: AX.element(a["AXParent"]))
+                        bounds: CGRect(origin: origin, size: size), parent: AX.element(a["AXParent"]),
+                        destination: destination)
     }
 
     /// Use only the supplied process for lookup. A label elsewhere in the
@@ -166,7 +193,10 @@ enum SkyDipControls {
         for _ in 0..<32 {
             guard ProcessInfo.processInfo.systemUptime < until, AX.inWindow(node, target),
                   let info = metadata(node), info.bounds.contains(point) else { return nil }
-            if buttons.contains(info.role) || fields.contains(info.role) {
+            if buttons.contains(info.role) || fields.contains(info.role) ||
+                (info.role == "AXRow" && candidate?.role == "AXRow") {
+                // A point, OCR match or model hint has no reviewed destination.
+                guard info.destination == candidate?.destination else { return nil }
                 if let candidate {
                     guard info.role == candidate.role, info.bounds == candidate.bounds,
                           info.label?.utf8.elementsEqual(candidate.label.utf8) == true else { return nil }
@@ -228,6 +258,20 @@ enum SkyDipControls {
 
     static func press(_ item: SkyDipCandidate, _ target: SkyDipTarget, _ permit: SkyDipPermit) -> SkyDipResult {
         guard let node = locate(item.point, target, candidate: item) else { return .stale }
+        if item.role == "AXRow" {
+            var settable = DarwinBoolean(false)
+            if AXUIElementIsAttributeSettable(node, "AXSelected" as CFString, &settable) == .success,
+               settable.boolValue {
+                guard AX.value(node, "AXSelected") as? Bool == false,
+                      let fresh = locate(item.point, target, candidate: item), CFEqual(node, fresh)
+                else { return .stale }
+                guard AX.set(node, "AXSelected", kCFBooleanTrue, permit: permit) else { return .unconfirmed }
+                return SkyDipDesktop.verify(permit, message: "Selection verified.") {
+                    SkyDipDesktop.target(matching: target.pid)?.sameWindow(as: target) == true &&
+                        AX.inWindow(node, target) && AX.value(node, "AXSelected") as? Bool == true
+                }
+            }
+        }
         var actions: CFArray?
         guard AXUIElementCopyActionNames(node, &actions) == .success,
               (actions as? [String])?.contains("AXPress") == true else { return .unavailable }

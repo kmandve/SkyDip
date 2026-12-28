@@ -39,6 +39,87 @@ struct SkyDipTaskTests {
         #expect(state.current == nil)
     }
 
+    @Test func mailAndLinkCommandsNeverBecomeGoals() throws {
+        let combined = "open email from Mira Chen about Project briefing then click link View agenda"
+        for request in [combined, "Please \(combined).", "Task: \(combined)", "Task \(combined)"] {
+            #expect(try SkyDipStep.steps(request) == [
+                .email(sender: "Mira Chen", subject: "Project briefing"), .link("View agenda")
+            ])
+        }
+        #expect(try SkyDipStep.steps("Open email from Mira Chen") == [.email(sender: "Mira Chen", subject: nil)])
+        #expect(try SkyDipStep.steps("Open email about Travel plans") == [.email(sender: nil, subject: "Travel plans")])
+        #expect(try SkyDipStep.steps("Task OPEN link View agenda") == [.link("View agenda")])
+        #expect(try SkyDipStep.steps("click   link View agenda") == [.link("View agenda")])
+        for request in ["open email", "open email from", "open email from about Plan",
+                        "open email about", "Task open email from Mira about", "open email Mira",
+                        "click link", "Task open link", "open email from Sender then click link Send",
+                        "open link Reply all", "click link Verify identity", "open link Security code"] {
+            #expect(throws: SkyDipBlock.self) { try SkyDipStep.steps(request) }
+        }
+        #expect(SkyDipCommand.parse("type \(combined)") == .draft(combined))
+        for request in ["Don't open link View agenda", "Open email from Mira?", "Open link https://example.invalid"] {
+            guard case .blocked = SkyDipCommand.parse(request) else { Issue.record("Unsafe phrase"); continue }
+        }
+    }
+
+    @Test func requireOneWholeMessageRecordAndCompleteObservation() throws {
+        func item(_ label: String, role: String = "AXButton") -> SkyDipCandidate {
+            .init(label: label, role: role, bounds: target.bounds, url: URL(string: "https://example.invalid/#mail"))
+        }
+        func page(_ items: [SkyDipCandidate]) -> SkyDipView {
+            .init(target: target, candidates: items, pointer: .zero, visibleText: ["Mira Chen · Project briefing"])
+        }
+        let mira = item("Mira Chen · Travel plans")
+        let alex = item("Alex Rivera • Project briefing")
+        let wanted = SkyDipStep.email(sender: "Mira Chen", subject: "Project briefing")
+        let sender = SkyDipStep.email(sender: "Mira Chen", subject: nil)
+        let subject = SkyDipStep.email(sender: nil, subject: "Project briefing")
+        let mismatches = [mira, alex, item("Amira Chen · Project briefing"), item("Mira Chen Project briefing"),
+                          item("Mira Chen · Project briefing · Other"),
+                          item("Mira Chen · Project briefing", role: "AXTextField")]
+        #expect(try wanted.visibleMatch(in: page(mismatches)) == nil)
+        #expect(try sender.visibleMatch(in: page([mira, alex])) == mira)
+        #expect(try subject.visibleMatch(in: page([mira, alex])) == alex)
+        for role in ["AXRow", "AXButton", "AXLink"] {
+            let selected = item("MÍRA  Chen — Project Ｂriefing", role: role)
+            let view = page(mismatches + [selected])
+            #expect(try wanted.visibleMatch(in: view) == selected)
+            #expect(throws: SkyDipBlock.ambiguous) { try sender.visibleMatch(in: view) }
+            #expect(throws: SkyDipBlock.ambiguous) { try subject.visibleMatch(in: view) }
+            #expect(throws: SkyDipBlock.ambiguous) {
+                try wanted.visibleMatch(in: page([selected, item("Mira Chen · Project briefing")]))
+            }
+        }
+        let truncated = page([mira] + Array(repeating: alex, count: 79) + [mira])
+        #expect(throws: SkyDipBlock.ambiguous) { try sender.visibleMatch(in: truncated) }
+    }
+
+    @Test func explicitLinkBindsExactDestinationAndRole() throws {
+        let step = SkyDipStep.link("View agenda")
+        func link(_ suffix: String) -> SkyDipCandidate {
+            .init(label: "View agenda", role: "AXLink", bounds: target.bounds,
+                  url: URL(string: "https://example.invalid/" + suffix))
+        }
+        func page(_ items: [SkyDipCandidate]) -> SkyDipView {
+            .init(target: target, candidates: items, pointer: .zero)
+        }
+        let button = SkyDipCandidate(label: "View agenda", role: "AXButton", bounds: target.bounds)
+        let actual = link("day?ref=private-value#agenda")
+        #expect(try step.visibleMatch(in: page([button])) == nil)
+        #expect(try step.visibleMatch(in: page([button, actual])) == actual)
+        #expect(actual.linkHost == "example.invalid")
+        #expect(!String(describing: actual).contains("private-value"))
+        for other in [link("day?ref=private-value#other"), link("day?ref=two#agenda"), link("week")] {
+            #expect(throws: SkyDipBlock.ambiguous) { try step.visibleMatch(in: page([actual, other])) }
+            #expect(throws: SkyDipBlock.changed) { try page([other]).unique(actual) }
+        }
+        for url in [nil, URL(string: "mailto:test@example.invalid"), URL(string: "https://example.invalid/reset")] {
+            let unbound = SkyDipCandidate(label: actual.label, role: actual.role, bounds: target.bounds, url: url)
+            #expect(throws: SkyDipBlock.unauthorized) { try step.visibleMatch(in: page([unbound])) }
+            #expect(throws: SkyDipBlock.ambiguous) { try step.visibleMatch(in: page([unbound, actual])) }
+        }
+    }
+
     @Test func taskLimitsAndCorrections() throws {
         var state = SkyDipProgress(start: target, steps: [.goal("Review items")])
         try state.begin("a")

@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CryptoKit
 
 /// Model output is a bounded proposal. Only the native controller can authorize it.
 public struct SkyDipChoice: Codable, Equatable, Sendable {
@@ -71,17 +72,35 @@ public enum SkyDipBlock: LocalizedError, Equatable {
     }
 }
 
+/// Retain enough to show a host and compare the exact destination (including
+/// query and fragment). Never retain a raw href in a scene, prompt or history.
+struct SkyDipDestination: Equatable, Sendable {
+    let host: String
+    private let fingerprint: SHA256.Digest
+
+    init?(_ url: URL) {
+        guard SkyDipControls.safeLink(url), let host = url.host else { return nil }
+        self.host = host.lowercased()
+        fingerprint = SHA256.hash(data: Data(url.absoluteString.utf8))
+    }
+}
+
 public struct SkyDipCandidate: Equatable, Sendable {
     public let label: String
     public let role: String
     public let bounds: CGRect
-    public init(label: String, role: String, bounds: CGRect) {
+    let destination: SkyDipDestination?
+    public var linkHost: String? { destination?.host }
+
+    public init(label: String, role: String, bounds: CGRect, url: URL? = nil) {
         self.label = label
         self.role = role
         self.bounds = bounds
+        self.destination = role == "AXLink" ? url.flatMap(SkyDipDestination.init) : nil
     }
     public var point: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
-    public var key: String {
+    public var key: String { Self.normalized(label) }
+    static func normalized(_ label: String) -> String {
         label.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
                       locale: Locale(identifier: "en_US_POSIX"))
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -96,8 +115,11 @@ public struct SkyDipView: Equatable, Sendable {
     public let visibleText: [String]
     public let pointer: CGPoint
     public let time: TimeInterval
+    public let complete: Bool
     public init(target: SkyDipTarget, candidates: [SkyDipCandidate], pointer: CGPoint,
-                time: TimeInterval = ProcessInfo.processInfo.systemUptime, visibleText: [String] = []) {
+                time: TimeInterval = ProcessInfo.processInfo.systemUptime, visibleText: [String] = [],
+                complete: Bool = true) {
+        self.complete = complete && candidates.count <= 80
         self.visibleText = Array(visibleText.prefix(32))
         self.target = target
         self.candidates = Array(candidates.prefix(80))
@@ -109,6 +131,9 @@ public struct SkyDipView: Equatable, Sendable {
         let matches = candidates.filter { $0.key == item.key && $0.role == item.role }
         guard !item.key.isEmpty, matches.count == 1, let found = matches.first,
               target.bounds.contains(found.point) else { throw SkyDipBlock.ambiguous }
+        if item.role == "AXLink", item.destination == nil || item.destination != found.destination {
+            throw SkyDipBlock.changed
+        }
         return found
     }
 

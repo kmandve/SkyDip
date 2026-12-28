@@ -16,6 +16,9 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private var webTurn = 1
     private var taps = 0
     private var monitor: Any?
+    private let inbox = CommandLine.arguments.contains("--inbox")
+    private var loading = true
+    private var expectingAgenda = false
     private let result = NSTextField(labelWithString: "Ready")
 
     static func main() {
@@ -27,11 +30,81 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 470, height: 218),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: inbox ? 960 : 470, height: inbox ? 680 : 218),
                           styleMask: [.titled], backing: .buffered, defer: false)
         window.title = CommandLine.arguments[1]
         window.tabbingMode = .disallowed
         window.delegate = self
+        if inbox { loadInbox() } else { loadForms() }
+        let tag = Int64(CommandLine.arguments[2])!
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .leftMouseUp,
+                                                             .rightMouseDown, .otherMouseDown, .scrollWheel]) { event in
+            guard NSApp.isActive, self.window.isKeyWindow, !self.inbox else { exit(10) }
+            guard event.type == .leftMouseDown || event.type == .leftMouseUp else { exit(11) }
+            guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) == tag else { exit(12) }
+            guard event.window === self.window else { exit(13) }
+            guard abs(event.locationInWindow.x - 230) < 1,
+                  abs(event.locationInWindow.y - 38) < 1 else { exit(14) }
+            return event
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 14) { exit(3) }
+        window.center()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(nil)
+    }
+
+    private func loadInbox() {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(self, name: "check")
+        // Read back the independently rendered message, selection and actual
+        // agenda body. Only the page's own click handlers can produce them.
+        let proof = """
+            document.addEventListener('click', event => {
+              const el = id => document.getElementById(id);
+              const mail = document.querySelectorAll('.mail[aria-current=true]');
+              const link = event.target.closest('a');
+              const valid = mail.length === 1 && mail[0] === document.querySelectorAll('.mail')[2] &&
+                el('subject').textContent === 'Project briefing' && el('sender').textContent === 'From Mira Chen' &&
+                el('body').textContent.startsWith('Our new trail opens next month.') && !el('preview').hidden &&
+                (link ? link === el('open') && link.href === 'https://example.invalid/#agenda' &&
+                        !el('agenda').hidden && el('details').textContent.startsWith('Thursday at 9 am') :
+                        event.target.closest('button') === mail[0] && el('agenda').hidden);
+              window.webkit.messageHandlers.check.postMessage(valid ? document.title : 'invalid');
+            });
+            """
+        configuration.userContentController.addUserScript(.init(source: proof, injectionTime: .atDocumentEnd,
+                                                                 forMainFrameOnly: true))
+        let web = WKWebView(frame: window.contentView!.bounds, configuration: configuration)
+        web.navigationDelegate = self
+        window.contentView!.addSubview(web)
+        let file = URL(fileURLWithPath: CommandLine.arguments.last!)
+        guard let html = try? String(contentsOf: file, encoding: .utf8), html.contains("default-src 'none'"),
+              html.contains("form-action 'none'"), html.contains("base-uri 'none'") else { exit(15) }
+        // Only a private pipe from the test can reset between timings or
+        // mutate the destination during review. Neither operation navigates.
+        FileHandle.standardInput.readabilityHandler = { handle in
+            let request = handle.availableData
+            guard request == Data([1]) || request == Data([2]) else { exit(18) }
+            let change = request == Data([1])
+            let script = change ? "document.getElementById('open').href = '#other'"
+                : "reset(); document.getElementById('preview').hidden && document.title"
+            DispatchQueue.main.async {
+                web.evaluateJavaScript(script) { value, error in
+                    guard error == nil else { exit(19) }
+                    if !change {
+                        guard let title = value as? String, title == "SkyDip practice mail" else { exit(20) }
+                        self.window.title = title
+                    }
+                    self.report(change ? 3 : 4)
+                }
+            }
+        }
+        web.loadHTMLString(html, baseURL: URL(string: "https://example.invalid/"))
+    }
+
+    private func loadForms() {
         field.setAccessibilityLabel("Project name")
         window.contentView!.addSubview(field)
         preview.frame = NSRect(x: 236, y: 130, width: 122, height: 34)
@@ -89,22 +162,6 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
               };
             </script>
             """, baseURL: nil)
-        let tag = Int64(CommandLine.arguments[2])!
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .leftMouseUp,
-                                                             .rightMouseDown, .otherMouseDown, .scrollWheel]) { event in
-            guard NSApp.isActive, self.window.isKeyWindow else { exit(10) }
-            guard event.type == .leftMouseDown || event.type == .leftMouseUp else { exit(11) }
-            guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) == tag else { exit(12) }
-            guard event.window === self.window else { exit(13) }
-            guard abs(event.locationInWindow.x - 230) < 1,
-                  abs(event.locationInWindow.y - 38) < 1 else { exit(14) }
-            return event
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 14) { exit(3) }
-        window.center()
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(nil)
     }
 
     func windowDidResignKey(_ notification: Notification) { exit(4) }
@@ -112,7 +169,18 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        decisionHandler(navigationAction.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
+        let request = navigationAction.request.url?.absoluteString
+        if !inbox {
+            decisionHandler(request == "about:blank" ? .allow : .cancel)
+            return
+        }
+        let initial = loading && navigationAction.targetFrame?.isMainFrame == true &&
+            (request == "about:blank" || request == "https://example.invalid/")
+        loading = false
+        // The fragment handler calls preventDefault. Even same-origin navigation
+        // after loadHTMLString is unexpected and must never leave this page.
+        decisionHandler(initial ? .allow : .cancel)
+        if !initial { exit(16) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -137,6 +205,15 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame else { exit(6) }
+        if inbox {
+            let expected = expectingAgenda ? "Agenda opened · Mira Chen · Project briefing"
+                : "Mira Chen · Project briefing · SkyDip practice mail"
+            guard let title = message.body as? String, title == expected else { exit(17) }
+            window.title = title
+            report(expectingAgenda ? 2 : 1)
+            expectingAgenda.toggle()
+            return
+        }
         if message.body as? String == "tile" {
             taps += 1
             window.title = CommandLine.arguments[1] + " · \(taps)"
@@ -159,9 +236,11 @@ import Testing
 /// Brings one short-lived synthetic helper to the front. Never requests permission.
 /// Set SKYDIP_DESK_BENCHMARK=10 to include typed task routing and live AX observation.
 /// Add SKYDIP_DESK_MODEL_TEST=1 for an on-device goal against the same offline page.
+/// SKYDIP_INBOX_BENCHMARK=10 exercises only the repository's synthetic practice inbox.
 @Suite(.serialized)
 struct SkyDipAXFormTests {
     private static let deskRuns = Int(ProcessInfo.processInfo.environment["SKYDIP_DESK_BENCHMARK"] ?? "") ?? 0
+    private static let inboxRuns = Int(ProcessInfo.processInfo.environment["SKYDIP_INBOX_BENCHMARK"] ?? "") ?? 0
     private static let model = ProcessInfo.processInfo.environment["SKYDIP_DESK_MODEL_TEST"] == "1"
     private static let runs = Int(ProcessInfo.processInfo.environment["SKYDIP_AX_FORM_BENCHMARK"] ?? "") ?? 0
 
@@ -202,7 +281,12 @@ struct SkyDipAXFormTests {
         try await exercise(desk: true)
     }
 
-    private func exercise(desk: Bool) async throws {
+    @Test(.enabled(if: (1...30).contains(inboxRuns) && ready()))
+    func inbox() async throws {
+        try await exercise(desk: true, inbox: true)
+    }
+
+    private func exercise(desk: Bool, inbox: Bool = false) async throws {
         await MainActor.run { _ = NSApplication.shared }
         let token = UUID().uuidString
         let id = "io.github.kmandve.SkyDip.FormFixture." + token
@@ -210,9 +294,15 @@ struct SkyDipAXFormTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(token)
         defer { try? FileManager.default.removeItem(at: root) }
         let fixture = Process()
+        let mutation = Pipe()
         fixture.executableURL = try build(in: root, id: id)
         fixture.arguments = [String(title), String(MiniSkydiveConstants.syntheticEventTag)]
-        if desk {
+        if inbox {
+            fixture.standardInput = mutation
+            var base = URL(fileURLWithPath: #filePath)
+            for _ in 0..<4 { base.deleteLastPathComponent() }
+            fixture.arguments?.append(contentsOf: ["--inbox", base.appendingPathComponent("examples/skydip/inbox.html").path])
+        } else if desk {
             fixture.arguments?.append("--desk")
             if Self.model { fixture.arguments?.append("--model-turn-\(Self.deskRuns + 1)") }
         }
@@ -280,6 +370,12 @@ struct SkyDipAXFormTests {
             return items
         }
 
+        if inbox {
+            try await runInbox(target, permit: SkyDipPermit(owner: owner, generation: revision),
+                               current: { try? current() }, readback: { readback($0) },
+                               send: { try mutation.fileHandleForWriting.write(contentsOf: Data([$0])) })
+            return
+        }
         var items = try controls()
         for _ in 0..<25 where items["Review 1"] == nil {
             try await Task.sleep(for: .milliseconds(40))
@@ -350,9 +446,11 @@ struct SkyDipAXFormTests {
         }
     }
 
-    private func measure(_ label: String, runs: Int, workflow: (Int) async throws -> Void) async throws {
+    private func measure(_ label: String, runs: Int, prepare: (Int) throws -> Void = { _ in },
+                         workflow: (Int) async throws -> Void) async throws {
         var times: [Double] = []
         for index in 1...runs {
+            try prepare(index)
             let start = DispatchTime.now().uptimeNanoseconds
             try await workflow(index)
             times.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
@@ -361,6 +459,81 @@ struct SkyDipAXFormTests {
         let median = (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
         let p95 = sorted[Int(ceil(Double(sorted.count) * 0.95)) - 1]
         print("\(label) n=\(sorted.count) median_ms=\(median) p95_ms=\(p95) failures=0 samples_ms=\(times)")
+    }
+
+    @MainActor
+    private func runInbox(_ target: SkyDipTarget, permit: SkyDipPermit,
+                          current: @escaping () -> SkyDipTarget?, readback: (Int) -> Bool,
+                          send: (UInt8) throws -> Void) async throws {
+        let record = "Mira Chen · Project briefing"
+        let input = SkyDipInput(observe: current) { command, expected, active in
+            guard active(), permit.active, let expected, expected.sameWindow(as: target),
+                  current() == expected, case .press(let item) = command,
+                  (item.role == "AXButton" && item.label == record) ||
+                  (item.role == "AXLink" && item.label == "View agenda" && item.linkHost == "example.invalid")
+            else { return .stale }
+            return SkyDipDesktop.perform(command, expected, permit)
+        }
+        let desk = Desk(input: input)
+        desk.drive = true
+        desk.direct = true
+        defer { desk.privacyPause() }
+        desk.testSurface = { observed in
+            guard observed.sameWindow(as: target), current() == observed else { throw SkyDipBlock.changed }
+            return try await Task.detached {
+                try SkyVision.inspect(observed, pointer: .zero, time: ProcessInfo.processInfo.systemUptime)
+            }.value
+        }
+        let inspect = try #require(desk.testSurface)
+        var page = try await inspect(target)
+        for _ in 0..<25 where !page.candidates.contains(where: { $0.label == record }) {
+            try await Task.sleep(for: .milliseconds(40))
+            page = try await inspect(target)
+        }
+        try #require(page.complete && page.candidates.contains { $0.label == record })
+        for request in ["open email from Mira Chen", "open email about Project briefing", "open link View agenda"] {
+            desk.run(request)
+            let task = try #require(desk.task)
+            await task.value
+            try #require(desk.stepsDone.isEmpty && desk.answer.isEmpty && current() == target && desk.canContinue)
+            try #require(desk.checkpoint?.decisions == 0)
+        }
+        try await measure("desk_inbox", runs: Self.inboxRuns, prepare: { turn in
+            if turn > 1 {
+                try send(2)
+                try #require(readback(4))
+            }
+        }) { _ in
+            try #require(current() != nil && !desk.working && !desk.images && !desk.aloud && !desk.listening)
+            try #require(desk.route == .local && !desk.consent)
+            desk.run("open email from Mira Chen about Project briefing then click link View agenda")
+            let task = try #require(desk.task)
+            await task.value
+            try #require(!desk.canContinue && desk.stepsDone.count == 2, "\(desk.status) after \(desk.stepsDone)")
+            try #require(current() != nil && readback(1) && readback(2), "Missing independent DOM readback.")
+        }
+        // A stale observation with identical visible text and geometry must
+        // fail against the live WebKit node, even with a same-host URL.
+        let end = try #require(current())
+        let after = try await inspect(end)
+        let link = try #require(try SkyDipStep.link("View agenda").visibleMatch(in: after))
+        desk.direct = false
+        desk.run("open link View agenda")
+        let task = try #require(desk.task)
+        for _ in 0..<50 where desk.review == nil && desk.working { try await Task.sleep(for: .milliseconds(10)) }
+        let details = try #require(desk.review?.details)
+        try #require(details.contains("Destination host: example.invalid") && !details.contains("#agenda"))
+        try send(1)
+        try #require(readback(3))
+        let changed = try await inspect(end)
+        let fresh = try #require(try SkyDipStep.link("View agenda").visibleMatch(in: changed))
+        try #require(fresh != link && fresh.bounds == link.bounds && fresh.label == link.label &&
+                     fresh.linkHost == link.linkHost)
+        desk.resolve(true)
+        await task.value
+        try #require(desk.status == SkyDipBlock.changed.localizedDescription && desk.stepsDone.isEmpty)
+        let result = await input.execute(.press(link), target: end, generation: input.generation)
+        try #require(result.status == .denied && current() == end)
     }
 
     @MainActor

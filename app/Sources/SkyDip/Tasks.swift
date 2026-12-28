@@ -41,7 +41,7 @@ extension Desk {
     func condensed(_ lines: [String], bytes: Int) -> [String] {
         var seen = Set<String>(), result = [String]()
         var remaining = bytes
-        for line in lines where !line.isEmpty && seen.insert(line).inserted {
+        for line in lines where !line.isEmpty && !SkyVision.containsURL(line) && seen.insert(line).inserted {
             remaining -= line.utf8.count + 4
             if remaining < 0 { break }
             result.append(line)
@@ -66,7 +66,10 @@ extension Desk {
         switch command {
         case .press(let item):
             guard SkyDipInput.safeLabel(item.label) else { throw SkyDipBlock.unauthorized }
-            detail = "Press “\(item.label)”"
+            if item.role == "AXLink" {
+                guard let host = item.linkHost else { throw SkyDipBlock.unauthorized }
+                detail = "Open “\(item.label)”\nDestination host: \(host)"
+            } else { detail = "Press “\(item.label)”" }
         case .tap(let point, let label):
             guard target.bounds.contains(point), SkyDipInput.safeLabel(label) else { throw SkyDipBlock.unauthorized }
             detail = "Click “\(label)” at \(Int(point.x - target.bounds.minX)), \(Int(point.y - target.bounds.minY))"
@@ -241,6 +244,7 @@ extension Desk {
                 var page: TaskPage
                 var model = false
                 var selected: SkyDipCandidate?
+                var explicit: SkyDipCandidate?
                 var checkPixels = false
                 var summary = ""
                 let expected: String?
@@ -268,6 +272,24 @@ extension Desk {
                     guard page.view.target.bounds.contains(point) else { throw SkyDipBlock.changed }
                     next = .tap(point, "Here")
                     summary = "Clicked at \(Int(point.x)), \(Int(point.y))"
+                case .email, .link:
+                    page = try await snapshot(job, scope: scope, pixels: false)
+                    // A newly opened message can appear before its controls.
+                    // Wait only for AX hydration and never retry an actual press.
+                    if job.index > 0, case .link = step, case .email = job.steps[job.index - 1] {
+                        for delay in [40, 80, 160, 320] {
+                            if try step.visibleMatch(in: page.view) != nil { break }
+                            try await Task.sleep(for: .milliseconds(delay))
+                            page = try await snapshot(job, scope: scope, pixels: false)
+                        }
+                    }
+                    guard let item = try step.visibleMatch(in: page.view) else {
+                        if case .link = step { throw SkyError("No visible link has that label.") }
+                        throw SkyError("No visible message matches. Check the sender and subject.")
+                    }
+                    explicit = item
+                    next = .press(item)
+                    summary = "Opened \(item.label)"
                 case .press(let label), .fill(let label, _):
                     let field: Bool
                     if case .fill = step { field = true } else { field = false }
@@ -352,12 +374,16 @@ extension Desk {
                 try guardCurrent(scope)
                 guard generation == input.generation, drive, uptime < deadline else { throw CancellationError() }
                 // The native input gate revalidates role, point and target again at dispatch.
-                // Reserve a second full scan for asynchronous decisions or visual matching.
+                // Also confirm that an explicit message/link is still unique,
+                // even when approval took less than the usual refresh interval.
                 let fresh: TaskPage
-                if model || checkPixels || uptime - page.view.time > 0.25 {
+                if explicit != nil || model || checkPixels || uptime - page.view.time > 0.25 {
                     fresh = try await snapshot(job, scope: scope, pixels: false)
                 } else { fresh = page }
                 guard fresh.view.target == target else { throw SkyDipBlock.changed }
+                if let explicit {
+                    guard try step.visibleMatch(in: fresh.view) == explicit else { throw SkyDipBlock.changed }
+                }
                 if model || checkPixels {
                     var same = page.view.candidates == fresh.view.candidates && page.view.visibleText == fresh.view.visibleText
                     if checkPixels, case .tap(let point, _) = next {

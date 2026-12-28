@@ -167,7 +167,7 @@ public final class SkyDipInput: @unchecked Sendable {
             guard let target, target.pid > 0, point.x.isFinite, point.y.isFinite,
                   target.bounds.contains(point), Self.safeLabel(label) else { return .unavailable }
         case .press(let item):
-            guard SkyDipControls.accepts(item, in: target, roles: SkyDipControls.buttons) else { return .unavailable }
+            guard SkyDipControls.accepts(item, in: target, roles: SkyDipControls.pressable) else { return .unavailable }
         case .fill(let item, let text):
             guard SkyDipControls.accepts(item, in: target, roles: SkyDipControls.fields),
                   SkyDipCommand.validDraft(text), !text.trimmingCharacters(in: .whitespaces).isEmpty

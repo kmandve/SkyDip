@@ -98,11 +98,17 @@ enum SkyVision {
         return element as! AXUIElement
     }
 
+    static func containsURL(_ text: String) -> Bool {
+        text.contains("://") || text.localizedCaseInsensitiveContains("mailto:") ||
+            text.localizedCaseInsensitiveContains("javascript:")
+    }
+
     static func inspect(_ target: SkyDipTarget, pointer: CGPoint, time: TimeInterval) throws -> SkyDipView {
         let window = try safeWindow(target)
         let fields = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXPosition", "AXSize",
-                      "AXChildren", "AXHidden", "AXProtectedContent"] as CFArray
+                      "AXChildren", "AXHidden", "AXProtectedContent", "AXURL"] as CFArray
         var queue = [window], found: [SkyDipCandidate] = []
+        var complete = true
         var index = 0, visible = [String]()
         let fieldsWithContents: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField",
                                                 "AXSecureTextField", "AXEditableText", "AXTextView"]
@@ -117,13 +123,15 @@ enum SkyVision {
             AXUIElementSetMessagingTimeout(node, 0.04)
             var result: CFArray?
             guard AXUIElementCopyMultipleAttributeValues(node, fields, [], &result) == .success,
-                  let values = result as? [Any], values.count == 9,
-                  let role = values[0] as? String, values[7] as? Bool != true else { continue }
+                  let values = result as? [Any], values.count == 10,
+                  let role = values[0] as? String else { complete = false; continue }
+            if values[7] as? Bool == true { continue }
             if role == "AXSecureTextField" || values[1] as? String == "AXSecureTextField" || values[8] as? Bool == true {
                 throw SkyError("Protected window. Choose a different window.")
             }
             // Text descendants of editable fields can contain private input.
-            if !fieldsWithContents.contains(role), let nested = values[6] as? [AXUIElement], queue.count < 600 {
+            if !fieldsWithContents.contains(role), let nested = values[6] as? [AXUIElement] {
+                if nested.count > 600 - queue.count { complete = false }
                 queue.append(contentsOf: nested.prefix(600 - queue.count))
             }
             guard roles.contains(role) || (role == "AXStaticText" && visible.count < 32), let box = frame(values[4], values[5]), !box.isEmpty,
@@ -132,7 +140,7 @@ enum SkyVision {
                 !$0.isEmpty && $0.count <= 100 && !$0.contains("\n")
             }
             if role == "AXStaticText" {
-                if let text = label ?? (read(node, "AXValue") as? String), !text.isEmpty {
+                if let text = label ?? (read(node, "AXValue") as? String), !text.isEmpty, !containsURL(text) {
                     visible.append(String(text.prefix(140)))
                 }
                 continue
@@ -140,12 +148,14 @@ enum SkyVision {
             // Share the executor's static-title/placeholder fallback. AXValue
             // on an editable field could expose user data and is never a label.
             if let name = label ?? SkyDipInput.controlLabel(node), !name.isEmpty,
-               name.count <= 100, !name.contains("\n") {
-                found.append(.init(label: name, role: role, bounds: box))
+               name.count <= 160, !name.contains("\n"), !containsURL(name) {
+                let url = role == "AXLink" ? (values[9] as? URL ?? (values[9] as? String).flatMap(URL.init(string:))) : nil
+                found.append(.init(label: name, role: role, bounds: box, url: url))
             }
         }
         _ = try safeWindow(target)
-        return SkyDipView(target: target, candidates: found, pointer: pointer, time: time, visibleText: visible)
+        return SkyDipView(target: target, candidates: found, pointer: pointer, time: time, visibleText: visible,
+                          complete: complete && index == queue.count)
     }
 
     /// One foreground window only. No unfiltered display fallback or recording at idle.

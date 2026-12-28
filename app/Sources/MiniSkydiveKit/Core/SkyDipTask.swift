@@ -5,6 +5,8 @@ import CoreGraphics
 /// Screen text and model responses never pass through this grammar.
 public enum SkyDipStep: Equatable, Sendable {
     case press(String)
+    case email(sender: String?, subject: String?)
+    case link(String)
     case fill(String, String)
     case see(String)
     case atPointer
@@ -19,6 +21,7 @@ public enum SkyDipStep: Equatable, Sendable {
         guard !text.isEmpty, text.utf8.count <= 4096, !text.contains("?"),
               !text.contains("\n"), !text.contains(";") else { return nil }
         if case .blocked = SkyDipCommand.parse(text) { return nil }
+        var taskGoal: String?
         if text.lowercased().hasPrefix("task ") || text.lowercased().hasPrefix("task: ") {
             let goal = String(text.dropFirst(text.lowercased().hasPrefix("task: ") ? 6 : 5))
             guard !goal.trimmingCharacters(in: .whitespaces).isEmpty else { throw SkyDipBlock.invalid }
@@ -31,15 +34,19 @@ public enum SkyDipStep: Equatable, Sendable {
                 }
             }
             if let recipe = SkyDipJob.recipe(goal) { return recipe.map { .key($0) } }
-            return [.goal(goal)]
+            taskGoal = goal
+            text = goal.trimmingCharacters(in: .whitespaces)
+            if text.lowercased().hasPrefix("please ") { text.removeFirst(7) }
         }
         let lower = text.lowercased()
-        if ["type ", "dictate ", "write the words "].contains(where: lower.hasPrefix) { return nil }
         let pieces = text.replacingOccurrences(of: " then ", with: "\n", options: .caseInsensitive)
             .components(separatedBy: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " ,")) }
+        // The Task button must also keep explicit mail/link steps deterministic.
+        if let taskGoal, !pieces.contains(where: isMailOrLink) { return [.goal(taskGoal)] }
+        if ["type ", "dictate ", "write the words "].contains(where: lower.hasPrefix) { return nil }
         guard (1...12).contains(pieces.count) else { throw SkyDipBlock.limit }
         if pieces.count == 1 {
-            guard ["fill ", "enter ", "press ", "click here", "click there", "click at ", "wait for "]
+            guard isMailOrLink(text) || ["fill ", "enter ", "press ", "click here", "click there", "click at ", "wait for "]
                 .contains(where: lower.hasPrefix) else { return nil }
         }
         var result = [Self]()
@@ -48,7 +55,9 @@ public enum SkyDipStep: Equatable, Sendable {
             let phrase = part.lowercased()
             guard !part.isEmpty else { throw SkyDipBlock.invalid }
             if case .blocked = SkyDipCommand.parse(part) { throw SkyDipBlock.unauthorized }
-            if phrase == "click here" || phrase == "click there" {
+            if isMailOrLink(part) {
+                result.append(try mailOrLink(part))
+            } else if phrase == "click here" || phrase == "click there" {
                 guard pieces.count == 1 else { throw SkyDipBlock.unauthorized }
                 result.append(.atPointer)
             } else if phrase.hasPrefix("click at ") {
@@ -86,6 +95,72 @@ public enum SkyDipStep: Equatable, Sendable {
             } else { throw SkyDipBlock.invalid }
         }
         return result
+    }
+
+    private static func isMailOrLink(_ text: String) -> Bool {
+        let prefix = text.lowercased().split(whereSeparator: \.isWhitespace).prefix(2).joined(separator: " ")
+        return ["open email", "click link", "open link"].contains(prefix.trimmingCharacters(in: .punctuationCharacters))
+    }
+
+    private static func mailOrLink(_ text: String) throws -> Self {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        func label(_ parts: ArraySlice<Substring>) throws -> String {
+            let value = parts.joined(separator: " ")
+            guard SkyDipInput.safeLabel(value) else { throw SkyDipBlock.unauthorized }
+            return value
+        }
+        guard words.count >= 3 else { throw SkyDipBlock.invalid }
+        if words[1].lowercased() == "link" { return .link(try label(words[2...])) }
+        guard words[1].lowercased() == "email" else { throw SkyDipBlock.invalid }
+        switch words[2].lowercased() {
+        case "about": return .email(sender: nil, subject: try label(words[3...]))
+        case "from":
+            if let split = words[3...].firstIndex(where: { $0.lowercased() == "about" }) {
+                return .email(sender: try label(words[3..<split]), subject: try label(words[(split + 1)...]))
+            }
+            return .email(sender: try label(words[3...]), subject: nil)
+        default: throw SkyDipBlock.invalid
+        }
+    }
+
+    /// Match both fields of one accessible record, never text in a neighboring
+    /// row, the message body or a substring of another sender's name.
+    public func visibleMatch(in view: SkyDipView) throws -> SkyDipCandidate? {
+        guard view.complete else { throw SkyDipBlock.ambiguous }
+        let matches: [SkyDipCandidate]
+        switch self {
+        case .email(let sender, let subject):
+            guard sender != nil || subject != nil else { throw SkyDipBlock.invalid }
+            let from = sender.map(SkyDipCandidate.normalized), about = subject.map(SkyDipCandidate.normalized)
+            matches = view.candidates.filter { item in
+                guard ["AXRow", "AXButton", "AXLink"].contains(item.role),
+                      let record = item.mailRecord else { return false }
+                return (from == nil || from == record.sender) && (about == nil || about == record.subject)
+            }
+        case .link(let label):
+            let key = SkyDipCandidate.normalized(label)
+            matches = view.candidates.filter { $0.role == "AXLink" && $0.key == key }
+        default: throw SkyDipBlock.invalid
+        }
+        guard let item = matches.first else { return nil }
+        guard matches.count == 1 else { throw SkyDipBlock.ambiguous }
+        guard !item.bounds.isEmpty, view.target.bounds.contains(item.bounds), SkyDipInput.safeLabel(item.label),
+              item.role != "AXLink" || item.linkHost != nil else { throw SkyDipBlock.unauthorized }
+        return item
+    }
+}
+
+extension SkyDipCandidate {
+    var mailRecord: (sender: String, subject: String)? {
+        let parts = key.split(omittingEmptySubsequences: false) { "·•—|".contains($0) }
+        guard parts.count == 2 else { return nil }
+        var sender = parts[0].trimmingCharacters(in: .whitespaces)
+        var subject = parts[1].trimmingCharacters(in: .whitespaces)
+        if sender.hasPrefix("from ") { sender.removeFirst(5) }
+        else if sender.hasPrefix("from: ") { sender.removeFirst(6) }
+        if subject.hasPrefix("subject: ") { subject.removeFirst(9) }
+        guard !sender.isEmpty, !subject.isEmpty else { return nil }
+        return (sender, subject)
     }
 }
 
@@ -164,6 +239,7 @@ public struct SkyDipProgress: Sendable {
         var result = [Int: SkyDipChoice.Action]()
         for (index, item) in candidates.enumerated() {
             guard let kind = action(item), SkyDipInput.safeLabel(item.label),
+                  item.role != "AXLink" || item.linkHost != nil,
                   !completedControls.contains(item),
                   allowed[kind]?.contains(words(item.label)) != false else { continue }
             result[index + 1] = kind

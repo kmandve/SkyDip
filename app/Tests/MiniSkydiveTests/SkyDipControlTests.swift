@@ -26,7 +26,8 @@ struct SkyDipControlTests {
             return SkyDipResult(.verified, "Observed")
         }
         let commands: [SkyDipCommand] = [
-            .press(item("AXButton", "Preview")), .press(item("AXLink", "Details")),
+            .press(item("AXButton", "Preview")),
+            .press(.init(label: "Details", role: "AXLink", bounds: rect, url: URL(string: "https://example.invalid/"))),
             .press(item("AXDisclosureTriangle", "More")), .press(item("AXPopUpButton", "Font")),
             .fill(item("AXTextField"), "Café"), .fill(item("AXTextArea"), "Longer β"),
             .fill(item("AXComboBox"), "Lime"), .tap(item("AXGroup").point, "Here")
@@ -77,9 +78,17 @@ struct SkyDipControlTests {
     @Test func linkDestinations() throws {
         let ordinary = try #require(URL(string: "https://example.invalid/help/article"))
         #expect(SkyDipControls.safeLink(ordinary))
+        let http = try #require(URL(string: "http://example.invalid:8080/help?topic=agenda#next"))
+        #expect(SkyDipControls.safeLink(http))
         for address in ["file:///tmp/document", "javascript:void(0)", "mailto:nobody@example.invalid",
                         "https://example.invalid/account", "https://example.invalid/checkout",
-                        "https://name@example.invalid/info"] {
+                        "https://name@example.invalid/info", "https://example.invalid@other.invalid/details",
+                        "https://example.invalid/#verify", "https://example.invalid/?action=send",
+                        "https://example.invalid/%73end", "https://example.invalid/%2573end",
+                        "https://example.invalid/go?next=https%3A%2F%2Fother.invalid",
+                        "https://example.invalid/sign-in", "https://example.invalid/#unsubscribe",
+                        "https://example.invalid:65536", "https://example..invalid/", "https://login.example.invalid",
+                        "data:text/plain,payload", "tel:1234", "message:latest", "relative"] {
             let url = try #require(URL(string: address))
             #expect(!SkyDipControls.safeLink(url))
         }
@@ -96,6 +105,7 @@ struct SkyDipControlTests {
         let field = item("AXTextField")
         let commands: [SkyDipCommand] = [
             .press(outside), .press(field), .press(item("AXMenuItem")), .fill(item("AXButton"), "x"),
+            .press(item("AXLink", "Details")), .press(item("AXRow", "Details")),
             .fill(zero, "x"), .fill(field, ""), .fill(field, " "), .fill(field, "x\u{0}y"),
             .fill(field, "no\rreturn"), .fill(field, String(repeating: "x", count: 2049)),
             .tap(.zero, "Here"), .tap(CGPoint(x: CGFloat.nan, y: 105), "Here"),
