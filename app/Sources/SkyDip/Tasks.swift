@@ -353,6 +353,7 @@ extension Desk {
                 var page: TaskPage
                 var model = false
                 var plannedNavigation = false
+                var goalNeedsContext = true
                 var selected: SkyDipCandidate?
                 var explicit: SkyDipCandidate?
                 var checkPixels = false
@@ -517,6 +518,10 @@ extension Desk {
                         guard let id = proposed.id, page.view.candidates.indices.contains(id-1) else { throw SkyDipBlock.invalid }
                         let item = try page.view.unique(page.view.candidates[id-1])
                         selected = item
+                        // A model-inferred choice such as the cheapest row
+                        // depends on surrounding data even if its name is stable.
+                        goalNeedsContext = GoalEvidence.comparison(goal) ||
+                            !([goal] + job.adjustments).contains { $0.localizedCaseInsensitiveContains(item.label) }
                         if proposed.action == .fill {
                             guard let value = proposed.text, ([goal] + job.adjustments).contains(where: {
                                 $0.localizedCaseInsensitiveContains(value)
@@ -564,9 +569,12 @@ extension Desk {
                         // Navigation decisions still depend on the scene. A named
                         // action depends on one complete, unchanged control.
                         same = fresh.view.complete && page.view.complete &&
-                            (try? fresh.view.unique(selected)) == selected
+                            (try? fresh.view.unique(selected)) == selected &&
+                            (!goalNeedsContext || (page.view.visibleText == fresh.view.visibleText &&
+                                                   page.view.candidates == fresh.view.candidates))
                     } else if checkPixels {
-                        same = true
+                        same = !model || (page.view.visibleText == fresh.view.visibleText &&
+                                         page.view.candidates == fresh.view.candidates)
                     } else {
                         same = page.view.candidates == fresh.view.candidates && page.view.visibleText == fresh.view.visibleText
                     }
@@ -591,12 +599,15 @@ extension Desk {
                     let signature: String
                     switch next {
                     case .replace, .fill: signature = summary
+                    case .press(let item) where model:
+                        signature = "press \(item.key) \(page.view.visibleText.hashValue)"
                     default: signature = "\(next) \(target.windowTitle.hashValue) \(page.view.visibleText.hashValue)"
                     }
                     try job.begin(signature, proof: proof, model: model, control: selected)
                 }
                 activeProgress = job
                 try guardCurrent(scope)
+                guard uptime < deadline else { throw SkyDipBlock.limit }
                 let result = await input.execute(next, target: target, generation: generation)
                 try guardCurrent(scope)
                 if result.verified {

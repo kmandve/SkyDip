@@ -14,6 +14,12 @@ public enum SkyDipStep: Equatable, Sendable {
     case see(String)
     case waitUntil(String, seconds: Int)
 
+    case atPointer
+    case at(Int, Int)
+    case key(SkyDipCommand)
+    case consult(String)
+    case goal(String)
+
     public static let maxSteps = 48
     public var expectation: (text: String, seconds: Int)? {
         switch self {
@@ -22,11 +28,6 @@ public enum SkyDipStep: Equatable, Sendable {
         default: return nil
         }
     }
-    case atPointer
-    case at(Int, Int)
-    case key(SkyDipCommand)
-    case consult(String)
-    case goal(String)
 
     public static func steps(_ raw: String) throws -> [Self]? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -247,7 +248,6 @@ public struct SkyDipProgress: Sendable {
             (decisions < Self.maxDecisions || pendingProof != nil) && history.count < Self.maxEffects
     }
     private var completedControls = [SkyDipCandidate]()
-    public var hasCompletedControl: Bool { !completedControls.isEmpty }
 
     public init(start: SkyDipTarget, steps: [SkyDipStep]) {
         self.start = start
@@ -369,11 +369,15 @@ public struct SkyDipProgress: Sendable {
                 if !matches.isEmpty { allowed[kind] = matches; break }
             }
         }
+        // A user can request pagination. A matching control is eligible
+        // again only if a later page supplies distinct evidence at dispatch.
+        let repeating = requests.contains { $0.contains(" until ") || $0.contains(" each page ") }
         var result = [Int: SkyDipChoice.Action]()
         for (index, item) in candidates.enumerated() {
             guard let kind = action(item), SkyDipInput.safeLabel(item.label),
                   item.role != "AXLink" || item.linkHost != nil,
-                  !completedControls.contains(item),
+                  !completedControls.contains(item) ||
+                    (repeating && item.role == "AXButton" && ["next", "next page", "load more", "show more"].contains(item.key)),
                   allowed[kind]?.contains(words(item.label)) != false else { continue }
             result[index + 1] = kind
         }

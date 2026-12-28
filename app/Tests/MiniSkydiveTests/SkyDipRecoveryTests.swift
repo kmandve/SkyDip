@@ -129,6 +129,25 @@ struct SkyDipRecoveryTests {
         #expect(!desk.canContinue && desk.activeProgress == nil && desk.checkpoint == nil)
     }
 
+    @Test func boundedPaginationNeedsFreshEvidence() throws {
+        let next = SkyDipCandidate(label: "Next page", role: "AXButton", bounds: a.bounds)
+        var job = SkyDipProgress(start: a, steps: [.goal("Check each page")])
+        try job.begin("press Next page 1")
+        try job.verify(.init(.verified, "Advanced"), advance: false, control: next)
+        #expect(job.proposals(for: "Check each page", candidates: [next])[1] == .choose)
+        #expect(job.proposals(for: "Open Next page", candidates: [next]).isEmpty)
+        #expect(throws: SkyDipBlock.stalled) { try job.begin("press Next page 1") }
+        try job.begin("press Next page 2")
+    }
+
+    @Test func refusalCannotBecomeProof() throws {
+        var job = SkyDipProgress(start: a, steps: [.press("Test"), .see("Done")])
+        try job.begin("Test", proof: "Done")
+        job.invalidateProof()
+        #expect(!job.resumable)
+        #expect(job.history.isEmpty)
+    }
+
     @Test func spatialReferencesStayOnAxis() throws {
         func item(_ label: String, _ x: Int, _ y: Int) -> SkyDipCandidate {
             .init(label: label, role: "AXButton", bounds: CGRect(x: x, y: y, width: 36, height: 24))
