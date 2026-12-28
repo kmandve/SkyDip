@@ -27,6 +27,7 @@ struct SkyDipInputTests {
             #expect(SkyDipCommand.parse(phrase) == expected)
         }
         #expect(SkyDipCommand.parse("compare the selected sheets") == nil)
+        #expect(SkyDipCommand.parse("What is on this screen?") == nil)
     }
 
     @Test("Negations, quotations and ambiguous launches cannot open applications")
@@ -36,7 +37,7 @@ struct SkyDipInputTests {
                        "Open Chrome actually Safari and buy a ticket", "launch Terminal",
                        "run rm", "Open Chrome; open Safari", "scroll down 99 times", ""] {
             guard case .blocked = SkyDipCommand.parse(phrase) else {
-                Issue.record("Unsafe fallback for " + phrase)
+                Issue.record("Unsafe fallback for \(phrase)")
                 continue
             }
         }
