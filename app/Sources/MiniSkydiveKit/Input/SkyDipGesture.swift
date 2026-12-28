@@ -186,6 +186,11 @@ private struct Pointer {
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: number, context: nil,
             eventNumber: count, clickCount: count, pressure: pressed ? 1 : 0)?.cgEvent else { return nil }
         event.flags = []
+        // AppKit's synthetic right-click events can retain the left button
+        // number when converted to CGEvent. Set it for both halves of the pair.
+        if type == .rightMouseDown || type == .rightMouseUp {
+            event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(CGMouseButton.right.rawValue))
+        }
         event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(number))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(number))
