@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -336,3 +337,17 @@ def test_decision_limit_is_literal_and_survives_corrections(limit):
         assert len(calls) == limit
 
     asyncio.run(run())
+
+
+def test_readme_comparison_and_correction():
+    sample = Path(__file__).resolve().parents[1] / "examples" / "skydip"
+    invoices = (sample / "invoices.csv").read_text(encoding="utf-8")
+    payments = (sample / "payments.csv").read_text(encoding="utf-8")
+    index = InvoiceIndex(invoices, payments, as_of="2026-07-01")
+    first = index.preview(month="2026-06")
+    assert first["verified"] and first["ids"] == ["I-14", "I-16"]
+    assert len(first["exceptions"]) == 1
+    rows = {r["invoice_id"]: r for r in csv.DictReader(io.StringIO(first["csv"]))}
+    assert rows["I-14"]["skydip_outstanding"] == "350.00"
+    assert rows["I-18"]["skydip_status"] == "review"
+    assert index.preview(month="2026-06", exclude=["I-14"])["ids"] == ["I-16"]

@@ -38,5 +38,5 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Synthetic test result / 日志或截图（请脱敏 API Key 与隐私路径）
+      label: Synthetic test result / 仅填写模拟测试结果，请勿上传截图、原始日志或密钥
       placeholder: Use only synthetic data. Omit credentials, screenshots, transcripts and raw logs.

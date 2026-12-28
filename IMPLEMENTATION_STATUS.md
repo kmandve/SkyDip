@@ -1,48 +1,69 @@
 # SkyDip development record
 
-## Baseline · 2026-12-28
+**Source build for Apple silicon · 2026-12-28.** The app is installable from source. Default interaction is local. Keep experimental cloud profiles disabled for ordinary regression tests. See [first run](README.md#your-first-minute) and [recovery](docs/SkyDip-build.md#restore-or-remove).
 
-The public fork starts at [MiniSkydive 6b1879a](https://github.com/MiG-NJU/MiniSkydive/commit/6b1879aba6bfd1e5c805eb148313190ae6629417). Only repository documentation has changed. [MiniSkydive-Pro b768c6b](https://github.com/chensnathan/MiniSkydive-Pro/commit/b768c6b48c7cd6a88bd8a157d6db1817a735f7cb) shares ancestor `3979e60` and is a reference for experiments. No donor code has been merged.
+## What ships
 
-The original Python suite ran under Linux x86_64, Xvfb and CPython 3.12.3. It finished in **59.50 seconds** with **353 passed, 3 skipped and 44 warnings**. The skipped tests require a cached SenseVoice model, Windows installers or Windows command execution. The warnings cover deprecated test client, screen capture and locale APIs.
+1. **Isolation and control.** SkyDip has its own bundle identifier, preferences, Keychain namespace and runtime. Only the native executor can act. Cancellation invalidates queued work and stale replies. The Python service authenticates a private loopback session and exposes only reasoning and CSV comparison.
+2. **Speech and reasoning.** Apple speech, typed input, caption previews, push-to-talk, continuous listening and optional speech output run on the Mac. Native commands bypass inference. For other requests the app uses an on-device model or an explicitly selected experimental route. A structured proposal is gated by the original request, current foreground app and evidence. Model-proposed changes require review.
+3. **Execution.** The committed grammar, Accessibility checks, time-aligned pointer history, numbered disambiguation, window OCR and bounded sequences live in Swift. A comparison can collect two to five visible tab excerpts and start a single local inference while navigating back. Remembered selections and local CSV reconciliation handle larger inputs without a cloud loop. CSV export verifies a new copy.
+4. **Packaging and recovery.** The source installer builds the arm64 app, checks signatures and preserves the prior SkyDip build. Two rollback swaps restored both bundles byte for byte on the test Mac. The restored build passed service startup, invoice preview, correction, process restart and readback.
 
-This measures the time to run the tests. Mac speech latency, visual accuracy, energy use, stop latency and provider charges remain unmeasured. No live inference was used.
+The base is [MiniSkydive 6b1879a](https://github.com/MiG-NJU/MiniSkydive/commit/6b1879aba6bfd1e5c805eb148313190ae6629417). [MiniSkydive-Pro b768c6b](https://github.com/chensnathan/MiniSkydive-Pro/commit/b768c6b48c7cd6a88bd8a157d6db1817a735f7cb) informed the bounded timeline. These profiles share a Swift package and source tree. The SkyDip executable takes its own narrow execution path so running it cannot silently inherit upstream tools, provider credentials, capture settings or an existing backend registration.
 
-### Reproduce the Linux check
+## Measurement record
 
-Start at the repository root with the environment in the [README](README.md#try-the-baseline-tests). The reference run used the desktop and audio libraries in the [Linux CI job](.github/workflows/ci.yml) in an isolated environment, including PortAudio, Tk, xdotool, Xvfb and xauth.
+Test machine reported Apple M5, 16 GiB, macOS 27.3.1, Xcode 27.3 and Swift 6.4.4. English synthetic audio came from the installed Samantha voice. There was no microphone capture, cloud inference, external messaging or paid inference. The native measurements below use different start and end events. Do not add percentiles from separate runs.
+
+| Measurement | Attempts | Median | p95 | Verification |
+| --- | ---: | ---: | ---: | --- |
+| End of “next tab” to final transcript | 30 | 218.816 ms | 226.716 ms | One correct final per trial |
+| Same audio to AppKit tab bitmap | 30 | 219.183 ms | 227.099 ms | Selection and color matched, zero failures |
+| Native Control-Tab to Accessibility confirmation | 30 | 8.084 ms | 19.761 ms | Separate disposable app, each change independently checked |
+| Committed “next tab” to offscreen bitmap | 30 | 0.585 ms | 0.714 ms | Injected executor, zero failures |
+| Committed “scroll down twice” to offscreen bitmap | 30 | 0.568 ms | 0.640 ms | Verified two steps, zero failures |
+| Committed “stop” to local invalidation | 30 | 0.004 ms | 0.010 ms | All delayed proposals rejected |
+
+**Method.** The [speech fixture](app/Tests/MiniSkydiveTests/SkyDipSpeechBenchmark.swift) at [877b351](https://github.com/kmandve/SkyDip/commit/877b351a6bba4813d00fb67e734e4c9e187ace5d) replayed 20 ms blocks in real time, with three warmups, on AC power. The reference is the last source sample above 0.005 absolute amplitude. The final callback runs the production parser and input queue with an injected AppKit executor. The worst verified time was 332.515 ms. Bitmap readback excludes an external browser, physical display refresh and Accessibility IPC. A separate ten-trial correction set, “Open Chrome … actually Safari” with a 240 ms gap, produced 10 correct commands, median 515 ms, provisional p95 706 ms to final text. No apps were launched by that correction test.
+
+**Native fixture.** The separate opt-in Accessibility test posted Control-Tab to a temporary AppKit helper with a known PID, window and tab view. It checked the selected tab in the helper, with three warmups and a measured maximum of 19.812 ms. It exercised the lower-level native posting and AX verification path. The in-process bitmap and stop measurements use the installed release executable and exclude speech and external input. The stop number excludes spoken detection and output teardown.
+
+**Idle sample.** The hidden-bar smoke test at 877b351 used 45.39 MiB RSS. CPU time did not increase at 0.01 s resolution over a 3.5 s sample. This exercise excludes global monitors and an active helper. Sustained idle, heat, power and battery drain still need measurement.
+
+## Reproduce
+
+Run from the repository root. These commands use synthetic inputs. The default Swift tests leave hardware-dependent benchmarks disabled. Set `DEVELOPER_DIR` to the Xcode developer directory when command-line tools alone are selected.
 
 ```bash
 git rev-parse HEAD
-.venv/bin/python -m pip install mss
-xvfb-run -a .venv/bin/python -m pytest -q -rs --tb=short
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e '.[dev]'
+.venv/bin/python -m pip install --no-deps silero-vad
+.venv/bin/python -m pytest -q -rs --tb=short
+.venv/bin/python scripts/benchmark.py replay --suite release --seed 42 --trials 30
+(cd app && xcrun swift build && xcrun swift test)
+bash app/scripts/skydip-build.sh --install
+app="$HOME/Applications/SkyDip.app/Contents/MacOS/SkyDip"
+"$app" --permissions
+"$app" --self-test
+"$app" --idle-test
+"$app" --benchmark 30
+"$app" --model-test
+(cd app && SKYDIP_SPEECH_BENCHMARK=10 xcrun swift test --filter SkyDipSpeechBenchmark.pacedCommands)
+(cd app && SKYDIP_SPEECH_TAB_BENCHMARK=30 xcrun swift test -c release --filter SkyDipSpeechBenchmark.speechToVerifiedTab)
 ```
 
-## Work remaining
-
-1. Record the native baseline on an Apple silicon Mac. Establish an isolated app identity, a synthetic replay, a local stop path and privacy controls before testing any live input.
-2. Validate the optional vision route with synthetic data and enforce a free-only budget. A missing or uncertain balance must leave local commands available.
-3. Route common commands locally. Bind every visual decision to the right frame, display and window, then verify the effect.
-4. Compare local speech engines and improve interruption, verification and memory. Check the packaged app, rollback and release permissions.
-
-### Resume on a Mac
-
-Use a clean checkout. Run the [Python setup](README.md#try-the-baseline-tests) first, then record the following with the test result. Do not run a packaging or registration script for this baseline.
+The model check needs a ready system model. The speech checks need an installed English transcription asset. The following additional test briefly activates a disposable helper window and sends it real Control-Tab events. Run only in an unlocked test session with existing Accessibility and event posting rights. Leave the keyboard and pointer alone until the test exits.
 
 ```bash
-git status --short --branch
-git rev-parse HEAD
-sw_vers
-uname -m
-sysctl -n machdep.cpu.brand_string hw.memsize
-swift --version
-(cd app && swift build && swift test)
+(cd app && SKYDIP_AX_TAB_BENCHMARK=30 xcrun swift test -c release --filter SkyDipAXTabTests)
 ```
 
-For each milestone, record what changed, the exact test command, observed results, remaining failures and the next safe step. Keep identifying information, credentials and screen content out of this file.
+For Linux, use CPython 3.12 and the [desktop libraries from CI](.github/workflows/ci.yml), including Xvfb, Tk, xauth, xdotool and PortAudio. Install `mss` in the virtual environment and run `xvfb-run -a .venv/bin/python -m pytest -q -rs --tb=short`. Run Graphify locally with `graphify update .` and `graphify explain SkyDipInput`.
 
-## SkyDip integration · 2026-12-28
+## Boundaries and next tests
 
-The public fork is now SkyDip. The upstream native baseline at `89dc1c7` built on macOS with all 18 Swift tests passing. SkyDip keeps the original entry points separate. Its own authenticated loopback service owns no desktop input and reads no legacy registration. The provider and workflow suites use synthetic inputs. Live billing and private desktop data remain outside these checks.
-
-Reproduce the portable checks with `.venv/bin/python -m pytest -q tests/test_skydip_*.py`. Next check the native executor against focused-window changes and cancellation on the Mac.
+- Only English synthetic speech has been timed. Live microphone performance, room noise, device changes, permission recovery, multi-display use and latency in actual browsers remain open. The installed app is ad hoc signed. There is no notarized binary.
+- Re-check live tab, selection, scroll, interruption and unsent-draft tasks on disposable content in each supported app. The app verifies only the evidence that macOS exposes. A permission failure or unknown state can interrupt a sequence after some steps have already completed.
+- Comparisons read bounded visible excerpts. They can miss clipped, hidden or misrecognized content. Source matching can be wrong. Arbitrary unattended desktop jobs, editing a live spreadsheet in place, account changes and sending messages are outside the available operations. The larger task simulator tests recovery logic separately from the actual Mac UI.
+- No provider has passed a funded or free-account comparison. The Vercel metadata probe checked public endpoint fields with synthetic eligibility. Authentication, private eligibility, provider-side billing, sustained power tests and a matched Skydive comparison remain unverified. Keep cloud optional. Never infer a price saving or head-to-head score from these fixtures.

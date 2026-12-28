@@ -37,3 +37,6 @@ android/keystore/
 # Windows PyInstaller build outputs
 windows/build/
 windows/*.spec
+
+# Local Graphify code index
+/graphify-out/
