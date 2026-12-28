@@ -23,7 +23,21 @@ A disposable test app displayed native AppKit controls and a local WKWebView. Ea
 
 These numbers include input queueing, target checks, Accessibility traversal for forms, native dispatch, verification and helper readback. They exclude the task controller, model, approval, speech, app startup and display refresh. Separate checks covered stale targets, protected fields, a Send button, a nonempty field, repeated action IDs and an inert control. The WebKit helper uses ephemeral page data.
 
-**Workbook processing.** The [local benchmark](scripts/benchmark_workbook.py) highlights 500 cells in a generated 10,000-cell file. It times the edit through reopening and verifying the output. Outside the timer an independent XML check verifies the exact highlights and all 1,000 unaffected formulas with cached values. On Linux x86-64 with Python 3.12, two warmups and 30 measured previews per version, the original editor took 275.99 ms median and 282.73 ms p95. Comparing the reopened XML trees directly and caching namespace lookups reduced them to 182.83 ms and 190.72 ms. A repeat after adding full-range conditions measured 184.57 ms median and 188.02 ms p95. This excludes local service transport, file pickers, disk access and spreadsheet recalculation. Separately, openpyxl read back 500 highlights and 100 unchanged formulas in each of two files generated with openpyxl and XlsxWriter.
+### Through the task controller
+
+In the standalone release run at [bdd242e](https://github.com/kmandve/SkyDip/commit/bdd242eb9c2760c63320c98f0f21bf5975840560), the test passed a typed command to `Desk.run` with Direct Control on. It used a real separate app, live Accessibility, no screen images, no speech, no human approval time and no network. The helper independently checked the result. These figures measure elapsed time through readback and exclude display refresh.
+
+| Command in a disposable window | Correct | Standalone median / p95 | Median / p95 after a separate native test |
+| --- | ---: | ---: | ---: |
+| Fill, press and wait for the result in AppKit | 30/30 per run | 120.78 / 133.37 ms | 43.29 / 50.84 ms |
+| Fill, press and wait for the result in WKWebView | 30/30 per run | 87.90 / 91.53 ms | 10.34 / 13.79 ms |
+| Click a custom WebKit canvas | 30/30 per run | 13.54 / 26.25 ms | 13.28 / 25.37 ms |
+
+The difference between runs depended on test order. Use the standalone figures for planning. Test order also affected app startup and Accessibility state, so these results do not establish an improvement factor over the lower-level input test.
+
+**On-device goal.** An early version passed the single-field simulation yet tried refilling a completed field and chose an unrelated form in a real two-form window. The controller now restricts choices to offered IDs and compatible roles, filters completed controls and gives explicitly named targets priority. With four controls visible, the model filled the web field with Oslo, chose the matching button and reported the updated result. Independent WebKit readback passed. The two single attempts took 1.979 s standalone and 2.103 s after the native test. These are development fixtures used to tune the implementation. They do not estimate performance on new goals.
+
+**Workbook processing.** The [local benchmark](scripts/benchmark_workbook.py) highlights 500 cells in a generated 10,000-cell file. It times the edit through reopening and verifying the output. Outside the timer an independent XML check verifies the exact highlights and all 1,000 unaffected formulas with cached values. On Linux x86-64 with Python 3.12, two warmups and 30 measured previews per version, the original editor took 275.99 ms median and 282.73 ms p95. Comparing the reopened XML trees directly and caching namespace lookups reduced them to 182.83 ms and 190.72 ms. A repeat after adding full-range conditions measured 184.57 ms median and 188.02 ms p95. On the M5, 30 verified previews after two warmups took 64.06 ms median and 74.38 ms p95. A separate openpyxl readback of a conditional highlight verified all 500 matches and all 1,000 formulas. This excludes local service transport, file pickers, disk access and spreadsheet recalculation. Separately, openpyxl read back 500 highlights and 100 unchanged formulas in each of two files generated with openpyxl and XlsxWriter.
 
 ## Earlier release measurements
 
@@ -50,7 +64,7 @@ Test machine reported Apple M5, 16 GiB, macOS 27.3.1, Xcode 27.3 and Swift 6.4.4
 
 | Check | Baseline | SkyDip result |
 | --- | --- | --- |
-| Python, Linux x86-64 and Xvfb | 353 passed, 3 skipped | 576 passed, 3 skipped, 44 warnings in 52.76 s |
+| Python, Linux x86-64 and Xvfb | 353 passed, 3 skipped | 635 passed, 3 skipped, 44 warnings in 55.45 s |
 | Python, macOS arm64 | 349 passed, 7 skipped | 471 passed, 7 skipped, two warnings. The additional README example passed separately. |
 | Swift, macOS | 18 passed | 51 regular tests passed at e6b7f33. The three opt-in benchmarks are run separately. |
 | Long-task simulation | New harness | 120/120 passed, 30 seeds per case, zero network requests |
@@ -93,6 +107,8 @@ The model check needs a ready system model. The speech checks need an installed 
 ```bash
 (cd app && SKYDIP_AX_TAB_BENCHMARK=30 xcrun swift test -c release --filter SkyDipAXTabTests)
 (cd app && SKYDIP_AX_FORM_BENCHMARK=30 xcrun swift test -c release --filter SkyDipAXFormTests)
+(cd app && SKYDIP_DESK_BENCHMARK=30 SKYDIP_DESK_MODEL_TEST=1 xcrun swift test -c release --filter SkyDipAXFormTests.deskWorkflows)
+(cd app && SKYDIP_INBOX_BENCHMARK=30 xcrun swift test -c release --filter SkyDipAXFormTests.inbox)
 ```
 
 For Linux, use CPython 3.12 and the [desktop libraries from CI](.github/workflows/ci.yml), including Xvfb, Tk, xauth, xdotool and PortAudio. Install `mss` in the virtual environment and run `xvfb-run -a .venv/bin/python -m pytest -q -rs --tb=short`. Run Graphify locally with `graphify update .` and `graphify explain SkyDipInput`.
