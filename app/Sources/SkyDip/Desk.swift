@@ -82,6 +82,17 @@ final class Desk: ObservableObject {
             self.caption = ""
             self.sampleDuringSpeech()
         }
+        voice.onEmptyUtterance = { [weak self] in
+            guard let self, self.listening else { return }
+            self.observeTask?.cancel()
+            self.timeline = SkyDipTimeline()
+            self.reference = nil
+            self.caption = ""
+            if self.pushing {
+                self.mute()
+                self.status = "No speech detected. Hold to try again."
+            }
+        }
         voice.onText = { [weak self] text, final in
             guard let self, self.listening, !self.paused else { return }
             self.caption = text

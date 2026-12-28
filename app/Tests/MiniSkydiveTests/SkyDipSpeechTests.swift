@@ -180,6 +180,27 @@ struct SkyDipSpeechTests {
         #expect(r.decoders.count == 1)
     }
 
+    @Test func emptySpeechEndsObservationWithoutDispatchingACommand() throws {
+        let r = Replay(ptt: true)
+        var empty = 0
+        r.speech.onEmptyUtterance = { empty += 1 }
+        r.speech.finish()
+        r.speech.finish()
+        #expect(empty == 1)
+        r.start()
+        r.feed(ms: 120, amplitude: 1400)
+        r.feed(ms: 450)
+        let decoder = try #require(r.decoders.first)
+        decoder.report(.finished(""))
+        decoder.report(.finished(""))
+        #expect(empty == 2)
+        #expect(r.finals.isEmpty)
+        r.feed(ms: 120, amplitude: 1400)
+        #expect(r.activities == 2)
+        r.speech.stop()
+        #expect(empty == 2)
+    }
+
     @Test func escapeAndNewSessionRejectPendingCallbacks() throws {
         let r = Replay(ptt: true)
         r.feed(ms: 200, amplitude: 1000)

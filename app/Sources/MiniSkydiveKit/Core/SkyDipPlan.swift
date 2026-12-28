@@ -14,7 +14,7 @@ public struct SkyDipChoice: Codable, Equatable, Sendable {
     public static func decode(_ raw: String) throws -> Self {
         let data = Data(raw.utf8)
         guard data.count <= 8192,
-              let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choice = try? JSONDecoder().decode(Self.self, from: data)
         else { throw SkyDipBlock.invalid }
         switch choice.action {

@@ -9,6 +9,8 @@ import Speech
 public final class SkyDipSpeech {
     public var onText: ((String, Bool) -> Void)?
     public var onActivity: (() -> Void)?
+    /// Release listening UI and transient observations even if there is no command.
+    public var onEmptyUtterance: (() -> Void)?
     public var onError: ((String) -> Void)?
     public var onLevel: ((Float) -> Void)?
 
@@ -109,6 +111,8 @@ public final class SkyDipSpeech {
                     self.endPushToTalk()
                 } else {
                     // A new input device requires a fresh format, converter and clock.
+                    if self.recognition != nil { self.onEmptyUtterance?() }
+                    guard self.generation == token else { return }
                     let held = self.pushToTalk
                     self.stop()
                     self.pushToTalk = held
@@ -122,8 +126,12 @@ public final class SkyDipSpeech {
     }
 
     private func endPushToTalk() {
-        if recognition == nil { stop() }
-        else { finalize() }
+        guard recognition != nil else {
+            stop()
+            onEmptyUtterance?()
+            return
+        }
+        finalize()
     }
 
     private func resetUtterance() {
@@ -248,8 +256,13 @@ public final class SkyDipSpeech {
             let clearPreview = !preview.isEmpty
             if pushToTalk { stop() }
             else { resetUtterance() }
-            if !final.isEmpty { onText?(final, true) }
-            else if clearPreview { onText?("", false) }
+            if !final.isEmpty {
+                onText?(final, true)
+            } else {
+                let token = generation
+                if clearPreview { onText?("", false) }
+                if generation == token { onEmptyUtterance?() }
+            }
         case .failed(let message):
             fail(message)
         }

@@ -1,10 +1,21 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 import MiniSkydiveKit
 
 @main
 enum SkyDipApp {
     @MainActor static func main() {
+        if CommandLine.arguments.contains("--permissions") {
+            let flags = ["accessibility": AXIsProcessTrusted(),
+                         "screenCapture": CGPreflightScreenCaptureAccess(),
+                         "microphone": AVCaptureDevice.authorizationStatus(for: .audio) == .authorized]
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            guard let data = try? encoder.encode(flags) else { exit(1) }
+            print(String(decoding: data, as: UTF8.self))
+            return
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--benchmark") || CommandLine.arguments.contains("--self-test") {
@@ -88,6 +99,23 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.async { self?.resize(height) }
         })
         bar.contentView = NSHostingView(rootView: view)
+        // Exercise the installed app's normal launch and termination handlers
+        // without showing a window or subscribing to global input.
+        if CommandLine.arguments.contains("--idle-test") {
+            bar.contentView?.layoutSubtreeIfNeeded()
+            // Allow a short steady-state resource sample after launch.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [self] in
+                guard !bar.isVisible, !desk.listening, !desk.drive, !desk.screen, !desk.images,
+                      !desk.working, !desk.aloud, desk.route == .local, desk.review == nil,
+                      let size = bar.contentView?.fittingSize, size.width > 0, size.height > 0 else {
+                    fputs("SkyDip idle launch check failed.\n", stderr)
+                    exit(1)
+                }
+                print("SkyDip launched idle with local routing and input and capture off.")
+                quit()
+            }
+            return
+        }
         place()
         openBar()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -214,5 +242,6 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         desk.privacyPause()
         hotkeys.stop()
         monitors.forEach { NSEvent.removeMonitor($0) }
+        if CommandLine.arguments.contains("--idle-test") { print("SkyDip completed shutdown.") }
     }
 }

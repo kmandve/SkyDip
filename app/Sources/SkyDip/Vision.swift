@@ -124,8 +124,8 @@ enum SkyVision {
         #if compiler(>=6.2) && canImport(FoundationModels)
         if #available(macOS 26.0, *), SystemLanguageModel.default.availability == .available {
             let session = LanguageModelSession(model: SystemLanguageModel.default)
-            let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: 384)
             #if compiler(>=6.4)
+            let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 384)
             if #available(macOS 27.0, *), let frame, SystemLanguageModel.default.capabilities.contains(.vision) {
                 let response = try await session.respond(options: options) {
                     prompt
@@ -133,6 +133,8 @@ enum SkyVision {
                 }
                 return response.content
             }
+            #else
+            let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: 384)
             #endif
             return try await session.respond(to: prompt, options: options).content
         }
