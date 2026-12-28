@@ -1,0 +1,233 @@
+import AppKit
+import ApplicationServices
+import Foundation
+
+/// A window identity, in global Quartz points. Real observations also carry the
+/// window's AX identity so two same-title windows cannot be interchanged.
+public struct SkyDipTarget: Equatable, @unchecked Sendable {
+    public let pid: pid_t
+    public let bundleID: String
+    public let windowTitle: String
+    public let bounds: CGRect
+    let window: AXUIElement?
+
+    public init(pid: pid_t, bundleID: String, windowTitle: String, bounds: CGRect) {
+        self.init(pid: pid, bundleID: bundleID, windowTitle: windowTitle, bounds: bounds, window: nil)
+    }
+
+    init(pid: pid_t, bundleID: String, windowTitle: String, bounds: CGRect, window: AXUIElement?) {
+        self.pid = pid
+        self.bundleID = bundleID
+        self.windowTitle = windowTitle
+        self.bounds = bounds
+        self.window = window
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.pid == rhs.pid, lhs.bundleID == rhs.bundleID, lhs.windowTitle == rhs.windowTitle,
+              lhs.bounds == rhs.bounds else { return false }
+        switch (lhs.window, rhs.window) {
+        case (nil, nil): return true
+        case let (a?, b?): return CFEqual(a, b)
+        default: return false
+        }
+    }
+}
+
+public struct SkyDipResult: Equatable, Sendable {
+    public enum Status: String, Sendable { case verified, denied, cancelled, unknown }
+    public let status: Status
+    public let message: String
+    public var verified: Bool { status == .verified }
+
+    public init(_ status: Status, _ message: String) {
+        self.status = status
+        self.message = message
+    }
+
+    static let stopped = Self(.cancelled, "Stopped.")
+    static let stale = Self(.denied, "The active window changed. Please try again.")
+    static let unavailable = Self(.denied, "This action isn't available here.")
+    static let unconfirmed = Self(.unknown, "I couldn't verify the result. Check it before continuing.")
+}
+
+/// All effects, including those originating in the model, pass through this queue.
+/// Cancellation never waits behind queued work, AX observation or model output.
+public final class SkyDipInput: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "SkyDip.input", qos: .userInitiated)
+    private let lock = NSLock()
+    private var epoch: UInt64 = 0
+    // Only the serial queue accesses receipts. The old epoch is rejected even
+    // after its receipts are gone. A full epoch fails closed instead of evicting IDs.
+    private var receiptEpoch: UInt64 = 0
+    private var receipts: [UUID: SkyDipResult] = [:]
+    private let observe: () -> SkyDipTarget?
+    private let perform: (SkyDipCommand, SkyDipTarget?, SkyDipPermit) -> SkyDipResult
+
+    public init() {
+        self.observe = SkyDipDesktop.target
+        self.perform = SkyDipDesktop.perform
+    }
+
+    /// Isolated fixture path. A supplied observer and executor replace both native hooks.
+    public init(observe: @escaping () -> SkyDipTarget?,
+                perform: @escaping (SkyDipCommand, SkyDipTarget?, @escaping () -> Bool) -> SkyDipResult) {
+        self.observe = observe
+        self.perform = { command, target, permit in
+            perform(command, target, { permit.active })
+        }
+    }
+
+    public var generation: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return epoch
+    }
+
+    public func cancel() { invalidate(nil) }
+
+    private func invalidate(_ expected: UInt64?) {
+        lock.lock()
+        defer { lock.unlock() }
+        if expected == nil || epoch == expected { epoch &+= 1 }
+    }
+
+    /// The last cancellation check and the native post form one atomic operation.
+    /// Keep slow AX reads, launches and verification outside this critical section.
+    fileprivate func issue(_ expected: UInt64, _ send: () -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard expected == epoch else { return false }
+        send()
+        return true
+    }
+
+    public func target() async -> SkyDipTarget? {
+        let revision = generation
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                let target = self.generation == revision ? self.observe() : nil
+                continuation.resume(returning: self.generation == revision ? target : nil)
+            }
+        }
+    }
+
+    public func execute(_ command: SkyDipCommand, target: SkyDipTarget?, generation: UInt64,
+                        id: UUID = UUID()) async -> SkyDipResult {
+        let expires = ProcessInfo.processInfo.systemUptime + 1
+        return await withTaskCancellationHandler(operation: {
+            await withCheckedContinuation { continuation in
+                queue.async {
+                    let permit = SkyDipPermit(owner: self, generation: generation)
+                    guard permit.active else { return continuation.resume(returning: .stopped) }
+                    if self.receiptEpoch != generation {
+                        self.receiptEpoch = generation
+                        self.receipts.removeAll(keepingCapacity: true)
+                    }
+                    if let result = self.receipts[id] {
+                        return continuation.resume(returning: result)
+                    }
+                    guard self.receipts.count < 2048 else {
+                        return continuation.resume(returning: .unavailable)
+                    }
+                    let result: SkyDipResult
+                    if ProcessInfo.processInfo.systemUptime > expires {
+                        result = .stale
+                    } else {
+                        result = self.dispatch(command, target, permit)
+                    }
+                    self.receipts[id] = result
+                    continuation.resume(returning: permit.active ? result : .stopped)
+                }
+            }
+        }, onCancel: { [weak self] in self?.invalidate(generation) })
+    }
+
+    private func dispatch(_ command: SkyDipCommand, _ target: SkyDipTarget?,
+                          _ permit: SkyDipPermit) -> SkyDipResult {
+        switch command {
+        case .stop, .pause, .clearMarks: return .unavailable // handled in the app
+        case .blocked(let reason): return SkyDipResult(.denied, reason)
+        case .openApp(let bundle):
+            guard SkyDipCommand.apps.values.contains(bundle) else { return .unavailable }
+        case .calculate(let a, let b):
+            guard SkyDipCommand.validProduct(a, b) else { return .unavailable }
+        case .draft(let text):
+            guard SkyDipCommand.validDraft(text) else { return .unavailable }
+        case .find(let query):
+            guard query.isEmpty || (query.count <= 160 && SkyDipCommand.validDraft(query)) else { return .unavailable }
+        case .click(let point, let label):
+            guard target?.bounds.contains(point) == true, Self.safeLabel(label) else { return .unavailable }
+        case .scroll(let count):
+            guard count != 0, (-5...5).contains(count) else { return .unavailable }
+        case .nextTab, .previousTab, .newTab: break
+        }
+        let action: SkyDipCommand
+        let repeats: Int
+        if case .scroll(let count) = command {
+            action = .scroll(count.signum())
+            repeats = abs(count)
+        } else {
+            action = command
+            repeats = 1
+        }
+        var result: SkyDipResult = .unavailable
+        for step in 0..<repeats {
+            guard permit.active else { return .stopped }
+            if let target {
+                guard Self.allowedApp(target.bundleID, for: action), observe() == target else {
+                    return step > 0 ? .unconfirmed : .stale
+                }
+            } else {
+                switch action {
+                case .openApp, .calculate: break
+                default: return .stale
+                }
+            }
+            guard permit.active else { return .stopped }
+            result = perform(action, target, permit)
+            guard result.verified else { return step > 0 && permit.active ? .unconfirmed : result }
+        }
+        return result
+    }
+
+    static func allowedApp(_ bundle: String, for action: SkyDipCommand) -> Bool {
+        let browser = SkyDipCommand.browsers.contains(bundle)
+        switch action {
+        case .openApp, .calculate: return true
+        case .newTab, .find: return browser
+        case .nextTab, .previousTab: return browser || bundle == "com.apple.finder"
+        case .draft:
+            // Only apps with a plain, local document editor. In particular,
+            // editable browser controls can include URL bars or JS consoles.
+            return ["com.apple.TextEdit", "com.apple.Notes", "com.apple.mail"].contains(bundle)
+        case .click, .scroll:
+            return browser || SkyDipCommand.apps.values.contains(bundle) ||
+                ["com.apple.iWork.Numbers", "com.apple.iWork.Pages", "com.microsoft.Excel",
+                 "com.microsoft.Word", "com.apple.iWork.Keynote"].contains(bundle)
+        default: return false
+        }
+    }
+
+    /// Reject even a valid model candidate when it looks consequential.
+    /// This profile has no general-purpose button or URL execution path.
+    static func safeLabel(_ label: String) -> Bool {
+        let normalized = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty, normalized.count <= 160, !label.contains("://") else { return false }
+        let tokens = normalized.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                                        locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased().split(whereSeparator: { !$0.isLetter })
+        let blocked: Set<Substring> = ["delete", "remove", "send", "publish", "post", "buy", "pay",
+            "purchase", "subscribe", "account", "password", "login", "security", "transfer", "order",
+            "confirm", "authorize", "allow", "install", "run", "terminal", "console", "submit", "approve",
+            "share", "checkout", "erase", "trash", "discard", "execute", "script", "download"]
+        return !tokens.contains(where: blocked.contains)
+    }
+}
+
+struct SkyDipPermit {
+    let owner: SkyDipInput
+    let generation: UInt64
+    var active: Bool { owner.generation == generation }
+    func issue(_ send: () -> Void) -> Bool { owner.issue(generation, send) }
+}

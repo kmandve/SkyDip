@@ -1,0 +1,154 @@
+import Foundation
+import CoreGraphics
+
+/// A model has no keyboard, shell, coordinate, launch or confirmation capability.
+/// It can choose an observed ID, prepare text, or suggest one reversible navigation.
+public struct SkyDipChoice: Codable, Equatable, Sendable {
+    public enum Action: String, Codable, Sendable {
+        case choose, answer, draft, clarify, down, up, next, previous
+    }
+    public let action: Action
+    public let id: Int?
+    public let text: String?
+
+    public static func decode(_ raw: String) throws -> Self {
+        let data = Data(raw.utf8)
+        guard data.count <= 8192,
+              let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choice = try? JSONDecoder().decode(Self.self, from: data)
+        else { throw SkyDipBlock.invalid }
+        switch choice.action {
+        case .choose:
+            guard Set(obj.keys) == ["action", "id"], let id = choice.id, (1...80).contains(id) else {
+                throw SkyDipBlock.invalid
+            }
+        case .answer, .draft, .clarify:
+            guard Set(obj.keys) == ["action", "text"], let value = choice.text,
+                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, value.count <= 3000
+            else { throw SkyDipBlock.invalid }
+        default:
+            guard obj.count == 1 else { throw SkyDipBlock.invalid }
+        }
+        return choice
+    }
+}
+
+public enum SkyDipBlock: LocalizedError, Equatable {
+    case invalid, changed, ambiguous, unauthorized, stalled, limit
+    public var errorDescription: String? {
+        switch self {
+        case .invalid: return "I couldn't verify the response. No further input."
+        case .changed: return "The target changed. Please try again."
+        case .ambiguous: return "I need a unique visible label. Which item do you mean?"
+        case .unauthorized: return "That action needs a more specific request."
+        case .stalled: return "Progress stopped. Check the last change."
+        case .limit: return "Reached the task limit. Check progress before continuing."
+        }
+    }
+}
+
+public struct SkyDipCandidate: Equatable, Sendable {
+    public let label: String
+    public let role: String
+    public let bounds: CGRect
+    public init(label: String, role: String, bounds: CGRect) {
+        self.label = label
+        self.role = role
+        self.bounds = bounds
+    }
+    public var point: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
+    public var key: String {
+        label.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                      locale: Locale(identifier: "en_US_POSIX"))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+
+/// App-owned evidence lives only for the active interaction. Times use system uptime.
+/// Adapted from MiniSkydive-Pro's AV sync buffer. Never replace an expired anchor with the latest.
+public struct SkyDipView: Equatable, Sendable {
+    public let target: SkyDipTarget
+    public let candidates: [SkyDipCandidate]
+    public let pointer: CGPoint
+    public let time: TimeInterval
+    public init(target: SkyDipTarget, candidates: [SkyDipCandidate], pointer: CGPoint,
+                time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        self.target = target
+        self.candidates = Array(candidates.prefix(80))
+        self.pointer = pointer
+        self.time = time
+    }
+
+    public func unique(_ item: SkyDipCandidate) throws -> SkyDipCandidate {
+        let matches = candidates.filter { $0.key == item.key && $0.role == item.role }
+        guard !item.key.isEmpty, matches.count == 1, let found = matches.first,
+              target.bounds.contains(found.point) else { throw SkyDipBlock.ambiguous }
+        return found
+    }
+
+    public func pointed(above: Bool = false) throws -> SkyDipCandidate {
+        let hits = candidates.filter { $0.bounds.contains(pointer) }
+        guard hits.count == 1, let hit = hits.first else { throw SkyDipBlock.ambiguous }
+        if !above { return try unique(hit) }
+        let rows = candidates.filter {
+            $0.role == hit.role && $0.bounds.minX <= pointer.x && $0.bounds.maxX >= pointer.x &&
+                $0.bounds.maxY <= hit.bounds.minY
+        }.sorted { $0.bounds.maxY > $1.bounds.maxY }
+        guard let first = rows.first, rows.dropFirst().first?.bounds.maxY != first.bounds.maxY
+        else { throw SkyDipBlock.ambiguous }
+        return try unique(first)
+    }
+}
+
+public struct SkyDipTimeline {
+    private var samples: [SkyDipView] = []
+    public init() {}
+    public mutating func add(_ sample: SkyDipView) {
+        if let last = samples.last, last.time > sample.time { return }
+        samples.removeAll { sample.time - $0.time > 4 || $0.target != sample.target }
+        if samples.count >= 40 { samples.removeFirst() }
+        samples.append(sample)
+    }
+    public func anchor(at time: TimeInterval) -> SkyDipView? {
+        samples.last { $0.time <= time && time - $0.time <= 0.55 }
+    }
+}
+
+public struct SkyDipJob {
+    public private(set) var instructions: [String]
+    public private(set) var verified: [String] = []
+    private var used = Set<String>()
+    private var decisions = 0
+    public init(_ goal: String) { instructions = [goal] }
+    public mutating func correct(_ correction: String) throws {
+        guard instructions.count < 8 else { throw SkyDipBlock.limit }
+        instructions.append(correction)
+        used.removeAll()
+    }
+    public mutating func beginDecision() throws {
+        guard decisions < 12 else { throw SkyDipBlock.limit }
+        decisions += 1
+    }
+    public mutating func record(_ result: SkyDipResult, identity: String) throws {
+        guard result.verified else { throw SkyDipBlock.stalled }
+        verified.append(identity)
+    }
+    public mutating func reserve(_ identity: String) throws {
+        guard verified.count < 24 else { throw SkyDipBlock.limit }
+        guard used.insert(identity).inserted else { throw SkyDipBlock.stalled }
+    }
+
+    public static func recipe(_ text: String) -> [SkyDipCommand]? {
+        let units = text.lowercased().components(separatedBy: " then ")
+        guard (2...5).contains(units.count) else { return nil }
+        var commands = [SkyDipCommand]()
+        for item in units {
+            guard let command = SkyDipCommand.parse(item.trimmingCharacters(in: CharacterSet(charactersIn: ", "))) else { return nil }
+            switch command {
+            case .nextTab, .previousTab, .newTab, .scroll: commands.append(command)
+            default: return nil
+            }
+        }
+        return commands
+    }
+}

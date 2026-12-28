@@ -1,0 +1,134 @@
+import CoreGraphics
+import Foundation
+
+/// Only committed user text reaches this grammar. A nil result needs interpretation.
+/// A blocked result is final and must never be retried through a model.
+public enum SkyDipCommand: Equatable, Sendable {
+    case stop, pause, clearMarks
+    case nextTab, previousTab, newTab
+    case find(String)
+    case scroll(Int) // positive down, negative up
+    case openApp(String) // allowlisted bundle identifier
+    case calculate(Int, Int) // bounded integer multiplication
+    case click(CGPoint, String) // global Quartz point and exact accessible label
+    case draft(String)
+    case blocked(String)
+
+    static let browsers: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome",
+        "com.google.Chrome.canary", "org.mozilla.firefox", "com.microsoft.edgemac",
+        "com.brave.Browser", "company.thebrowser.Browser", "org.chromium.Chromium",
+        "app.zen-browser.zen", "com.vivaldi.Vivaldi"
+    ]
+    static let apps = [
+        "safari": "com.apple.Safari", "chrome": "com.google.Chrome",
+        "google chrome": "com.google.Chrome", "firefox": "org.mozilla.firefox",
+        "brave": "com.brave.Browser", "arc": "company.thebrowser.Browser",
+        "edge": "com.microsoft.edgemac", "microsoft edge": "com.microsoft.edgemac",
+        "calculator": "com.apple.calculator", "notes": "com.apple.Notes",
+        "finder": "com.apple.finder", "calendar": "com.apple.iCal",
+        "textedit": "com.apple.TextEdit", "text edit": "com.apple.TextEdit",
+        "mail": "com.apple.mail", "preview": "com.apple.Preview",
+        "reminders": "com.apple.reminders", "music": "com.apple.Music",
+        "maps": "com.apple.Maps", "messages": "com.apple.MobileSMS"
+    ]
+
+    public static func parse(_ text: String) -> SkyDipCommand? {
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, raw.utf8.count <= 8192 else { return .blocked("Enter one short command.") }
+        let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".!… "))
+        var phrase = trimmed.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        if phrase.lowercased().hasPrefix("please ") { phrase.removeFirst(7) }
+        let lower = phrase.lowercased().replacingOccurrences(of: "’", with: "'")
+        switch lower {
+        case "stop", "stop now", "cancel", "cancel that", "never mind", "nevermind": return .stop
+        case "pause", "pause listening", "privacy pause": return .pause
+        case "clear marks", "clear the marks", "clear annotations", "clear the annotations": return .clearMarks
+        default: break
+        }
+
+        // Literal dictation cannot turn into a launch, shortcut or submission.
+        for prefix in ["type ", "type the words ", "write the words ", "dictate "].sorted(by: { $0.count > $1.count }) {
+            if lower.hasPrefix(prefix) {
+                let literal = String(phrase.dropFirst(prefix.count))
+                return validDraft(literal) ? .draft(literal) : .blocked("Use a short, single-line draft.")
+            }
+        }
+        let words = lower.split(whereSeparator: { !$0.isLetter && $0 != "'" })
+        let first = words.first ?? ""
+        if raw.contains("?") || raw.contains("\n") || raw.contains(";") ||
+            raw.hasPrefix("\"") || raw.hasPrefix("“") || raw.hasPrefix("'") ||
+            ["how", "why", "who", "where", "what", "when", "should", "would", "could", "can", "is"].contains(first) ||
+            words.contains(where: { ["never", "don't", "dont", "cannot", "can't", "won't"].contains($0) }) ||
+            lower.hasPrefix("do not ") || lower.hasPrefix("not ") || lower.hasPrefix("no ") {
+            return .blocked("I won't act on a quotation, question or negated request.")
+        }
+        switch lower {
+        case "next tab", "switch tab", "switch tabs", "switch to next tab", "switch to the next tab",
+             "go to the next tab", "go to next tab", "move to the next tab": return .nextTab
+        case "previous tab", "prev tab", "switch to previous tab", "switch to the previous tab",
+             "go to previous tab", "go to the previous tab", "back one tab": return .previousTab
+        case "new tab", "open new tab", "open a new tab", "new browser tab",
+             "open a new browser tab", "open a new tab and focus search",
+             "open a new browser tab and focus search": return .newTab
+        case "find", "find on page", "find in page": return .find("")
+        default: break
+        }
+        if lower.hasPrefix("find ") {
+            let query = String(phrase.dropFirst(5))
+            return query.count <= 160 && validDraft(query) ? .find(query) : .blocked("Use a short search term.")
+        }
+        if lower.hasPrefix("scroll ") {
+            let parts = lower.split(separator: " ")
+            if parts.count >= 2, parts[1] == "up" || parts[1] == "down" {
+                let counts = ["": 1, "once": 1, "twice": 2, "one time": 1, "two times": 2,
+                              "three times": 3, "four times": 4, "five times": 5,
+                              "1 time": 1, "2 times": 2, "3 times": 3, "4 times": 4, "5 times": 5]
+                if let n = counts[parts.dropFirst(2).joined(separator: " ")] {
+                    return .scroll(parts[1] == "down" ? n : -n)
+                }
+                if parts.last == "times" { return .blocked("Choose one to five scrolls.") }
+            }
+        }
+        for prefix in ["open calculator and calculate ", "open calculator and multiply ", "calculate ", "multiply "] {
+            guard lower.hasPrefix(prefix) else { continue }
+            let expression = String(lower.dropFirst(prefix.count))
+                .replacingOccurrences(of: "×", with: " * ")
+                .replacingOccurrences(of: "*", with: " * ")
+                .replacingOccurrences(of: "x", with: " * ")
+            let parts = expression.split(separator: " ")
+            if parts.count == 3, ["*", "times", "by"].contains(parts[1]),
+               let a = Int(parts[0]), let b = Int(parts[2]), validProduct(a, b) {
+                return .calculate(a, b)
+            }
+        }
+        for prefix in ["open ", "launch ", "switch to "] where lower.hasPrefix(prefix) {
+            let name = String(lower.dropFirst(prefix.count))
+            if let bundle = apps[name] { return .openApp(bundle) }
+            let correction = name.split(whereSeparator: { $0.isWhitespace || ",.…".contains($0) })
+            if let pivot = correction.firstIndex(of: "actually") {
+                var replacement = correction.dropFirst(pivot + 1)
+                if replacement.first == "open" { replacement = replacement.dropFirst() }
+                guard apps[correction.prefix(pivot).joined(separator: " ")] != nil,
+                      let bundle = apps[replacement.joined(separator: " ")] else {
+                    return .blocked("Which app should I open?")
+                }
+                return .openApp(bundle)
+            }
+        }
+        if words.contains("actually") || words.contains("terminal") || words.contains("shell") ||
+            lower.contains("://") || lower.hasPrefix("run ") || lower.hasPrefix("write ") {
+            return .blocked("Rephrase as one supported action.")
+        }
+        return nil
+    }
+
+    static func validProduct(_ a: Int, _ b: Int) -> Bool {
+        (0...9999).contains(a) && (0...9999).contains(b)
+    }
+
+    static func validDraft(_ text: String) -> Bool {
+        !text.isEmpty && text.utf16.count <= 2048 &&
+            text.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil
+    }
+}

@@ -1,0 +1,405 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+
+/// All calls run on the input queue. Limit each cross-process AX request so
+/// a hung app cannot hold up takeover or indefinitely delay the next request.
+private enum AX {
+    static func attributes(_ element: AXUIElement, _ names: [String]) -> [String: AnyObject] {
+        AXUIElementSetMessagingTimeout(element, 0.030)
+        var result: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray,
+                AXCopyMultipleAttributeOptions(rawValue: 0), &result) == .success,
+              let values = result as? [AnyObject], values.count == names.count else { return [:] }
+        return Dictionary(uniqueKeysWithValues: zip(names, values))
+    }
+
+    static func value(_ element: AXUIElement, _ name: String) -> AnyObject? {
+        AXUIElementSetMessagingTimeout(element, 0.030)
+        var result: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success else { return nil }
+        return result
+    }
+
+    static func element(_ object: AnyObject?) -> AXUIElement? {
+        guard let object, CFGetTypeID(object) == AXUIElementGetTypeID() else { return nil }
+        return (object as! AXUIElement)
+    }
+
+    static func read<T>(_ object: AnyObject?, type: AXValueType, into result: inout T) -> Bool {
+        guard let object, CFGetTypeID(object) == AXValueGetTypeID() else { return false }
+        let value = object as! AXValue
+        guard AXValueGetType(value) == type else { return false }
+        return withUnsafeMutablePointer(to: &result) { AXValueGetValue(value, type, $0) }
+    }
+
+    static func inWindow(_ node: AXUIElement, _ target: SkyDipTarget) -> Bool {
+        var pid: pid_t = 0
+        guard let expected = target.window, AXUIElementGetPid(node, &pid) == .success, pid == target.pid else {
+            return false
+        }
+        if CFEqual(node, expected) { return true }
+        guard let actual = element(value(node, "AXWindow")) else { return false }
+        return CFEqual(expected, actual)
+    }
+
+    static func hit(_ point: CGPoint, _ target: SkyDipTarget) -> AXUIElement? {
+        guard target.bounds.contains(point), point.x.isFinite, point.y.isFinite else { return nil }
+        let root = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(root, 0.030)
+        var result: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &result) == .success,
+              let result, inWindow(result, target) else { return nil }
+        return result
+    }
+
+    static func focused(_ target: SkyDipTarget) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(target.pid)
+        guard let field = element(value(app, "AXFocusedUIElement")), inWindow(field, target) else { return nil }
+        return field
+    }
+
+    static func set(_ node: AXUIElement, _ name: String, _ data: CFTypeRef, permit: SkyDipPermit) -> Bool {
+        AXUIElementSetMessagingTimeout(node, 0.030)
+        var status = AXError.failure
+        guard permit.issue({ status = AXUIElementSetAttributeValue(node, name as CFString, data) }) else { return false }
+        return status == .success
+    }
+
+    /// Only descend through a few layers of application chrome. Reading a
+    /// browser page, a document body or its full AX tree is unnecessary here.
+    static func search(_ root: AXUIElement, limit: Int, seconds: TimeInterval,
+                       match: (AXUIElement, String) -> Bool) {
+        let until = ProcessInfo.processInfo.systemUptime + seconds
+        var nodes = [root]
+        var index = 0
+        while index < nodes.count && ProcessInfo.processInfo.systemUptime < until {
+            let node = nodes[index]
+            index += 1
+            let role = value(node, "AXRole") as? String ?? ""
+            if match(node, role) { return }
+            guard nodes.count < limit,
+                  ["AXWindow", "AXToolbar", "AXGroup", "AXSplitGroup", "AXScrollArea", "AXUnknown"].contains(role)
+            else { continue }
+            var children: CFArray?
+            if AXUIElementCopyAttributeValues(node, "AXChildren" as CFString, 0, limit - nodes.count, &children) == .success,
+               let children = children as? [AnyObject] {
+                nodes.append(contentsOf: children.compactMap(element))
+            }
+        }
+    }
+}
+
+enum SkyDipDesktop {
+    static func target() -> SkyDipTarget? {
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+              let id = app.bundleIdentifier else { return nil }
+        let application = AXUIElementCreateApplication(app.processIdentifier)
+        let active = AX.attributes(application, ["AXFocusedWindow", "AXFocusedUIElement"])
+        guard let window = AX.element(active["AXFocusedWindow"]) else { return nil }
+        if let focused = AX.element(active["AXFocusedUIElement"]),
+           AX.value(focused, "AXSubrole") as? String == "AXSecureTextField" { return nil }
+        let details = AX.attributes(window, ["AXTitle", "AXPosition", "AXSize", "AXModal", "AXSheets"])
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard AX.read(details["AXPosition"], type: .cgPoint, into: &position),
+              AX.read(details["AXSize"], type: .cgSize, into: &size),
+              size.width > 0, size.height > 0,
+              details["AXModal"] as? Bool != true,
+              (details["AXSheets"] as? [AnyObject] ?? []).isEmpty,
+              app.isActive else { return nil }
+        return SkyDipTarget(pid: app.processIdentifier, bundleID: id,
+                            windowTitle: details["AXTitle"] as? String ?? "",
+                            bounds: CGRect(origin: position, size: size), window: window)
+    }
+
+    static func perform(_ command: SkyDipCommand, _ expected: SkyDipTarget?, _ permit: SkyDipPermit) -> SkyDipResult {
+        switch command {
+        case .openApp(let bundle): return activate(bundle, permit)
+        case .calculate(let a, let b): return calculate(a, b, permit)
+        default: break
+        }
+        guard let expected, let window = expected.window else { return .stale }
+        switch command {
+        case .nextTab, .previousTab, .newTab:
+            return tab(command, expected, window, permit)
+        case .find(let query): return find(query, expected, permit)
+        case .scroll(let count): return scroll(count, expected, permit)
+        case .click(let point, let label): return click(point, label, expected, permit)
+        case .draft(let text): return draft(text, expected, permit)
+        default: return .unavailable
+        }
+    }
+
+    private static func stillFocused(_ expected: SkyDipTarget) -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier == expected.pid,
+              app.bundleIdentifier == expected.bundleID, let window = expected.window,
+              let current = AX.element(AX.value(AXUIElementCreateApplication(expected.pid), "AXFocusedWindow"))
+        else { return false }
+        return CFEqual(window, current)
+    }
+
+    /// Poll only target-specific evidence with one deadline. Every wait is
+    /// interruptible. The AX checks run off the main thread.
+    private static func verify(_ permit: SkyDipPermit, seconds: TimeInterval = 0.42, message: String,
+                               matches: () -> Bool) -> SkyDipResult {
+        let until = ProcessInfo.processInfo.systemUptime + seconds
+        var wait: TimeInterval = 0.006
+        while permit.active {
+            if matches() { return SkyDipResult(.verified, message) }
+            let left = until - ProcessInfo.processInfo.systemUptime
+            guard left > 0 else { return .unconfirmed }
+            Thread.sleep(forTimeInterval: min(left, wait))
+            wait = min(wait * 1.5, 0.035)
+        }
+        return .stopped
+    }
+
+    /// Target the captured process. No modifier key is held across an await.
+    /// Even a takeover between down and up must deliver the matching release.
+    private static func key(_ code: Int, _ flags: CGEventFlags, _ expected: SkyDipTarget,
+                            _ permit: SkyDipPermit) -> Bool {
+        guard permit.active, stillFocused(expected),
+              let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: false) else { return false }
+        for event in [down, up] {
+            event.flags = flags
+            event.setIntegerValueField(.eventSourceUserData, value: MiniSkydiveConstants.syntheticEventTag)
+        }
+        return permit.issue {
+            down.postToPid(expected.pid)
+            up.postToPid(expected.pid)
+        }
+    }
+
+    private static func activate(_ bundle: String, _ permit: SkyDipPermit) -> SkyDipResult {
+        guard SkyDipCommand.apps.values.contains(bundle),
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle),
+              Bundle(url: url)?.bundleIdentifier == bundle else {
+            return SkyDipResult(.denied, "That app isn't installed.")
+        }
+        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundle {
+            let options = NSWorkspace.OpenConfiguration()
+            options.activates = true
+            guard permit.issue({
+                NSWorkspace.shared.openApplication(at: url, configuration: options) { _, _ in }
+            }) else { return .stopped }
+        }
+        return verify(permit, seconds: 2, message: "App in front.") {
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle
+        }
+    }
+
+    private static func calculate(_ a: Int, _ b: Int, _ permit: SkyDipPermit) -> SkyDipResult {
+        let opened = activate("com.apple.calculator", permit)
+        guard opened.verified else { return opened }
+        var calculator: SkyDipTarget?
+        let ready = verify(permit, seconds: 1, message: "") {
+            calculator = target()
+            return calculator?.bundleID == "com.apple.calculator"
+        }
+        guard ready.verified, let calculator, let window = calculator.window else { return .unconfirmed }
+        let keypad = [kVK_ANSI_Keypad0, kVK_ANSI_Keypad1, kVK_ANSI_Keypad2, kVK_ANSI_Keypad3,
+                      kVK_ANSI_Keypad4, kVK_ANSI_Keypad5, kVK_ANSI_Keypad6, kVK_ANSI_Keypad7,
+                      kVK_ANSI_Keypad8, kVK_ANSI_Keypad9]
+        func digits(_ number: Int) -> [Int] { String(number).compactMap { $0.wholeNumberValue.map { keypad[$0] } } }
+        let keys = [kVK_Escape] + digits(a) + [kVK_ANSI_KeypadMultiply] + digits(b) + [kVK_ANSI_KeypadEnter]
+        for code in keys {
+            guard key(code, [], calculator, permit) else { return .unconfirmed }
+        }
+        let answer = String(a * b)
+        return verify(permit, message: "Result " + answer + ".") {
+            guard stillFocused(calculator) else { return false }
+            var found = false
+            AX.search(window, limit: 64, seconds: 0.05) { node, role in
+                guard ["AXStaticText", "AXTextField", "AXTextArea"].contains(role),
+                      let text = AX.value(node, "AXValue") as? String else { return false }
+                let result = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: Locale.current.groupingSeparator ?? ",", with: "")
+                found = result == answer
+                return found
+            }
+            return found
+        }
+    }
+
+    /// Prefer actual tab selection. AXDocument can establish that navigation
+    /// occurred when an application exposes no tab strip to Accessibility.
+    private struct Tabs {
+        let group: AXUIElement
+        let tabs: [AXUIElement]
+        let selected: Int
+    }
+
+    private static func tabs(_ node: AXUIElement) -> Tabs? {
+        let values = AX.attributes(node, ["AXTabs", "AXChildren", "AXValue"])
+        guard let raw = (values["AXTabs"] as? [AnyObject]) ?? (values["AXChildren"] as? [AnyObject]),
+              (1...100).contains(raw.count) else { return nil }
+        let items = raw.compactMap(AX.element)
+        guard items.count == raw.count else { return nil }
+        if let selected = AX.element(values["AXValue"]),
+           let index = items.firstIndex(where: { CFEqual($0, selected) }) {
+            return Tabs(group: node, tabs: items, selected: index)
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.012
+        for (index, item) in items.enumerated() {
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            let itemInfo = AX.attributes(item, ["AXValue", "AXSelected"])
+            if itemInfo["AXValue"] as? Bool == true || itemInfo["AXSelected"] as? Bool == true {
+                return Tabs(group: node, tabs: items, selected: index)
+            }
+        }
+        return nil
+    }
+
+    private static func tab(_ command: SkyDipCommand, _ expected: SkyDipTarget,
+                            _ window: AXUIElement, _ permit: SkyDipPermit) -> SkyDipResult {
+        var before: Tabs?
+        AX.search(window, limit: 20, seconds: 0.022) { node, role in
+            if role == "AXTabGroup" { before = tabs(node) }
+            return before != nil
+        }
+        let oldDocument = AX.value(window, "AXDocument") as? String
+        let isNew = command == .newTab
+        let backwards = command == .previousTab
+        let flags: CGEventFlags = isNew ? .maskCommand : (backwards ? [.maskControl, .maskShift] : .maskControl)
+        guard target() == expected, key(isNew ? kVK_ANSI_T : kVK_Tab, flags, expected, permit) else { return .stale }
+        let switched = verify(permit, message: isNew ? "New tab." : "Switched tab.") {
+            guard stillFocused(expected) else { return false }
+            if let before, let after = tabs(before.group) {
+                if isNew { return after.tabs.count == before.tabs.count + 1 }
+                let n = before.tabs.count
+                let wanted = (before.selected + (backwards ? n - 1 : 1)) % n
+                return n == after.tabs.count && wanted != before.selected &&
+                    CFEqual(after.tabs[after.selected], before.tabs[wanted])
+            }
+            guard let oldDocument, !oldDocument.isEmpty,
+                  let newDocument = AX.value(window, "AXDocument") as? String else { return false }
+            return !newDocument.isEmpty && newDocument != oldDocument
+        }
+        guard isNew, switched.verified else { return switched }
+        // A browser may focus page content in a newly configured start tab.
+        guard key(kVK_ANSI_L, .maskCommand, expected, permit) else { return .unconfirmed }
+        return verify(permit, message: "New tab ready for search.") {
+            guard stillFocused(expected), let field = AX.focused(expected),
+                  let role = AX.value(field, "AXRole") as? String else { return false }
+            return ["AXTextField", "AXComboBox"].contains(role)
+        }
+    }
+
+    private static func find(_ query: String, _ expected: SkyDipTarget, _ permit: SkyDipPermit) -> SkyDipResult {
+        guard key(kVK_ANSI_F, .maskCommand, expected, permit) else { return .stale }
+        var search: AXUIElement?
+        let revealed = verify(permit, message: "Find field focused.") {
+            guard stillFocused(expected), let node = AX.focused(expected) else { return false }
+            let attrs = AX.attributes(node, ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXPlaceholderValue"])
+            guard attrs["AXRole"] as? String == "AXTextField" else { return false }
+            let labels = ["AXTitle", "AXDescription", "AXPlaceholderValue"].compactMap { attrs[$0] as? String }
+            guard attrs["AXSubrole"] as? String == "AXSearchField" ||
+                    labels.contains(where: { $0.localizedCaseInsensitiveContains("find") }) else { return false }
+            search = node
+            return true
+        }
+        guard !query.isEmpty, revealed.verified, let search else { return revealed }
+        guard let current = AX.focused(expected), CFEqual(current, search), stillFocused(expected),
+              AX.set(search, "AXValue", query as CFString, permit: permit) else { return .unconfirmed }
+        return verify(permit, message: "Find text entered.") {
+            stillFocused(expected) && AX.value(search, "AXValue") as? String == query
+        }
+    }
+
+    private static func scroll(_ count: Int, _ expected: SkyDipTarget, _ permit: SkyDipPermit) -> SkyDipResult {
+        let bounds = expected.bounds
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let mouse = CGEvent(source: nil)?.location ?? center
+        let point = bounds.insetBy(dx: 10, dy: 35).contains(mouse) ? mouse : center
+        guard var element = AX.hit(point, expected) else { return .stale }
+        let until = ProcessInfo.processInfo.systemUptime + 0.040
+        var bar: AXUIElement?
+        for _ in 0..<16 {
+            let attrs = AX.attributes(element, ["AXVerticalScrollBar", "AXParent"])
+            if let scrollBar = AX.element(attrs["AXVerticalScrollBar"]) {
+                bar = scrollBar
+                break
+            }
+            guard let parent = AX.element(attrs["AXParent"]), ProcessInfo.processInfo.systemUptime < until else { break }
+            element = parent
+        }
+        let before = bar.flatMap { (AX.value($0, "AXValue") as? NSNumber)?.doubleValue }
+        guard let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                  wheel1: count > 0 ? -380 : 380, wheel2: 0, wheel3: 0),
+              target() == expected, AX.hit(point, expected) != nil else { return .stale }
+        wheel.location = point
+        wheel.setIntegerValueField(.eventSourceUserData, value: MiniSkydiveConstants.syntheticEventTag)
+        guard permit.issue({ wheel.postToPid(expected.pid) }) else { return .stopped }
+        guard let bar, let before else { return .unconfirmed }
+        return verify(permit, message: count > 0 ? "Scrolled down." : "Scrolled up.") {
+            guard stillFocused(expected), let current = AX.value(bar, "AXValue") as? NSNumber else { return false }
+            return count > 0 ? current.doubleValue > before : current.doubleValue < before
+        }
+    }
+
+    private static func click(_ point: CGPoint, _ label: String, _ expected: SkyDipTarget,
+                              _ permit: SkyDipPermit) -> SkyDipResult {
+        guard let hit = AX.hit(point, expected) else { return .stale }
+        var item = hit
+        for _ in 0..<5 {
+            let attrs = AX.attributes(item, ["AXRole", "AXTitle", "AXDescription", "AXEnabled", "AXParent"])
+            let role = attrs["AXRole"] as? String ?? ""
+            if ["AXCheckBox", "AXRadioButton", "AXRow", "AXTab"].contains(role) {
+                let labels = ["AXTitle", "AXDescription"].compactMap { attrs[$0] as? String }.filter { !$0.isEmpty }
+                guard attrs["AXEnabled"] as? Bool != false,
+                      labels.allSatisfy(SkyDipInput.safeLabel),
+                      labels.contains(where: { $0.caseInsensitiveCompare(label) == .orderedSame }),
+                      AX.inWindow(item, expected) else { return .unavailable }
+                let row = role == "AXRow"
+                let attr = row ? "AXSelected" : "AXValue"
+                guard let initial = AX.value(item, attr) as? NSNumber, [0, 1].contains(initial.intValue),
+                      role == "AXCheckBox" || !initial.boolValue,
+                      target() == expected, let now = AX.hit(point, expected),
+                      CFEqual(hit, now) else { return .stale }
+                if row {
+                    guard AX.set(item, attr, kCFBooleanTrue, permit: permit) else { return .unconfirmed }
+                } else {
+                    var status = AXError.failure
+                    guard permit.issue({ status = AXUIElementPerformAction(item, "AXPress" as CFString) }) else {
+                        return .stopped
+                    }
+                    guard status == .success else { return .unconfirmed }
+                }
+                return verify(permit, message: "Selection verified.") {
+                    guard stillFocused(expected), let value = AX.value(item, attr) as? NSNumber else { return false }
+                    return value.intValue == 1 - initial.intValue
+                }
+            }
+            guard ["AXStaticText", "AXCell", "AXImage", "AXGroup"].contains(role),
+                  let parent = AX.element(attrs["AXParent"]) else { break }
+            item = parent
+        }
+        return .unavailable
+    }
+
+    private static func draft(_ text: String, _ expected: SkyDipTarget, _ permit: SkyDipPermit) -> SkyDipResult {
+        guard let field = AX.focused(expected) else { return .unavailable }
+        let attrs = AX.attributes(field, ["AXRole", "AXSubrole", "AXSelectedTextRange"])
+        var selection = CFRange(location: 0, length: 0)
+        guard attrs["AXRole"] as? String == "AXTextArea", attrs["AXSubrole"] as? String != "AXSecureTextField",
+              AX.read(attrs["AXSelectedTextRange"], type: .cfRange, into: &selection), selection.length == 0,
+              selection.location >= 0,
+              let current = AX.focused(expected), CFEqual(field, current), target() == expected else {
+            return SkyDipResult(.denied, "Place the insertion point in an editable document first.")
+        }
+        // AXSelectedText inserts directly. No clipboard, Return key, or ownership
+        // of a global modifier is needed, even for Unicode drafts.
+        guard AX.set(field, "AXSelectedText", text as CFString, permit: permit) else { return .unconfirmed }
+        selection.length = text.utf16.count
+        guard let range = AXValueCreate(.cfRange, &selection) else { return .unconfirmed }
+        return verify(permit, message: "Draft inserted.") {
+            var contents: CFTypeRef?
+            guard stillFocused(expected),
+                  AXUIElementCopyParameterizedAttributeValue(field, "AXStringForRange" as CFString,
+                                                              range, &contents) == .success else { return false }
+            return contents as? String == text
+        }
+    }
+}
