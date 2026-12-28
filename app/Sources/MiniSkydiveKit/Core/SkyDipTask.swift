@@ -53,7 +53,8 @@ public enum SkyDipStep: Equatable, Sendable {
             if text.lowercased().hasPrefix("please ") { text.removeFirst(7) }
         }
         let lower = text.lowercased()
-        let pieces = text.replacingOccurrences(of: " then ", with: "\n", options: .caseInsensitive)
+        let pieces = text.replacingOccurrences(of: " and then ", with: " then ", options: .caseInsensitive)
+            .replacingOccurrences(of: " then ", with: "\n", options: .caseInsensitive)
             .components(separatedBy: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " ,")) }
         guard (1...maxSteps).contains(pieces.count) else { throw SkyDipBlock.limit }
         // Use a model only for a goal. Explicit transfers, cross-app stages,
@@ -67,12 +68,12 @@ public enum SkyDipStep: Equatable, Sendable {
         if let taskGoal, !pieces.contains(where: extended) {
             // An exact deterministic chain can skip all inference. Preserve
             // open-ended goals if even one part is outside the narrow grammar.
-            if let parsed = try? stepsWithoutGoal(text), !parsed.isEmpty { return parsed }
+            if let parsed = try stepsWithoutGoal(text), !parsed.isEmpty { return parsed }
             return [.goal(taskGoal)]
         }
         if ["type ", "dictate ", "write the words "].contains(where: lower.hasPrefix) { return nil }
         if pieces.count == 1 {
-            guard extended(text) || ["fill ", "enter ", "press ", "click here", "click there", "click at ", "wait for "]
+            guard extended(text) || ["fill ", "enter ", "press ", "click here", "click there", "click at ", "wait for ", "wait until "]
                 .contains(where: lower.hasPrefix) else { return nil }
         }
         var result = [Self]()
@@ -137,8 +138,8 @@ public enum SkyDipStep: Equatable, Sendable {
                 let label = words.dropFirst(6).joined(separator: " ")
                 guard !label.isEmpty, label.count <= 120 else { throw SkyDipBlock.invalid }
                 result.append(.waitUntil(label, seconds: seconds))
-            } else if phrase.hasPrefix("wait for ") {
-                let label = String(part.dropFirst(9))
+            } else if phrase.hasPrefix("wait for ") || phrase.hasPrefix("wait until ") {
+                let label = String(part.dropFirst(phrase.hasPrefix("wait until ") ? 11 : 9))
                 guard !label.isEmpty, label.count <= 120 else { throw SkyDipBlock.invalid }
                 result.append(.see(label))
             } else if i == pieces.count-1 && ["summarize ", "summarise ", "describe ", "compare ", "explain "]
@@ -155,9 +156,15 @@ public enum SkyDipStep: Equatable, Sendable {
     }
 
     private static func stepsWithoutGoal(_ text: String) throws -> [Self]? {
-        guard !text.lowercased().hasPrefix("task"), !text.contains(". "), !text.contains(", "),
-              !text.lowercased().contains(" and "),
-              !text.lowercased().contains(" then task ") else { return nil }
+        let plain = text.lowercased().replacingOccurrences(of: " and then ", with: " then ")
+        guard !plain.hasPrefix("task"), !plain.contains(". "), !plain.contains(", "),
+              !plain.contains(" and "), !plain.contains(" then task ") else { return nil }
+        let parts = plain.components(separatedBy: " then ")
+        // If a free-form clause needs interpretation, leave the whole goal
+        // intact. Never convert a rejected explicit action into a model call.
+        let explicit = ["fill ", "enter ", "press ", "click ", "select ", "choose ", "wait for ",
+                        "wait until ", "next tab", "previous tab", "new tab", "scroll ", "find "]
+        guard parts.allSatisfy({ part in explicit.contains(where: part.hasPrefix) }) else { return nil }
         return try steps(text)
     }
 

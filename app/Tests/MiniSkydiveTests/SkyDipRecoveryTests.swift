@@ -15,6 +15,8 @@ struct SkyDipRecoveryTests {
             [.switchTo(a.bundleID), .key(.nextTab), .switchTo(b.bundleID), .press("Browse")])
         #expect(try SkyDipStep.steps("task fill City with Madrid then press Filter then wait up to 60 seconds for Madrid") ==
             [.fill("City", "Madrid"), .press("Filter"), .waitUntil("Madrid", seconds: 60)])
+        #expect(try SkyDipStep.steps("task next tab and then wait until Home") == [.key(.nextTab), .see("Home")])
+        #expect(throws: SkyDipBlock.unauthorized) { try SkyDipStep.steps("Task click Hereford then press Send") }
         #expect(try SkyDipStep.steps("replace City with São Paulo") == [.replace("City", "São Paulo")])
         #expect(try SkyDipStep.steps("Copy field Project name to Topic in Notes") ==
             [.copyField(source: "Project name", destination: "Topic", app: b.bundleID)])
