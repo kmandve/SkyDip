@@ -29,11 +29,12 @@ struct SkyDipSpeechBenchmark {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let commands = [
+        let commands: [(String, String, String, SkyDipCommand?)] = [
             ("short", "Next tab", "next tab", SkyDipCommand.nextTab),
             ("switch", "Switch a tab", "switch a tab", SkyDipCommand.nextTab),
             ("correction", "Open Chrome [[slnc 240]] actually Safari", "open chrome actually safari",
-             SkyDipCommand.openApp("com.apple.Safari"))
+             SkyDipCommand.openApp("com.apple.Safari")),
+            ("reference", "Select that one", "select that one", nil)
         ]
         let warmups = tab == nil ? 0 : 3
         for (name, words, expected, command) in commands where tab == nil || name == "short" {
@@ -49,6 +50,7 @@ struct SkyDipSpeechBenchmark {
             try file.read(into: pcm)
             let samples = try #require(pcm.floatChannelData?[0])
             // Use an independent sample-level reference, not the endpoint detector.
+            let first = try #require((0..<Int(pcm.frameLength)).first { abs(samples[$0]) > 0.005 })
             let last = try #require((0..<Int(pcm.frameLength)).last { abs(samples[$0]) > 0.005 })
             let rate = pcm.format.sampleRate
             let blockSize = Int(rate * 0.020)
@@ -68,6 +70,10 @@ struct SkyDipSpeechBenchmark {
                 var activities = 0
                 var finalTime: Double?
                 var change: Task<Double?, Never>?
+                // Offset capture time so using callback arrival instead of the
+                // audio host timestamp cannot accidentally pass this check.
+                let fileOrigin = ProcessInfo.processInfo.systemUptime - 2
+                var references: [TimeInterval] = []
                 let start = ContinuousClock.now
                 let end = start.advanced(by: .seconds(0.4 + Double(last + 1) / rate))
                 func nowMS() -> Double {
@@ -76,6 +82,10 @@ struct SkyDipSpeechBenchmark {
                 }
                 speech.onActivity = { activities += 1 }
                 speech.onError = { failures.append($0) }
+                speech.onReference = { time in
+                    #expect(finals.isEmpty)
+                    references.append(time - fileOrigin)
+                }
                 speech.onText = { text, final in
                     if run == 1 && tab == nil { print("\(name) \(Int(nowMS())) ms final=\(final) \(text)") }
                     if final {
@@ -100,10 +110,19 @@ struct SkyDipSpeechBenchmark {
                     }
                     let due = start.advanced(by: .seconds(0.4 + Double(offset + blockSize) / rate))
                     try await Task.sleep(until: due, clock: .continuous)
-                    if let audio = try converter.convert(block) { speech.consume(audio) }
+                    if let audio = try converter.convert(block) {
+                        speech.consume(audio, blockEnd: fileOrigin + Double(offset + blockSize) / rate)
+                    }
                     if !failures.isEmpty || (!finals.isEmpty && nowMS() >= 700) { break }
                 }
                 speech.stop()
+                if name == "reference" {
+                    let voiced = (Double(first) / rate)...(Double(last + 1) / rate)
+                    print("reference_s=\(references) voiced_s=\(voiced)")
+                    #expect(references.count == 1 && references.allSatisfy { voiced.contains($0) })
+                } else {
+                    #expect(references.isEmpty)
+                }
                 let verifiedTime = await change?.value
                 let normalized = finals.map { $0.lowercased().split { !$0.isLetter }.joined(separator: " ") }
                 if normalized != [expected] || finals.map(SkyDipCommand.parse) != [command] ||
