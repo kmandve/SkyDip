@@ -1,5 +1,6 @@
 import MiniSkydiveKit
 import AppKit
+import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -79,7 +80,7 @@ struct Companion: View {
                         Capsule().fill(Color.accentColor).frame(width: 4, height: 5 + 17 * CGFloat(min(1, max(0, desk.level))))
                     }
                     if desk.working {
-                        if desk.activeProgress != nil {
+                        if desk.activeProgress?.resumable == true {
                             Button("Pause") { desk.stop("Task paused.", preserve: true) }.controlSize(.small)
                         }
                         Button("Stop") { desk.stop() }.tint(.red).buttonStyle(.borderedProminent)
@@ -132,7 +133,8 @@ struct Companion: View {
                 }
                 if desk.canContinue && !desk.working {
                     HStack {
-                        Text("Change the next step with “continue task …”").font(.caption).foregroundStyle(.secondary)
+                        Text(desk.checkpoint?.uncertain == true ? "Continue checks the result without repeating input." :
+                            "Change the next step with “continue task …”").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Button("Discard") { desk.stop("Task discarded.") }.buttonStyle(.link).font(.caption)
                     }
@@ -170,6 +172,15 @@ struct Companion: View {
 struct OptionsView: View {
     @ObservedObject var desk: Desk
     @State private var keyMessage = ""
+    @State private var access = AXIsProcessTrusted()
+    @State private var capture = CGPreflightScreenCaptureAccess()
+    @State private var audio = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+
+    private func refreshPermissions() {
+        access = AXIsProcessTrusted()
+        capture = CGPreflightScreenCaptureAccess()
+        audio = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    }
     @State var tab: Int
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -225,6 +236,15 @@ struct OptionsView: View {
                     .disabled(desk.listening)
                 Text("Uses installed on-device speech. Commands still use English.").font(.caption)
                 Toggle("Read results aloud when the microphone is off", isOn: $desk.aloud)
+            }
+            Section("Permissions on this Mac") {
+                LabeledContent("Accessibility", value: access ? "Allowed" : "Needed for control")
+                LabeledContent("Screen Recording", value: capture ? "Allowed" : "Optional for images")
+                LabeledContent("Microphone", value: audio ? "Allowed" : "Optional for voice")
+                Button("Check again", action: refreshPermissions)
+                Text("Manage access in System Settings → Privacy & Security. Reopen SkyDip after a change if needed.").font(.caption)
+            }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                refreshPermissions()
             }
             Section("Exclude apps by bundle ID") {
                 TextField("Comma-separated IDs", text: $desk.exclusions)

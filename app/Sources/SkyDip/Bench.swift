@@ -20,7 +20,7 @@ enum SkyDipBench {
             let sorted = times.sorted()
             n = attempts
             errors = attempts - sorted.count
-            p50_ms = sorted.isEmpty ? nil : sorted[(sorted.count - 1) / 2]
+            p50_ms = sorted.isEmpty ? nil : (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
             p95_ms = sorted.isEmpty ? nil : sorted[Int(ceil(Double(sorted.count) * 0.95)) - 1]
         }
     }
@@ -39,6 +39,45 @@ enum SkyDipBench {
 
     private static func elapsed(_ start: UInt64) -> Double {
         Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+    }
+
+    /// Fixed-rate offscreen work for a reproducible thermal and memory smoke
+    /// check. No audio, real desktop input, model, account or background service.
+    static func sustained(seconds: Int) async throws {
+        guard (10...600).contains(seconds) else { throw Failure("Choose 10 to 600 seconds.") }
+        let fixture = Fixture()
+        let target = SkyDipTarget(pid: 1, bundleID: "com.apple.Safari", windowTitle: "Synthetic",
+                                  bounds: fixture.root.bounds)
+        let input = SkyDipInput(observe: { target }) { command, _, valid in
+            DispatchQueue.main.sync {
+                guard valid() else { return SkyDipResult(.cancelled, "Stopped") }
+                return fixture.apply(command)
+            }
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        var times = [Double]()
+        var thermal = [Int: Int]()
+        let interval = 0.1
+        for turn in 0..<(10 * seconds) {
+            let delta = start + Double(turn) * interval - ProcessInfo.processInfo.systemUptime
+            if delta > 0 { try await Task.sleep(for: .seconds(delta)) }
+            guard ProcessInfo.processInfo.systemUptime - start < Double(seconds) else { break }
+            let state = ProcessInfo.processInfo.thermalState
+            thermal[state.rawValue, default: 0] += 1
+            guard state != .serious && state != .critical else { throw Failure("Thermal limit reached.") }
+            fixture.reset()
+            let then = DispatchTime.now().uptimeNanoseconds
+            input.cancel()
+            for phrase in ["next tab", "scroll down twice"] {
+                guard let command = SkyDipCommand.parse(phrase) else { throw Failure("Grammar") }
+                let result = await input.execute(command, target: target, generation: input.generation)
+                guard result.verified else { throw Failure("Dispatch") }
+            }
+            guard fixture.applied == 3, fixture.matches(tab: 1, row: 2) else { throw Failure("Readback") }
+            times.append(elapsed(then))
+        }
+        let report = try JSONEncoder().encode(Samples(times, attempts: times.count))
+        print("Offscreen tab + scroll pair \(String(decoding: report, as: UTF8.self)) thermal_states=\(thermal)")
     }
 
     static func run(trials: Int) async throws {
