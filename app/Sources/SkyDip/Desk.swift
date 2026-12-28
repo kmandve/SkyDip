@@ -237,10 +237,11 @@ final class Desk: ObservableObject {
         awareness.reset()
         workbook.cancel()
         if mailbox.busy { mailbox.busy = false; mailbox.note = "Stopped." }
+        var finalMessage = message
         if preserve {
             if let progress = activeProgress {
                 if progress.resumable { suspend(progress) }
-                else if progress.uncertain { status = "Interrupted during input. Check the result before continuing." }
+                else if progress.uncertain { finalMessage = "Interrupted during input. Check the result before continuing." }
             }
         } else { clearProgress() }
         activeProgress = nil
@@ -252,7 +253,7 @@ final class Desk: ObservableObject {
         timeline = SkyDipTimeline()
         reference = nil
         forgetMarks()
-        status = message
+        status = finalMessage
     }
 
     func prepareReasoning(_ text: String) {
@@ -307,7 +308,7 @@ final class Desk: ObservableObject {
 
     func physicalInput(pointerOnly: Bool = false) {
         if !pointerOnly && pending != nil { forgetMarks() }
-        if !pointerOnly && origin != nil { mute(); stop("You took over."); return }
+        if !pointerOnly && origin != nil { mute(); stop("You took over.", preserve: true); return }
         if working || output.isSpeaking { stop("You took over.", preserve: true) }
     }
 
@@ -485,7 +486,10 @@ final class Desk: ObservableObject {
         guard drive else { throw SkyError("Control is off. Enable it in SkyDip settings.") }
         var target = expected
         switch command {
-        case .openApp, .calculate: break
+        case .openApp(let bundle):
+            guard !SkyVision.isExcluded(bundle, exclusions: exclusions) else { throw SkyDipBlock.unauthorized }
+        case .calculate:
+            guard !SkyVision.isExcluded("com.apple.calculator", exclusions: exclusions) else { throw SkyDipBlock.unauthorized }
         default:
             guard requireAccess() else { throw SkyError(status) }
             if target == nil { target = await input.target() }

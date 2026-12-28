@@ -54,6 +54,7 @@ public enum SkyDipStep: Equatable, Sendable {
         let lower = text.lowercased()
         let pieces = text.replacingOccurrences(of: " then ", with: "\n", options: .caseInsensitive)
             .components(separatedBy: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " ,")) }
+        guard (1...maxSteps).contains(pieces.count) else { throw SkyDipBlock.limit }
         // Use a model only for a goal. Explicit transfers, cross-app stages,
         // gestures and mail commands never grant a model these privileges.
         func extended(_ part: String) -> Bool {
@@ -69,7 +70,6 @@ public enum SkyDipStep: Equatable, Sendable {
             return [.goal(taskGoal)]
         }
         if ["type ", "dictate ", "write the words "].contains(where: lower.hasPrefix) { return nil }
-        guard (1...maxSteps).contains(pieces.count) else { throw SkyDipBlock.limit }
         if pieces.count == 1 {
             guard extended(text) || ["fill ", "enter ", "press ", "click here", "click there", "click at ", "wait for "]
                 .contains(where: lower.hasPrefix) else { return nil }
@@ -154,7 +154,8 @@ public enum SkyDipStep: Equatable, Sendable {
     }
 
     private static func stepsWithoutGoal(_ text: String) throws -> [Self]? {
-        guard !text.lowercased().hasPrefix("task"), !text.contains(". "), !text.contains(", then "),
+        guard !text.lowercased().hasPrefix("task"), !text.contains(". "), !text.contains(", "),
+              !text.lowercased().contains(" and "),
               !text.lowercased().contains(" then task ") else { return nil }
         return try steps(text)
     }
@@ -280,7 +281,15 @@ public struct SkyDipProgress: Sendable {
                !replacement.lowercased().contains(" then ") {
                 replacement = "press " + replacement.drop(while: { !$0.isWhitespace }).dropFirst()
             }
-            guard let revised = try SkyDipStep.steps(replacement), !revised.isEmpty,
+            let replacementSteps: [SkyDipStep]?
+            switch SkyDipCommand.parse(replacement) {
+            case .nextTab?: replacementSteps = [.key(.nextTab)]
+            case .previousTab?: replacementSteps = [.key(.previousTab)]
+            case .newTab?: replacementSteps = [.key(.newTab)]
+            case .scroll(let count)?: replacementSteps = [.key(.scroll(count))]
+            default: replacementSteps = try SkyDipStep.steps(replacement)
+            }
+            guard let revised = replacementSteps, !revised.isEmpty,
                   index + revised.count <= SkyDipStep.maxSteps else { throw SkyDipBlock.invalid }
             if revised.count > 1 { steps.replaceSubrange(index..., with: revised) }
             else { steps[index] = revised[0] }
@@ -300,6 +309,13 @@ public struct SkyDipProgress: Sendable {
         pendingProof = proof
         pendingModel = model
         pendingControl = control
+    }
+
+    /// A pre-dispatch refusal can never be confirmed by a later page change.
+    public mutating func invalidateProof() {
+        pendingProof = nil
+        pendingControl = nil
+        pendingModel = false
     }
 
     /// Only bind a new window at an explicitly requested app transition.

@@ -97,6 +97,7 @@
 
   function land(hit) {
     draw(hit);
+    map.setAttribute('aria-label', hit ? 'Landing confirmed' : 'Outside the landing zone');
     feedback.textContent = hit ? 'Landing confirmed' : 'Outside the circle. Try again.';
     document.title = feedback.textContent + ' · ' + initialTitle;
   }
@@ -106,6 +107,7 @@
     results.textContent = 'Ready to search';
     feedback.textContent = 'Waiting for landing';
     document.title = initialTitle;
+    map.setAttribute('aria-label', 'Landing zone. Press Enter to select.');
     draw(false);
   }
 

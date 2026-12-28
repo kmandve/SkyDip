@@ -131,7 +131,7 @@ enum SkyVision {
                 if nested.count > 600 - queue.count { complete = false }
                 queue.append(contentsOf: nested.prefix(600 - queue.count))
             }
-            guard roles.contains(role) || (role == "AXStaticText" && visible.count < 32), let box = frame(values[4], values[5]), !box.isEmpty,
+            guard roles.contains(role) || (role == "AXStaticText" && visible.count < 96), let box = frame(values[4], values[5]), !box.isEmpty,
                   target.bounds.contains(box.midpoint) else { continue }
             let label = [values[2], values[3]].compactMap { $0 as? String }.first {
                 !$0.isEmpty && $0.count <= 100 && !$0.contains("\n")

@@ -120,7 +120,7 @@ public struct SkyDipView: Equatable, Sendable {
                 time: TimeInterval = ProcessInfo.processInfo.systemUptime, visibleText: [String] = [],
                 complete: Bool = true) {
         self.complete = complete && candidates.count <= 80
-        self.visibleText = Array(visibleText.prefix(32))
+        self.visibleText = Array(visibleText.prefix(96))
         self.target = target
         self.candidates = Array(candidates.prefix(80))
         self.pointer = pointer
@@ -250,8 +250,8 @@ extension SkyDipView {
     public static func reference(_ phrase: String) -> Reference? {
         switch phrase {
         case "that", "this", "that one", "this one": return .here
-        case "above it", "the one above it", "the one above", "above that": return .above
-        case "below it", "the one below it", "the one below", "below that": return .below
+        case "above it", "the one above it", "the one above", "above that", "the row above it": return .above
+        case "below it", "the one below it", "the one below", "below that", "the row below it": return .below
         case "left of it", "the one to the left", "the one left of it": return .left
         case "right of it", "the one to the right", "the one right of it": return .right
         default: return nil
