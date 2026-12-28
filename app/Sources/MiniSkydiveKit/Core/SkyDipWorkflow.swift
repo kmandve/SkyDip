@@ -42,7 +42,21 @@ public enum SkyDipWorkflow: Equatable, Sendable {
 public struct SkyDipSources: Sendable {
     public private(set) var entries: [String] = []
     private var seen = Set<String>()
+    private var originals = Set<Int>()
     public init() {}
+
+    /// Comparisons are display-only. Never decode an action from either field.
+    public static func comparisonAnswer(_ response: String) throws -> String {
+        let data = Data(response.utf8)
+        guard data.count <= 8192,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(object.keys) == ["facts", "answer"],
+              object["facts"] is [Any] || object["facts"] is String,
+              let answer = object["answer"] as? String, answer.count <= 3000,
+              !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { throw SkyDipBlock.invalid }
+        return answer
+    }
 
     /// Keep each source identifiable even if several pages contain the same terms.
     /// The payload limit accounts for the prompt and UTF-8 expansion at the service boundary.
@@ -56,7 +70,15 @@ public struct SkyDipSources: Sendable {
             clipped.append(character)
         }
         guard !clipped.isEmpty else { throw SkyDipBlock.limit }
-        guard seen.insert("\(name.prefix(100))\n\(clipped)").inserted else { throw SkyDipBlock.stalled }
+        // Changing a byte limit must not turn a duplicate into a second source.
+        // Keep only a process-local fingerprint of the full, unretained excerpt.
+        var identity = Hasher()
+        identity.combine(name.prefix(100))
+        identity.combine(value)
+        let original = identity.finalize()
+        guard !originals.contains(original),
+              seen.insert("\(name.prefix(100))\n\(clipped)").inserted else { throw SkyDipBlock.stalled }
+        originals.insert(original)
         entries.append("[\(entries.count+1)] \(name.prefix(100))\n\(clipped)" + (clipped == value ? "" : " [truncated]"))
     }
 }

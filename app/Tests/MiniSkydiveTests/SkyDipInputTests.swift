@@ -12,6 +12,9 @@ struct SkyDipInputTests {
     func grammar() {
         let cases: [(String, SkyDipCommand)] = [
             ("Next tab.", .nextTab), ("Switch tab", .nextTab), ("switch tabs", .nextTab),
+            ("switch a tab", .nextTab), ("switch the tab", .nextTab), ("change tabs", .nextTab),
+            ("next browser tab", .nextTab), ("switch to the next browser tab", .nextTab),
+            ("tab right", .nextTab), ("previous browser tab", .previousTab), ("tab left", .previousTab),
             ("Please switch to the next tab!", .nextTab), ("go to previous tab", .previousTab),
             ("open a new browser tab and focus search", .newTab), ("clear the marks", .clearMarks),
             ("open Chrome… actually Safari.", .openApp("com.apple.Safari")),
@@ -28,11 +31,14 @@ struct SkyDipInputTests {
         }
         #expect(SkyDipCommand.parse("compare the selected sheets") == nil)
         #expect(SkyDipCommand.parse("What is on this screen?") == nil)
+        #expect(SkyDipCommand.parse("type switch a tab") == .draft("switch a tab"))
+        #expect(SkyDipCommand.parse("switch a tab and send this") == nil)
     }
 
     @Test("Negations, quotations and ambiguous launches cannot open applications")
     func noFalseOpen() {
         for phrase in ["Don't open Chrome", "DON’T open Chrome.", "Do not open Chrome",
+                       "Don't switch a tab", "“tab left”", "Can you switch the tab?", "Do not change tabs",
                        "How do I open Chrome?", "“Open Chrome”", "open Chrome actually",
                        "Open Chrome actually Safari and buy a ticket", "launch Terminal",
                        "run rm", "Open Chrome; open Safari", "scroll down 99 times", ""] {

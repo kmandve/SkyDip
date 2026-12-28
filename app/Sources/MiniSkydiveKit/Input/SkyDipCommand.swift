@@ -69,8 +69,11 @@ public enum SkyDipCommand: Equatable, Sendable {
         }
         switch lower {
         case "next tab", "switch tab", "switch tabs", "switch to next tab", "switch to the next tab",
+             "switch a tab", "switch the tab", "change tabs", "next browser tab",
+             "switch to the next browser tab", "tab right",
              "go to the next tab", "go to next tab", "move to the next tab": return .nextTab
         case "previous tab", "prev tab", "switch to previous tab", "switch to the previous tab",
+             "previous browser tab", "tab left",
              "go to previous tab", "go to the previous tab", "back one tab": return .previousTab
         case "new tab", "open new tab", "open a new tab", "new browser tab",
              "open a new browser tab", "open a new tab and focus search",

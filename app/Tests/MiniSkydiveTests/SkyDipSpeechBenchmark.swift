@@ -31,11 +31,12 @@ struct SkyDipSpeechBenchmark {
         defer { try? FileManager.default.removeItem(at: folder) }
         let commands = [
             ("short", "Next tab", "next tab", SkyDipCommand.nextTab),
+            ("switch", "Switch a tab", "switch a tab", SkyDipCommand.nextTab),
             ("correction", "Open Chrome [[slnc 240]] actually Safari", "open chrome actually safari",
              SkyDipCommand.openApp("com.apple.Safari"))
         ]
         let warmups = tab == nil ? 0 : 3
-        for (name, words, expected, command) in commands where tab == nil || command == .nextTab {
+        for (name, words, expected, command) in commands where tab == nil || name == "short" {
             let url = folder.appendingPathComponent("\(name).aiff")
             let say = Process()
             say.executableURL = URL(fileURLWithPath: "/usr/bin/say")

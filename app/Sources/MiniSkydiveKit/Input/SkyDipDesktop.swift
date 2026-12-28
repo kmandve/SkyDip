@@ -92,7 +92,13 @@ private enum AX {
 
 enum SkyDipDesktop {
     static func target() -> SkyDipTarget? {
+        target(matching: nil)
+    }
+
+    /// Check process identity before reading any accessibility data on a recheck.
+    static func target(matching pid: pid_t?) -> SkyDipTarget? {
         guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+              pid == nil || app.processIdentifier == pid,
               let id = app.bundleIdentifier else { return nil }
         let application = AXUIElementCreateApplication(app.processIdentifier)
         let active = AX.attributes(application, ["AXFocusedWindow", "AXFocusedUIElement"])
@@ -263,7 +269,8 @@ enum SkyDipDesktop {
         let isNew = command == .newTab
         let backwards = command == .previousTab
         let flags: CGEventFlags = isNew ? .maskCommand : (backwards ? [.maskControl, .maskShift] : .maskControl)
-        guard target() == expected, key(isNew ? kVK_ANSI_T : kVK_Tab, flags, expected, permit) else { return .stale }
+        guard target(matching: expected.pid) == expected,
+              key(isNew ? kVK_ANSI_T : kVK_Tab, flags, expected, permit) else { return .stale }
         let switched = verify(permit, message: isNew ? "New tab." : "Switched tab.") {
             guard stillFocused(expected) else { return false }
             if let before, let after = tabs(before.group) {

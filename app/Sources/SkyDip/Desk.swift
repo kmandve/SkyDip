@@ -264,7 +264,7 @@ final class Desk: ObservableObject {
         let id = UUID()
         interaction = id
         let generation = input.generation
-        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let pid = drive ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         working = true
         status = "Checking the request…"
         let start = signposts.beginInterval("Committed request")

@@ -22,7 +22,18 @@ struct SkyDipWorkflowTests {
         try sources.add(name: "A", content: "abc🎁def", limit: 6)
         #expect(sources.entries == ["[1] A\nabc [truncated]"])
         #expect(throws: SkyDipBlock.stalled) { try sources.add(name: "A", content: "abc🎁def") }
+        #expect(throws: SkyDipBlock.stalled) { try sources.add(name: "A", content: "abc xyz", limit: 3) }
+        #expect(sources.entries.count == 1)
         for i in 2...5 { try sources.add(name: "Source \(i)", content: "Text") }
         #expect(throws: SkyDipBlock.limit) { try sources.add(name: "Overflow", content: "Details") }
+    }
+
+    @Test func comparisonIsReadOnly() throws {
+        #expect(try SkyDipSources.comparisonAnswer(#"{"facts":["A closed","B open"],"answer":"B"}"#) == "B")
+        for raw in [#"{"action":"next","facts":"A","answer":"A"}"#,
+                    #"{"facts":{},"answer":"A"}"#, #"{"answer":"B"}"#,
+                    #"{"facts":["A"],"answer":" "}"#, "not JSON"] {
+            #expect(throws: SkyDipBlock.invalid) { try SkyDipSources.comparisonAnswer(raw) }
+        }
     }
 }
