@@ -1,4 +1,4 @@
-# Voxfoil development record
+# SkyDip development record
 
 ## Baseline · 2026-12-28
 

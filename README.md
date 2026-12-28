@@ -1,13 +1,13 @@
-# Voxfoil
+# SkyDip
 
 **Voice control for Apple silicon Macs, with a fast way to take over.**
 
-Voxfoil is an independent fork of [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive). The name pairs *vox*, Latin for voice, with a *parafoil*, the wing a skydiver steers.
+SkyDip is an independent fork of [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive). A sky dip is a little skydive.
 
 The goal is to make “scroll down twice” feel like a shortcut, let you point out “the row above that one,” and stop the instant you take over. Everyday commands should work without an API key or subscription.
 
 > [!IMPORTANT]
-> **Development baseline.** This checkout still runs MiniSkydive. The Voxfoil features below are planned. There is no Voxfoil installer or Mac performance result yet. See the [test record and next steps](IMPLEMENTATION_STATUS.md).
+> **Development baseline.** This checkout still runs MiniSkydive. The SkyDip features below are planned. There is no SkyDip installer or Mac performance result yet. See the [test record and next steps](IMPLEMENTATION_STATUS.md).
 
 ## What we're building toward
 
@@ -26,8 +26,8 @@ The performance measure starts at the last voiced sample and ends at the first *
 Use a fresh checkout and Python 3.12. The Python tests use synthetic inputs and mock services. No inference key is required. On macOS, use a Swift 6 toolchain for the native tests.
 
 ```bash
-git clone https://github.com/kmandve/Voxfoil.git
-cd Voxfoil
+git clone https://github.com/kmandve/SkyDip.git
+cd SkyDip
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -e '.[dev]'
 .venv/bin/python -m pip install --no-deps silero-vad
@@ -50,8 +50,8 @@ The upstream bundle script can replace an existing MiniSkydive backend registrat
 
 ## Contributing and credit
 
-[Open a Voxfoil issue](https://github.com/kmandve/Voxfoil/issues/new) with a small, reproducible case, expected behavior and observed result. Follow the [contribution guide](CONTRIBUTING.md) and target this fork for Voxfoil changes. Never include raw session logs or private screenshots.
+[Open a SkyDip issue](https://github.com/kmandve/SkyDip/issues/new) with a small, reproducible case, expected behavior and observed result. Follow the [contribution guide](CONTRIBUTING.md) and target this fork for SkyDip changes. Never include raw session logs or private screenshots.
 
-Voxfoil builds on the work of [MiG-NJU and MiniSkydive contributors](https://github.com/MiG-NJU/MiniSkydive/graphs/contributors). The [original README, citations and acknowledgments](https://github.com/MiG-NJU/MiniSkydive/blob/6b1879aba6bfd1e5c805eb148313190ae6629417/README.md) describe the upstream system and its published results. This fork has rewritten the English README for its own setup and roadmap. Other platform guides still describe upstream.
+SkyDip builds on the work of [MiG-NJU and MiniSkydive contributors](https://github.com/MiG-NJU/MiniSkydive/graphs/contributors). The [original README, citations and acknowledgments](https://github.com/MiG-NJU/MiniSkydive/blob/6b1879aba6bfd1e5c805eb148313190ae6629417/README.md) describe the upstream system and its published results. This fork has rewritten the English README for its own setup and roadmap. Other platform guides still describe upstream.
 
 Source code is available under [Apache 2.0](LICENSE). Third-party assets, model weights and voices have their own terms. This project is independent of OpenAI and the MiniSkydive maintainers.
