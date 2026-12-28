@@ -1,6 +1,6 @@
 # SkyDip
 
-**Say “next tab.” Get the next tab.** SkyDip is a voice and keyboard assistant for Apple silicon Macs, built on [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive). It lives in a floating bar and the menu bar. It can switch tabs, fill a web form, click a canvas, compare documents and edit a copy of an Excel workbook. English speech recognition, common commands and file operations run on the Mac. No subscription, API key or Codex session is required.
+**Say “next tab.” Get the next tab.** SkyDip is a voice and keyboard assistant for Apple silicon Macs, built on [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive). It lives in a floating bar and the menu bar. It can switch tabs, search mail, follow links, fill a web form, click a canvas and edit a copy of an Excel workbook. English speech recognition, common commands and file operations run on the Mac. No subscription, API key or Codex session is required.
 
 On an M5 MacBook Pro with 16 GiB, **30 of 30** paced “next tab” replays changed the correct AppKit tab, with a **222 ms median** and **501 ms p95** from the last voiced sample to verified pixels. Twenty-eight finished within 275 ms. This test uses synthesized speech and an offscreen tab view. It excludes the microphone, external browser, Accessibility round trips and display refresh. [Read the measurements and reproduce them](IMPLEMENTATION_STATUS.md).
 
@@ -47,6 +47,8 @@ For a goal that needs interpretation, reset the example manually, describe the g
 | “Compare these three tabs and list the prices” | Reads visible excerpts across two to five distinct tabs, checks its way back and asks for one comparison. On-device inference can overlap the return trip. Interrupted navigation can leave you on another tab. |
 | “Remember selection” in two documents, then “compare selections” | Keeps up to five short excerpts in memory. “Forget selections” clears them. |
 | “Type the words next tab” | Previews literal, single-line text for a supported editor. Insertion requires a click and leaves the draft unsent. |
+| “Search mail from Mira about briefing” | Opens [Mail](docs/SkyDip-mail.md) with a filter. Load Apple Mail headers or select [saved example messages](examples/skydip/mail/). Read a message, check the real destination of a link or summarize up to five matching excerpts locally. |
+| “Open email from Mira Chen about Project briefing then click link View agenda” | Uses visible webmail controls and a uniquely named link. Keep the inbox in front. |
 | “Edit workbook” | Opens the [Excel editor](docs/SkyDip-sheets.md). Try `set A2 to Blue; highlight B2:B3 above 15` on [Sales.xlsx](examples/skydip/Sales.xlsx), preview it and save a new copy. |
 | “Compare invoices” | Opens the local CSV tool. The [example files](examples/skydip/) work without desktop or microphone permissions. |
 

@@ -47,7 +47,8 @@ The Vercel route checks model eligibility, balance, Particle endpoint metadata a
 
 ## Local data and troubleshooting
 
-- The helper starts on demand on an ephemeral IPv4 loopback port. A private launch pipe delivers a random secret scoped to that helper process. It accepts CSV comparison, workbook inspection and preview, and opted-in model requests. It receives no desktop controls. It normally exits after 90 seconds idle or on cancellation.
+- The helper starts on demand on an ephemeral IPv4 loopback port. A private launch pipe delivers a random secret scoped to that helper process. It accepts CSV comparison, workbook inspection and preview, saved message parsing, and opted-in model requests. It receives no desktop controls. It normally exits after 90 seconds idle or on cancellation.
+- The [Mail tab](SkyDip-mail.md) uses Automation permission for Apple Mail only when you request access. Saved messages and the synthetic exercises need no mailbox account. The Mail tab uses only the local model.
 - The app keeps user-defined bundle exclusions in its own preferences. Cloud accounting lives in `~/Library/Application Support/SkyDip/usage.sqlite3`. This can include provider generation IDs, account hashes, dates and amounts. It excludes prompts, audio, images and keys.
 - Privacy pause clears the active task, local conversation, images, selections and file previews, and disables Direct Control. It cannot undo input already issued, retract an upload or delete an exported file. Hide and mute have different effects. Use privacy pause before opening sensitive content.
 - Use `"$HOME/Applications/SkyDip.app/Contents/MacOS/SkyDip" --permissions` to check the calling process without a prompt. Permissions may differ when launched from Finder. If a microphone or screen prompt was declined, use System Settings → Privacy & Security. Restart the app after changing permissions.
