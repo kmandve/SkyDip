@@ -19,11 +19,13 @@ final class SkyAwareness {
     private var scene = SkyDipScene()
     private var last: Sample?
     private var work: Task<Sample, Error>?
+    private var previewWork: Task<Void, Never>?
     private var cleanup: Task<Void, Never>?
     private var generation = 0
 
     func reset() {
         generation &+= 1
+        cancelPreview()
         work?.cancel()
         work = nil
         cleanup?.cancel()
@@ -68,11 +70,43 @@ final class SkyAwareness {
 
     func regions(for frame: Captured) throws -> [(String, CGRect)] {
         guard valid(frame.source), let last, last.frame.image === frame.image,
-              last.frame.windowID == frame.windowID, let regions = last.regions else { throw SkyDipBlock.changed }
+              last.frame.windowID == frame.windowID else { throw SkyDipBlock.changed }
+        guard let regions = last.regions else {
+            throw SkyError("I can’t check for duplicate labels. Narrow the window or use an accessible control.")
+        }
         return regions
     }
 
+    /// Speech continues to collect pointer and Accessibility samples while
+    /// Vision runs. Drop surplus previews instead of building up a backlog.
+    func preview(_ view: SkyDipView, images: Bool) {
+        guard !Task.isCancelled else { return }
+        if target != view.target || imagesEnabled != images {
+            reset()
+            target = view.target
+            imagesEnabled = images
+        }
+        guard previewWork == nil, work == nil else { return }
+        previewWork = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            do { _ = try await self.sample(view, images: images, force: false) }
+            catch { if !Task.isCancelled { self.reset() } }
+            if !Task.isCancelled { self.previewWork = nil }
+        }
+    }
+
+    func cancelPreview() {
+        previewWork?.cancel()
+        previewWork = nil
+    }
+
     func record(_ view: SkyDipView, images: Bool, force: Bool = false) async throws -> [String] {
+        try Task.checkCancellation()
+        cancelPreview()
+        return try await sample(view, images: images, force: force)
+    }
+
+    private func sample(_ view: SkyDipView, images: Bool, force: Bool) async throws -> [String] {
         try Task.checkCancellation()
         if target != view.target || imagesEnabled != images {
             reset()
@@ -93,7 +127,7 @@ final class SkyAwareness {
         }
 
         // Ordinary samples never queue behind OCR. An explicit decision can
-        // supersede an in-flight sample and always gets a new, full-resolution OCR pass.
+        // supersede an in-flight sample and always gets a fresh, detailed image.
         if !force {
             if work != nil { return [] }
             if let last, !last.sampling.shouldCapture(at: now) {
@@ -110,15 +144,27 @@ final class SkyAwareness {
             // Keep at most one capture/OCR request running even on repeated force calls.
             if let oldWork { _ = await oldWork.result }
             try Task.checkCancellation()
-            let frame = try await SkyVision.capture(view.target)
+            let frame = try await SkyVision.capture(view.target, maxEdge: force ? 1920 : 960)
             let reduced = Self.thumbnail(frame.image)
             let changed = reduced.isEmpty || previous?.frame.windowID != frame.windowID ||
                 previous?.thumbnail != reduced
             var policy = previous?.sampling ?? SkyDipSampling()
             let refresh = policy.sampled(at: frame.capturedAt, changed: changed, force: force)
             try Task.checkCancellation()
-            let regions = refresh ? try frame.textRegions() : nil
-            let text = regions?.map { String($0.0.prefix(100)) } ?? previous?.text ?? []
+            let text: [String], regions: [(String, CGRect)]?
+            if !refresh {
+                text = previous?.text ?? []
+                regions = nil
+            } else if force, !changed, let previous, let verified = previous.regions,
+                      frame.identicalPixels(to: previous.frame) {
+                text = previous.text
+                regions = verified
+            } else {
+                let scan = try await frame.readRegions(preview: !force)
+                text = scan.rows.map { String($0.0.prefix(100)) }
+                // Truncated scans can conceal duplicate targets.
+                regions = force && scan.complete ? scan.rows : nil
+            }
             try Task.checkCancellation()
             return Sample(frame: frame, thumbnail: reduced, text: text, regions: regions, sampling: policy)
         }

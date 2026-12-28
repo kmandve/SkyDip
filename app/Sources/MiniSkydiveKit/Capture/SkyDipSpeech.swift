@@ -2,7 +2,7 @@ import AVFoundation
 import CoreMedia
 import Speech
 
-/// On-device English command dictation. Partial text is for display only.
+/// On-device dictation. The native command grammar is English. Partial text is for display only.
 /// Continuous listening rearms after each utterance. Release PTT with finish()
 /// and use stop() for Escape, including while the decoder is finalizing.
 @MainActor
@@ -25,6 +25,8 @@ public final class SkyDipSpeech {
     private static let preRollLength = 320 * 16
     private static let shortPause = 160 * 16
     private static let longPause = 450 * 16
+    private var endpoint = SkyDipSpeech.longPause
+    private var locale = Locale(identifier: "en-US")
 
     private var capture: SkyDipMicrophone?
     private var inputTask: Task<Void, Never>?
@@ -53,7 +55,12 @@ public final class SkyDipSpeech {
     }
 
     public func start(pushToTalk: Bool) {
+        start(pushToTalk: pushToTalk, locale: Locale(identifier: "en-US"))
+    }
+
+    public func start(pushToTalk: Bool, locale: Locale) {
         stop()
+        self.locale = locale
         self.pushToTalk = pushToTalk
         openMicrophone(afterRouteChange: false)
     }
@@ -87,6 +94,7 @@ public final class SkyDipSpeech {
 
     private func openMicrophone(afterRouteChange: Bool) {
         let token = generation
+        let requested = locale
         inputTask = Task { [weak self] in
             do {
                 if afterRouteChange { try await Task.sleep(for: .milliseconds(250)) }
@@ -94,11 +102,11 @@ public final class SkyDipSpeech {
                 try await Self.authorizeMicrophone()
                 try Task.checkCancellation()
                 let make: Factory
-                if let installed = await Self.installedAnalyzer() {
+                if let installed = await Self.installedAnalyzer(locale: requested) {
                     make = installed
                 } else {
                     try Task.checkCancellation()
-                    make = try await Self.localFallback()
+                    make = try await Self.localFallback(locale: requested)
                 }
                 guard self?.generation == token else { return }
                 let mic = try SkyDipMicrophone()
@@ -145,6 +153,7 @@ public final class SkyDipSpeech {
         recognition = nil
         finalizing = false
         checkedPause = false
+        endpoint = Self.longPause
         preview = ""
     }
 
@@ -205,11 +214,10 @@ public final class SkyDipSpeech {
             checkedPause = false
             return
         }
-        if gate.quietFrames >= Self.longPause {
+        if gate.quietFrames >= endpoint {
             finalize()
         } else if !checkedPause {
             checkedPause = true
-            if Self.isShortCommand(preview) { return finalize() }
             // A short utterance can end before the first progressive result.
             // Ask for that range now, keeping the stream open for corrections.
             if Self.needsCheckpoint(preview) { recognition?.checkpoint() }
@@ -222,15 +230,20 @@ public final class SkyDipSpeech {
         return ["next", "previous", "switch", "scroll", "stop", "cancel", "pause", "new"].contains(first)
     }
 
-    // Only closed commands get the 160 ms endpoint. Leave 450 ms for open-ended
-    // arguments, missing words and corrections such as "Open Chrome ... actually Safari".
-    private static func isShortCommand(_ text: String) -> Bool {
+    // Decide once per revised partial. Cut the tail on clearly punctuated
+    // questions, leaving the correction window intact for open-ended actions.
+    static func pauseFrames(for text: String) -> Int {
         switch SkyDipCommand.parse(text) {
-        case .nextTab, .previousTab, .newTab, .stop, .pause, .clearMarks: return true
-        case .scroll(let count): return abs(count) > 1
-        default:
-            return false
+        case .nextTab, .previousTab, .newTab, .stop, .pause, .clearMarks: return shortPause
+        case .scroll(let count) where abs(count) > 1: return shortPause
+        case nil where text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?"):
+            let words = text.lowercased().split(whereSeparator: { !$0.isLetter })
+            if words.count >= 3, let first = words.first,
+               ["what", "why", "when", "where", "who", "how"].contains(first),
+               !words.contains("actually") { return 320 * 16 }
+        default: break
         }
+        return longPause
     }
 
     private func finalize() {
@@ -256,7 +269,10 @@ public final class SkyDipSpeech {
         case .partial(let text):
             guard text != preview else { return }
             preview = text
-            if !pushToTalk, gate.quietFrames >= Self.shortPause, Self.isShortCommand(text) { finalize() }
+            if !pushToTalk {
+                endpoint = Self.pauseFrames(for: text)
+                if gate.quietFrames >= endpoint { finalize() }
+            }
             onText?(text, false)
         case .finished(let text):
             // A recognizer that ended before our endpoint may have missed a correction.
@@ -294,25 +310,26 @@ public final class SkyDipSpeech {
         }
     }
 
-    static func installedAnalyzer() async -> Factory? {
+    static func installedAnalyzer(locale: Locale = Locale(identifier: "en-US")) async -> Factory? {
         // FoundationModels serves only as a macOS 26 SDK availability check.
         #if compiler(>=6.2) && canImport(FoundationModels)
         if #available(macOS 26.0, *), SpeechTranscriber.isAvailable {
-            let english = await SpeechTranscriber.installedLocales.filter {
-                $0.language.languageCode?.identifier == "en"
-            }
-            if let locale = english.first(where: { $0.region?.identifier == "US" }) ?? english.first {
-                return { AnalyzerRecognition(locale: locale, report: $0) }
+            let installed = await SpeechTranscriber.installedLocales
+            if let tag = SkyDipLanguages.match(locale, among: installed.map(\.identifier).sorted()),
+               let match = installed.first(where: { $0.identifier == tag }) {
+                return { AnalyzerRecognition(locale: match, report: $0) }
             }
         }
         #endif
         return nil
     }
 
-    private static func localFallback() async throws -> Factory {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+    private static func localFallback(locale: Locale) async throws -> Factory {
+        let supported = SFSpeechRecognizer.supportedLocales().map(\.identifier).sorted()
+        guard let tag = SkyDipLanguages.match(locale, among: supported),
+              let recognizer = SFSpeechRecognizer(locale: Locale(identifier: tag)),
               recognizer.supportsOnDeviceRecognition else {
-            throw SpeechFailure("On-device English recognition is unavailable. Install English dictation in System Settings → Keyboard.")
+            throw SpeechFailure("On-device recognition for \(locale.identifier) is unavailable. Check dictation languages in System Settings → Keyboard.")
         }
         if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
             try requireUsageDescription("NSSpeechRecognitionUsageDescription")
@@ -533,7 +550,7 @@ struct SkyDipSpeechTranscript {
         var reference: TimeInterval?
     }
     static func refersToPointer(_ text: String) -> Bool {
-        ["that", "above"].contains(text.lowercased().trimmingCharacters(in: CharacterSet.letters.inverted))
+        ["that", "this", "here", "there", "above", "below"].contains(text.lowercased().trimmingCharacters(in: CharacterSet.letters.inverted))
     }
     private var parts: [Segment] = []
 

@@ -32,15 +32,12 @@ struct Captured: @unchecked Sendable {
 
     /// Vision reports normalized lower-left line boxes. Captures are one
     /// unshadowed, uncropped window, so use its original global Quartz points.
-    func textRegions() throws -> [(String, CGRect)] {
+    func textRegions(_ request: VNRecognizeTextRequest = WindowOCR.full.request(),
+                     limit: Int = 160) throws -> [(String, CGRect)] {
         try Task.checkCancellation()
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
-        request.recognitionLanguages = ["en-US"]
-        request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
         try Task.checkCancellation()
-        return (request.results ?? []).prefix(50).compactMap { observation -> (String, CGRect)? in
+        return (request.results ?? []).prefix(limit).compactMap { observation -> (String, CGRect)? in
             guard let match = observation.topCandidates(1).first,
                   let rect = SkyDipScene.quartzBox(observation.boundingBox, in: source.bounds) else { return nil }
             return (match.string, rect)
@@ -115,7 +112,7 @@ enum SkyVision {
         let deadline = ProcessInfo.processInfo.systemUptime + 0.15
         let roles: Set<String> = ["AXRow", "AXCheckBox", "AXRadioButton", "AXTab", "AXButton", "AXLink",
                                   "AXTextField", "AXTextArea", "AXComboBox", "AXPopUpButton", "AXDisclosureTriangle"]
-        while index < queue.count && index < 350 && found.count < 80 {
+        while index < queue.count && found.count < 80 {
             try Task.checkCancellation()
             guard ProcessInfo.processInfo.systemUptime < deadline else { break }
             let node = queue[index]
@@ -158,8 +155,17 @@ enum SkyVision {
                           complete: complete && index == queue.count)
     }
 
+    /// Preserve small on-screen type on Retina displays and avoid upscaling
+    /// external displays. A preview can request a lower bound on the pixel budget.
+    static func captureDimensions(points: CGSize, scale: CGFloat, maxEdge: Int) -> (Int, Int) {
+        let scale = scale.isFinite ? min(2, max(1, scale)) : 1
+        return ScreenCaptureEngine.scaledDimensions(
+            width: max(2, Int(points.width * scale)), height: max(2, Int(points.height * scale)),
+            maxEdge: min(maxEdge, 1920))
+    }
+
     /// One foreground window only. No unfiltered display fallback or recording at idle.
-    static func capture(_ target: SkyDipTarget, maxEdge: Int = 1280) async throws -> Captured {
+    static func capture(_ target: SkyDipTarget, maxEdge: Int = 1920) async throws -> Captured {
         guard #available(macOS 14.0, *), CGPreflightScreenCaptureAccess() else {
             throw SkyError("Window images need Screen Recording access on macOS 14 or later.")
         }
@@ -174,8 +180,7 @@ enum SkyVision {
         guard matches.count == 1, let window = matches.first else { throw SkyDipBlock.changed }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = SCStreamConfiguration()
-        let size = ScreenCaptureEngine.scaledDimensions(width: Int(window.frame.width * 2),
-                                                       height: Int(window.frame.height * 2), maxEdge: maxEdge)
+        let size = captureDimensions(points: window.frame.size, scale: CGFloat(filter.pointPixelScale), maxEdge: maxEdge)
         config.width = size.0
         config.height = size.1
         config.showsCursor = false
@@ -220,7 +225,8 @@ enum SkyVision {
     static func local(prompt: String, frame: Captured?, actions: Set<SkyDipChoice.Action>? = nil) async throws -> String {
         #if compiler(>=6.2) && canImport(FoundationModels)
         if #available(macOS 26.0, *), SystemLanguageModel.default.availability == .available {
-            let session = LanguageModelSession(model: SystemLanguageModel.default)
+            try Task.checkCancellation()
+            let session = await PreparedModel.take()
             #if compiler(>=6.4)
             let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 384)
             if #available(macOS 27.0, *), let frame, SystemLanguageModel.default.capabilities.contains(.vision) {
@@ -272,3 +278,54 @@ extension SkyVision {
         return selected
     }
 }
+
+extension SkyVision {
+    /// Called early during explicit task entry. No user text, image, or model
+    /// answer is ever stored in this slot. Sessions with history never return.
+    @MainActor static func prewarm() {
+        #if compiler(>=6.2) && canImport(FoundationModels)
+        if #available(macOS 26.0, *), !Task.isCancelled,
+           !ProcessInfo.processInfo.isLowPowerModeEnabled,
+           SystemLanguageModel.default.availability == .available {
+            PreparedModel.start()
+        }
+        #endif
+    }
+
+    @MainActor static func cancelPrewarm() {
+        #if compiler(>=6.2) && canImport(FoundationModels)
+        if #available(macOS 26.0, *) { PreparedModel.clear() }
+        #endif
+    }
+}
+
+#if compiler(>=6.2) && canImport(FoundationModels)
+@available(macOS 26.0, *)
+@MainActor
+private enum PreparedModel {
+    private static var pending: LanguageModelSession?
+    private static var expiry: Task<Void, Never>?
+
+    static func start() {
+        guard pending == nil else { return }
+        let session = LanguageModelSession(model: SystemLanguageModel.default)
+        pending = session
+        session.prewarm()
+        expiry = Task {
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            if !Task.isCancelled { clear() }
+        }
+    }
+
+    static func clear() {
+        expiry?.cancel()
+        expiry = nil
+        pending = nil
+    }
+
+    static func take() -> LanguageModelSession {
+        defer { clear() }
+        return pending ?? LanguageModelSession(model: SystemLanguageModel.default)
+    }
+}
+#endif
