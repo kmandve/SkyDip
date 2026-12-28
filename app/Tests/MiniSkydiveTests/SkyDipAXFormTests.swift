@@ -16,6 +16,7 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private var webTurn = 1
     private var taps = 0
     private var monitor: Any?
+    private let result = NSTextField(labelWithString: "Ready")
 
     static func main() {
         let app = NSApplication.shared
@@ -37,16 +38,22 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         preview.target = self
         preview.action = #selector(checkProject)
         window.contentView!.addSubview(preview)
-        let inert = NSButton(title: "Inspect", target: self, action: #selector(noEffect))
-        inert.frame = NSRect(x: 360, y: 130, width: 95, height: 34)
-        window.contentView!.addSubview(inert)
+        if CommandLine.arguments.contains("--desk") {
+            // SkyVision correctly refuses any window containing a secure input.
+            result.frame = NSRect(x: 16, y: 177, width: 300, height: 25)
+            window.contentView!.addSubview(result)
+        } else {
+            let inert = NSButton(title: "Inspect", target: self, action: #selector(noEffect))
+            inert.frame = NSRect(x: 360, y: 130, width: 95, height: 34)
+            window.contentView!.addSubview(inert)
 
-        let secret = NSSecureTextField(frame: NSRect(x: 16, y: 177, width: 216, height: 25))
-        secret.setAccessibilityLabel("Project code")
-        window.contentView!.addSubview(secret)
-        let dangerous = NSButton(title: "Send", target: self, action: #selector(forbidden))
-        dangerous.frame = NSRect(x: 236, y: 172, width: 122, height: 34)
-        window.contentView!.addSubview(dangerous)
+            let secret = NSSecureTextField(frame: NSRect(x: 16, y: 177, width: 216, height: 25))
+            secret.setAccessibilityLabel("Project code")
+            window.contentView!.addSubview(secret)
+            let dangerous = NSButton(title: "Send", target: self, action: #selector(forbidden))
+            dangerous.frame = NSRect(x: 236, y: 172, width: 122, height: 34)
+            window.contentView!.addSubview(dangerous)
+        }
 
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -136,7 +143,9 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             report(200 + taps)
             return
         }
-        guard message.body as? String == "Birch \(webTurn) β" else { exit(6) }
+        let modelTurn = CommandLine.arguments.contains("--model-turn-\(webTurn)")
+        guard message.body as? String == (modelTurn ? "Oslo" : "Birch \(webTurn) β") else { exit(6) }
+        if modelTurn { result.stringValue = "Oslo results" }
         report(100 + webTurn)
         webTurn += 1
     }
@@ -144,10 +153,16 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 #else
 import Testing
 @testable import MiniSkydiveKit
+@testable import SkyDip
 
 /// Opt in with SKYDIP_AX_FORM_BENCHMARK=10 swift test -c release --filter SkyDipAXFormTests.
 /// Brings one short-lived synthetic helper to the front. Never requests permission.
+/// Set SKYDIP_DESK_BENCHMARK=10 to include typed task routing and live AX observation.
+/// Add SKYDIP_DESK_MODEL_TEST=1 for an on-device goal against the same offline page.
+@Suite(.serialized)
 struct SkyDipAXFormTests {
+    private static let deskRuns = Int(ProcessInfo.processInfo.environment["SKYDIP_DESK_BENCHMARK"] ?? "") ?? 0
+    private static let model = ProcessInfo.processInfo.environment["SKYDIP_DESK_MODEL_TEST"] == "1"
     private static let runs = Int(ProcessInfo.processInfo.environment["SKYDIP_AX_FORM_BENCHMARK"] ?? "") ?? 0
 
     private static func ready() -> Bool {
@@ -179,6 +194,15 @@ struct SkyDipAXFormTests {
 
     @Test(.enabled(if: (1...30).contains(runs) && ready()))
     func confirmedForms() async throws {
+        try await exercise(desk: false)
+    }
+
+    @Test(.enabled(if: (1...30).contains(deskRuns) && ready()))
+    func deskWorkflows() async throws {
+        try await exercise(desk: true)
+    }
+
+    private func exercise(desk: Bool) async throws {
         await MainActor.run { _ = NSApplication.shared }
         let token = UUID().uuidString
         let id = "io.github.kmandve.SkyDip.FormFixture." + token
@@ -188,6 +212,10 @@ struct SkyDipAXFormTests {
         let fixture = Process()
         fixture.executableURL = try build(in: root, id: id)
         fixture.arguments = [String(title), String(MiniSkydiveConstants.syntheticEventTag)]
+        if desk {
+            fixture.arguments?.append("--desk")
+            if Self.model { fixture.arguments?.append("--model-turn-\(Self.deskRuns + 1)") }
+        }
         let pipe = Pipe()
         fixture.standardOutput = pipe
         let owner = SkyDipInput()
@@ -210,7 +238,14 @@ struct SkyDipAXFormTests {
         }
         try #require(readback(0, timeout: 3500), "The offline test page did not become ready.")
         try #require(focused())
-        let target = try #require(SkyDipDesktop.target(matching: pid))
+        // The navigation delegate can finish before AXFocusedWindow appears.
+        var initial = SkyDipDesktop.target(matching: pid)
+        for _ in 0..<20 where initial == nil {
+            try await Task.sleep(for: .milliseconds(25))
+            try #require(focused())
+            initial = SkyDipDesktop.target(matching: pid)
+        }
+        let target = try #require(initial)
         try #require(target.bundleID == id && target.pid == pid && target.windowTitle == title)
         let window = try #require(target.window)
         let revision = owner.generation
@@ -250,6 +285,12 @@ struct SkyDipAXFormTests {
             try await Task.sleep(for: .milliseconds(40))
             items = try controls()
         }
+        if desk {
+            try #require(items["Review 1"] != nil && items["Web topic"] != nil)
+            try await runDesk(target, permit: SkyDipPermit(owner: owner, generation: revision),
+                              current: { try? current() }, readback: { readback($0) })
+            return
+        }
         // An innocuous caller hint cannot override a dangerous live control.
         try #require(items["Project code"] == nil && items["Send"] == nil)
         for dx in [120.0, 295.0] {
@@ -281,21 +322,8 @@ struct SkyDipAXFormTests {
         let result = await owner.execute(.press(reset), target: try current(), generation: revision)
         try #require(result.verified && readback(1), "AppKit readback failed: \(result.message)")
 
-        func measure(_ label: String, workflow: (Int) async throws -> Void) async throws {
-            var times: [Double] = []
-            for index in 1...Self.runs {
-                let start = DispatchTime.now().uptimeNanoseconds
-                try await workflow(index)
-                times.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
-            }
-            let sorted = times.sorted()
-            let median = (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
-            let p95 = sorted[Int(ceil(Double(sorted.count) * 0.95)) - 1]
-            print("\(label) n=\(sorted.count) median_ms=\(median) p95_ms=\(p95) failures=0 samples_ms=\(times)")
-        }
-
         for web in [false, true] {
-            try await measure(web ? "webkit_form" : "appkit_form") { index in
+            try await measure(web ? "webkit_form" : "appkit_form", runs: Self.runs) { index in
                 let active = try current()
                 let turn = web ? index : index + 1
                 let items = try controls()
@@ -310,7 +338,7 @@ struct SkyDipAXFormTests {
             }
         }
 
-        try await measure("webkit_canvas") { index in
+        try await measure("webkit_canvas", runs: Self.runs) { index in
             let active = try current()
             // A synthetic tile at a known offset inside this exact helper.
             let point = CGPoint(x: active.bounds.minX + 230, y: active.bounds.maxY - 38)
@@ -319,6 +347,81 @@ struct SkyDipAXFormTests {
             try #require(tapped.verified)
             let after = try current()
             try #require(after.windowTitle == title + " · \(index)")
+        }
+    }
+
+    private func measure(_ label: String, runs: Int, workflow: (Int) async throws -> Void) async throws {
+        var times: [Double] = []
+        for index in 1...runs {
+            let start = DispatchTime.now().uptimeNanoseconds
+            try await workflow(index)
+            times.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+        }
+        let sorted = times.sorted()
+        let median = (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
+        let p95 = sorted[Int(ceil(Double(sorted.count) * 0.95)) - 1]
+        print("\(label) n=\(sorted.count) median_ms=\(median) p95_ms=\(p95) failures=0 samples_ms=\(times)")
+    }
+
+    @MainActor
+    private func runDesk(_ target: SkyDipTarget, permit: SkyDipPermit,
+                         current: @escaping () -> SkyDipTarget?, readback: (Int) -> Bool) async throws {
+        let tile = CGPoint(x: target.bounds.minX + 230, y: target.bounds.maxY - 38)
+        // Both input hooks are bound to the helper PID, AX window and initial
+        // bounds. Even an unexpected model proposal cannot dispatch a shortcut,
+        // launch, scroll, or point to a different part of the window.
+        let input = SkyDipInput(observe: current) { command, expected, active in
+            guard active(), permit.active, let expected, expected.sameWindow(as: target),
+                  current() == expected else { return .stale }
+            switch command {
+            case .fill(let field, _) where ["Project name", "Web topic"].contains(field.label): break
+            case .press(let button) where button.label.hasPrefix("Preview ") || button.label.hasPrefix("Review "): break
+            case .tap(let point, "Here") where point == tile: break
+            default: return .unavailable
+            }
+            return SkyDipDesktop.perform(command, expected, permit)
+        }
+        let desk = Desk(input: input)
+        desk.drive = true
+        desk.direct = true
+        desk.testSurface = { observed in
+            guard observed.sameWindow(as: target), current() == observed else { throw SkyDipBlock.changed }
+            // Live AX only. Do not sample the user's pointer, images or any other window.
+            return try await Task.detached {
+                try SkyVision.inspect(observed, pointer: .zero, time: ProcessInfo.processInfo.systemUptime)
+            }.value
+        }
+        defer { desk.privacyPause() }
+        func submit(_ text: String, steps: Int, signal: Int) async throws {
+            try #require(current() != nil && !desk.working && !desk.images && !desk.aloud && !desk.listening)
+            try #require(desk.route == .local && !desk.consent)
+            desk.run(text)
+            let job = try #require(desk.task)
+            await job.value
+            try #require(!desk.working && !desk.canContinue && desk.stepsDone.count == steps,
+                         "\(desk.status) after \(desk.stepsDone)")
+            try #require(current() != nil && readback(signal), "Independent helper readback failed.")
+        }
+
+        for web in [false, true] {
+            try await measure(web ? "desk_webkit" : "desk_appkit", runs: Self.deskRuns) { turn in
+                let action = web ? "Review" : "Preview"
+                let request = web ? "Fill Web topic with Birch \(turn) β" : "Fill Project name with Atlas \(turn) Ω"
+                try await submit("\(request) then press \(action) \(turn) then wait for \(action) \(turn + 1)",
+                                 steps: 3, signal: (web ? 100 : 0) + turn)
+            }
+        }
+        try await measure("desk_canvas", runs: Self.deskRuns) { index in
+            try await submit("Click at 230, \(Int(target.bounds.height) - 38)", steps: 1, signal: 200 + index)
+            try #require(current()?.windowTitle == target.windowTitle + " · \(index)")
+        }
+        if Self.model {
+            let turn = Self.deskRuns + 1
+            let start = ContinuousClock.now
+            try await submit("Task Fill Web topic with Oslo, then press Review \(turn). When Oslo results is visible answer with Oslo.",
+                             steps: 2, signal: 100 + turn)
+            try #require(desk.answer.localizedCaseInsensitiveContains("Oslo") && desk.status.hasPrefix("Model response"))
+            print("desk_local_goal verified two effects and the resulting answer in \(start.duration(to: .now))")
         }
     }
 }

@@ -64,7 +64,7 @@ let package = Package(
         ),
         .testTarget(
             name: "MiniSkydiveTests",
-            dependencies: ["MiniSkydiveKit"],
+            dependencies: ["MiniSkydiveKit", "SkyDip"],
             swiftSettings: testSwiftSettings,
             linkerSettings: testLinkerSettings
         ),

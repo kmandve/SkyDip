@@ -59,8 +59,10 @@ enum TaskChecks {
             _ = try await desk.runSteps(SkyDipProgress(start: target, steps: [
                 .goal("Fill City with Denver, then press Filter. When Denver results is visible answer with Denver.")
             ]), scope: desk.interaction, generation: input.generation, pid: target.pid)
-            guard state.value == "Denver", state.presses == 1, state.finished,
-                  desk.answer.localizedCaseInsensitiveContains("Denver") else { throw SkyError("Model workflow failed verification.") }
+            guard state.value == "Denver", state.presses == 1, state.finished, desk.stepsDone.count == 2,
+                  !desk.canContinue, desk.answer.localizedCaseInsensitiveContains("Denver") else {
+                throw SkyError("Model workflow failed verification.")
+            }
             print("Local model workflow reached verified result in \(start.duration(to: .now)).")
             return
         }
@@ -97,5 +99,20 @@ enum TaskChecks {
         _ = try await desk.runSteps(checkpoint, scope: desk.interaction, generation: input.generation, pid: target.pid)
         guard state.finished && state.presses == 1 else { throw SkyDipBlock.invalid }
         print("Verified resumable missing control and blocked ambiguous input replay.")
+
+        let revision = input.generation
+        desk.workbook.book = "Synthetic book"
+        desk.workbook.output = Data([1, 2, 3])
+        desk.answer = "Synthetic answer"
+        desk.rememberTurn("Synthetic question")
+        desk.privacyPause()
+        desk.run("Press Filter")
+        guard desk.paused, !desk.working, !desk.drive, !desk.direct, !desk.canContinue,
+              desk.stepsDone.isEmpty, desk.checkpoint == nil, input.generation != revision,
+              desk.workbook.book == nil, desk.workbook.output == nil, desk.answer.isEmpty,
+              desk.conversation.context(now: desk.uptime).isEmpty, state.presses == 1 else {
+            throw SkyError("Privacy pause failed to clear task state.")
+        }
+        print("Verified pause clears workbook, history and control and blocks further input.")
     }
 }

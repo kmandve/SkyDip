@@ -70,4 +70,37 @@ struct SkyDipTaskTests {
         #expect(turns.context(now: 200).isEmpty)
         #expect(turns.context(now: 1).isEmpty)
     }
+
+    @Test func goalBindsNamesAndKeepsOriginalIDsAcrossSteps() throws {
+        let goal = "Fill Web topic with Oslo, then press Review 3."
+        let items = [
+            SkyDipCandidate(label: "Project name", role: "AXTextField", bounds: target.bounds),
+            SkyDipCandidate(label: "Preview 3", role: "AXButton", bounds: target.bounds),
+            SkyDipCandidate(label: "Web topic", role: "AXTextField", bounds: target.bounds),
+            SkyDipCandidate(label: "Review 3", role: "AXButton", bounds: target.bounds)
+        ]
+        var job = SkyDipProgress(start: target, steps: [.goal(goal)])
+        #expect(job.proposals(for: goal, candidates: items) == [3: .fill, 4: .choose])
+        try job.begin("field")
+        try job.verify(SkyDipResult(.verified, "Field verified"), advance: false, control: items[2])
+        #expect(job.proposals(for: goal, candidates: items) == [4: .choose])
+        try job.begin("button")
+        try job.verify(SkyDipResult(.verified, "Pressed"), advance: false, control: items[3])
+        // The original button disappeared. Its near match is not a substitute.
+        #expect(job.proposals(for: goal, candidates: Array(items.prefix(2))).isEmpty)
+        try job.revise("Use Preview 3 instead")
+        #expect(job.proposals(for: goal, candidates: items) == [2: .choose])
+    }
+
+    @Test func unnamedGoalsStillOfferEligibleControls() {
+        let goal = "Show the available options"
+        let job = SkyDipProgress(start: target, steps: [.goal(goal)])
+        let items = [
+            SkyDipCandidate(label: "Send", role: "AXButton", bounds: target.bounds),
+            SkyDipCandidate(label: "Preview", role: "AXButton", bounds: target.bounds),
+            SkyDipCandidate(label: "Category", role: "AXComboBox", bounds: target.bounds),
+            SkyDipCandidate(label: "Unknown", role: "AXGroup", bounds: target.bounds)
+        ]
+        #expect(job.proposals(for: goal, candidates: items) == [2: .choose, 3: .fill])
+    }
 }

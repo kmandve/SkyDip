@@ -98,6 +98,9 @@ public struct SkyDipProgress: Sendable {
     public private(set) var decisions = 0
     public private(set) var adjustments = [String]()
     private var used = Set<String>()
+    private var completedControls = [SkyDipCandidate]()
+    public var hasCompletedControl: Bool { !completedControls.isEmpty }
+
     public init(start: SkyDipTarget, steps: [SkyDipStep]) {
         self.start = start
         self.steps = steps
@@ -122,11 +125,50 @@ public struct SkyDipProgress: Sendable {
         uncertain = true
     }
 
-    public mutating func verify(_ result: SkyDipResult, advance: Bool = true) throws {
+    public mutating func verify(_ result: SkyDipResult, advance: Bool = true,
+                                control: SkyDipCandidate? = nil) throws {
         guard current != nil, result.verified, uncertain else { throw SkyDipBlock.stalled }
         history.append(String(result.message.prefix(180)))
+        if let control { completedControls.append(control) }
         uncertain = false
         if advance { index += 1 }
+    }
+
+    /// Preserve the original observation IDs. When the user names a particular
+    /// field or button, other controls of that kind aren't substitutes, even
+    /// if the named control disappears after a verified action.
+    public func proposals(for goal: String, candidates: [SkyDipCandidate]) -> [Int: SkyDipChoice.Action] {
+        func words(_ text: String) -> String {
+            let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                                      locale: Locale(identifier: "en_US_POSIX"))
+            return folded.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+        }
+        func action(_ item: SkyDipCandidate) -> SkyDipChoice.Action? {
+            switch item.role {
+            case "AXTextField", "AXTextArea", "AXComboBox": return .fill
+            case "AXButton", "AXLink", "AXDisclosureTriangle", "AXPopUpButton",
+                 "AXRow", "AXCheckBox", "AXRadioButton", "AXTab": return .choose
+            default: return nil
+            }
+        }
+        let requests = (adjustments.reversed() + [goal]).map { " " + words($0) + " " }
+        let known = candidates + completedControls
+        var allowed = [SkyDipChoice.Action: Set<String>]()
+        for kind in [SkyDipChoice.Action.fill, .choose] {
+            let names = Set(known.filter { action($0) == kind }.map { words($0.label) }.filter { !$0.isEmpty })
+            for request in requests {
+                let matches = names.filter { request.contains(" " + $0 + " ") }
+                if !matches.isEmpty { allowed[kind] = matches; break }
+            }
+        }
+        var result = [Int: SkyDipChoice.Action]()
+        for (index, item) in candidates.enumerated() {
+            guard let kind = action(item), SkyDipInput.safeLabel(item.label),
+                  !completedControls.contains(item),
+                  allowed[kind]?.contains(words(item.label)) != false else { continue }
+            result[index + 1] = kind
+        }
+        return result
     }
 
     public mutating func observed(_ message: String) throws {
