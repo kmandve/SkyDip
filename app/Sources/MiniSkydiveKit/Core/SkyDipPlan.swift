@@ -1,14 +1,15 @@
 import Foundation
 import CoreGraphics
 
-/// A model has no keyboard, shell, coordinate, launch or confirmation capability.
-/// It can choose an observed ID, prepare text, or suggest one reversible navigation.
+/// Model output is a bounded proposal. Only the native controller can authorize it.
 public struct SkyDipChoice: Codable, Equatable, Sendable {
     public enum Action: String, Codable, Sendable {
-        case choose, answer, draft, clarify, down, up, next, previous
+        case choose, answer, draft, clarify, down, up, next, previous, fill, wait, point
     }
     public let action: Action
     public let id: Int?
+    public let x: Int?
+    public let y: Int?
     public let text: String?
 
     // The wire schema is flat. JSONDecoder and JSONSerialization may pick
@@ -37,7 +38,15 @@ public struct SkyDipChoice: Codable, Equatable, Sendable {
             guard Set(obj.keys) == ["action", "id"], let id = choice.id, (1...80).contains(id) else {
                 throw SkyDipBlock.invalid
             }
-        case .answer, .draft, .clarify:
+        case .point:
+            guard Set(obj.keys) == ["action", "x", "y", "text"], let x = choice.x, let y = choice.y,
+                  (0..<1000).contains(x), (0..<1000).contains(y), let text = choice.text,
+                  SkyDipInput.safeLabel(text) else { throw SkyDipBlock.invalid }
+        case .fill:
+            guard Set(obj.keys) == ["action", "id", "text"], let id = choice.id, (1...80).contains(id),
+                  let text = choice.text, SkyDipCommand.validDraft(text), text.count <= 512
+            else { throw SkyDipBlock.invalid }
+        case .answer, .draft, .clarify, .wait:
             guard Set(obj.keys) == ["action", "text"], let value = choice.text,
                   !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, value.count <= 3000
             else { throw SkyDipBlock.invalid }
@@ -84,10 +93,12 @@ public struct SkyDipCandidate: Equatable, Sendable {
 public struct SkyDipView: Equatable, Sendable {
     public let target: SkyDipTarget
     public let candidates: [SkyDipCandidate]
+    public let visibleText: [String]
     public let pointer: CGPoint
     public let time: TimeInterval
     public init(target: SkyDipTarget, candidates: [SkyDipCandidate], pointer: CGPoint,
-                time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+                time: TimeInterval = ProcessInfo.processInfo.systemUptime, visibleText: [String] = []) {
+        self.visibleText = Array(visibleText.prefix(32))
         self.target = target
         self.candidates = Array(candidates.prefix(80))
         self.pointer = pointer

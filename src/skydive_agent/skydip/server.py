@@ -57,8 +57,37 @@ def _reconcile(data: dict) -> dict:
         raise Invalid(str(e)[:180]) from None
 
 
+def _workbook(method: str, data: dict) -> dict:
+    """Only handle supplied bytes. Never open a client-supplied path."""
+    from .sheets import edit_workbook, inspect_workbook
+    from .workflows import WorkflowError
+
+    expected = {"book"} if method == "workbook.inspect" else {"book", "sheet", "edits"}
+    if set(data) != expected:
+        raise Invalid("Unexpected workbook fields.")
+    try:
+        book = base64.b64decode(_text(data, "book", 3 << 20), validate=True)
+    except ValueError:
+        raise Invalid("Invalid workbook encoding.") from None
+    if not 0 < len(book) <= 2 << 20:
+        raise Invalid("Use a workbook up to 2 MiB.")
+    try:
+        if method == "workbook.inspect":
+            return inspect_workbook(book)
+        edits = data["edits"]
+        if not isinstance(edits, list) or not 1 <= len(edits) <= 50 or not all(
+                isinstance(edit, dict) for edit in edits):
+            raise Invalid("Choose 1 to 50 workbook operations.")
+        updated, changes = edit_workbook(book, _text(data, "sheet", 160), edits)
+        if len(updated) > 4 << 20 or not changes:
+            raise Invalid("No verified workbook output within the size limit.")
+        return {"book": base64.b64encode(updated).decode("ascii"), "changes": changes}
+    except WorkflowError as error:
+        raise Invalid(str(error)[:180]) from None
+
+
 class Session:
-    """Only two capabilities. Disconnect discards the in-memory credential and job."""
+    """Local document transforms and opt-in reasoning. No filesystem paths or input."""
     def __init__(self, ledger: Path):
         self.ledger = ledger
         self.provider = None
@@ -72,6 +101,8 @@ class Session:
     async def handle(self, method: str, data: dict) -> dict:
         if method == "reconcile":
             return await asyncio.to_thread(_reconcile, data)
+        if method in ("workbook.inspect", "workbook.preview"):
+            return await asyncio.to_thread(_workbook, method, data)
         if method != "reason":
             raise Invalid("Unknown method.")
         from .providers import Profile, Provider, ProviderError

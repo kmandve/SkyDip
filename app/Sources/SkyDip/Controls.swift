@@ -25,7 +25,12 @@ struct Companion: View {
                 if desk.working && desk.review == nil { ProgressView().controlSize(.small) }
                 if desk.screen { Image(systemName: "rectangle.dashed.badge.record").help("Reading the active window") }
                 Spacer()
-                Text(desk.route.rawValue).font(.caption).foregroundStyle(.secondary)
+                if desk.direct {
+                    Button { desk.direct = false; desk.stop("Direct control off.") } label: {
+                        Label("Direct", systemImage: "cursorarrow.click.2").font(.caption.weight(.medium))
+                    }.buttonStyle(.plain).foregroundStyle(Color.orange).help("Turn off direct control")
+                }
+                Text(desk.route == .local ? "Local" : desk.route.rawValue).font(.caption).foregroundStyle(.secondary)
                 if !desk.paused {
                     icon("pause.fill", "Privacy pause", desk.privacyPause)
                 }
@@ -88,6 +93,13 @@ struct Companion: View {
                             .accessibilityAddTraits(.isButton)
                             .accessibilityAction { desk.listen() }
                     } else {
+                        if desk.drive {
+                            Button("Task") {
+                                let goal = desk.prompt
+                                typing = false
+                                desk.run("Task " + goal)
+                            }.help("Work toward a goal in this window").controlSize(.small)
+                        }
                         icon("arrow.up.circle.fill", "Run request", submit).font(.title2).foregroundStyle(Color.accentColor)
                     }
                 }.padding(.horizontal, 9).frame(height: 38)
@@ -103,6 +115,16 @@ struct Companion: View {
                             .disabled(desk.sources.entries.count < 2)
                         Button("Forget") { desk.run("Forget selections") }
                     }.buttonStyle(.link).font(.caption)
+                }
+                if !desk.stepsDone.isEmpty || desk.canContinue {
+                    HStack {
+                        Label("\(desk.stepsDone.count) verified", systemImage: "checkmark.circle")
+                        Text(verbatim: desk.stepsDone.last ?? "").lineLimit(1).foregroundStyle(.secondary)
+                        Spacer()
+                        if desk.canContinue && !desk.working {
+                            Button("Continue") { desk.run("Continue task") }.buttonStyle(.link)
+                        }
+                    }.font(.caption)
                 }
                 if !desk.answer.isEmpty {
                     ScrollView { Text(verbatim: desk.answer).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
@@ -153,6 +175,7 @@ struct OptionsView: View {
                 general.tabItem { Label("General", systemImage: "slider.horizontal.3") }.tag(0)
                 models.tabItem { Label("Reasoning", systemImage: "brain") }.tag(1)
                 FilesView(desk: desk).tabItem { Label("Compare CSVs", systemImage: "tablecells") }.tag(2)
+                WorkbookView(desk: desk).tabItem { Label("Workbook", systemImage: "tablecells.badge.ellipsis") }.tag(3)
             }.disabled(desk.paused)
             HStack {
                 Button("Quit SkyDip") { NSApp.terminate(nil) }
@@ -167,6 +190,7 @@ struct OptionsView: View {
             Section {
                 Toggle("Control the foreground app", isOn: $desk.drive)
                     .onChange(of: desk.drive) { enable in
+                        if !enable { desk.direct = false }
                         desk.stop(enable ? "Control enabled." : "Control off.")
                         if enable && !AXIsProcessTrusted() {
                             let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
@@ -175,12 +199,16 @@ struct OptionsView: View {
                         }
                     }
                 Text("Allow Accessibility, then focus a browser and say “next tab”. Press Esc to stop. Physical input takes over.").font(.caption)
+                Toggle("Direct Control", isOn: $desk.direct)
+                    .disabled(!desk.drive)
+                    .onChange(of: desk.direct) { _ in desk.stop("Control mode changed.") }
+                Text("Let tasks click and fill fields without reviewing each step. Unlabeled clicks can have unintended effects. Use trusted windows. Esc stops input.").font(.caption)
                 Toggle("Use window images for visual requests", isOn: $desk.images)
                     .onChange(of: desk.images) { enable in
                         if enable && !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
                         if !enable { desk.stop("Window images disabled.") }
                     }
-                Text("Optional for visual requests. Requires Screen Recording. Foreground window only. Sending a crop requires separate approval.").font(.caption)
+                Text("Sample the active window during speech and tasks. Requires Screen Recording. Sharing an image needs separate approval.").font(.caption)
                 Toggle("Read results aloud when the microphone is off", isOn: $desk.aloud)
             }
             Section("Exclude apps by bundle ID") {
@@ -189,7 +217,7 @@ struct OptionsView: View {
                 Text("Terminals, password managers and System Settings are excluded automatically.").font(.caption)
             }
             Section {
-                Text("Try “next tab”, “scroll down until Returns”, “compare these three tabs” or “remember selection” in two documents, then “compare selections”.").font(.callout)
+                Text("Try “click here”, “fill City with Denver then click Filter” or start with “task” for a goal. Say “edit workbook” for Excel files.").font(.callout)
             }
         }.formStyle(.grouped)
     }

@@ -27,13 +27,23 @@ struct Captured: @unchecked Sendable {
     }
 
     func labels() throws -> [String] {
+        try textRegions().map { String($0.0.prefix(100)) }
+    }
+
+    /// Vision reports normalized lower-left line boxes. Captures are one
+    /// unshadowed, uncropped window, so use its original global Quartz points.
+    func textRegions() throws -> [(String, CGRect)] {
+        try Task.checkCancellation()
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.recognitionLanguages = ["en-US"]
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).prefix(50).compactMap {
-            $0.topCandidates(1).first.map { String($0.string.prefix(100)) }
+        try Task.checkCancellation()
+        return (request.results ?? []).prefix(50).compactMap { observation -> (String, CGRect)? in
+            guard let match = observation.topCandidates(1).first,
+                  let rect = SkyDipScene.quartzBox(observation.boundingBox, in: source.bounds) else { return nil }
+            return (match.string, rect)
         }
     }
 }
@@ -62,24 +72,43 @@ enum SkyVision {
         return CGRect(origin: origin, size: dimensions)
     }
 
-    static func inspect(_ target: SkyDipTarget, pointer: CGPoint, time: TimeInterval) throws -> SkyDipView {
+    static func allowed(_ target: SkyDipTarget) -> Bool {
+        guard AXIsProcessTrusted(),
+              !isExcluded(target.bundleID, exclusions: UserDefaults.standard.string(forKey: "ExcludedApps") ?? ""),
+              let app = NSWorkspace.shared.frontmostApplication, app.isActive else { return false }
+        return app.processIdentifier == target.pid && app.bundleIdentifier == target.bundleID
+    }
+
+    private static func safeWindow(_ target: SkyDipTarget) throws -> AXUIElement {
+        try Task.checkCancellation()
+        guard allowed(target) else { throw SkyDipBlock.changed }
         let app = AXUIElementCreateApplication(target.pid)
         AXUIElementSetMessagingTimeout(app, 0.065)
         guard let element = read(app, kAXFocusedWindowAttribute),
-              CFGetTypeID(element) == AXUIElementGetTypeID() else { throw SkyDipBlock.changed }
+              CFGetTypeID(element) == AXUIElementGetTypeID(),
+              target.owns(window: element as! AXUIElement) else { throw SkyDipBlock.changed }
         if let focus = read(app, kAXFocusedUIElementAttribute), CFGetTypeID(focus) == AXUIElementGetTypeID() {
             let focused = focus as! AXUIElement
+            AXUIElementSetMessagingTimeout(focused, 0.04)
             if read(focused, kAXSubroleAttribute) as? String == "AXSecureTextField" ||
                 read(focused, "AXProtectedContent") as? Bool == true {
                 throw SkyError("Protected field. Screen reading is paused.")
             }
         }
+        return element as! AXUIElement
+    }
+
+    static func inspect(_ target: SkyDipTarget, pointer: CGPoint, time: TimeInterval) throws -> SkyDipView {
+        let window = try safeWindow(target)
         let fields = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXPosition", "AXSize",
                       "AXChildren", "AXHidden", "AXProtectedContent"] as CFArray
-        var queue = [element as! AXUIElement], found: [SkyDipCandidate] = []
-        var index = 0
+        var queue = [window], found: [SkyDipCandidate] = []
+        var index = 0, visible = [String]()
+        let fieldsWithContents: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField",
+                                                "AXSecureTextField", "AXEditableText", "AXTextView"]
         let deadline = ProcessInfo.processInfo.systemUptime + 0.15
-        let roles = ["AXRow", "AXCheckBox", "AXRadioButton", "AXTab", "AXButton", "AXLink"]
+        let roles: Set<String> = ["AXRow", "AXCheckBox", "AXRadioButton", "AXTab", "AXButton", "AXLink",
+                                  "AXTextField", "AXTextArea", "AXComboBox", "AXPopUpButton", "AXDisclosureTriangle"]
         while index < queue.count && index < 350 && found.count < 80 {
             try Task.checkCancellation()
             guard ProcessInfo.processInfo.systemUptime < deadline else { break }
@@ -90,20 +119,33 @@ enum SkyVision {
             guard AXUIElementCopyMultipleAttributeValues(node, fields, [], &result) == .success,
                   let values = result as? [Any], values.count == 9,
                   let role = values[0] as? String, values[7] as? Bool != true else { continue }
-            if values[1] as? String == "AXSecureTextField" || values[8] as? Bool == true {
+            if role == "AXSecureTextField" || values[1] as? String == "AXSecureTextField" || values[8] as? Bool == true {
                 throw SkyError("Protected window. Choose a different window.")
             }
-            if let nested = values[6] as? [AXUIElement], queue.count < 600 {
+            // Text descendants of editable fields can contain private input.
+            if !fieldsWithContents.contains(role), let nested = values[6] as? [AXUIElement], queue.count < 600 {
                 queue.append(contentsOf: nested.prefix(600 - queue.count))
             }
-            guard roles.contains(role), let box = frame(values[4], values[5]), !box.isEmpty,
+            guard roles.contains(role) || (role == "AXStaticText" && visible.count < 32), let box = frame(values[4], values[5]), !box.isEmpty,
                   target.bounds.contains(box.midpoint) else { continue }
             let label = [values[2], values[3]].compactMap { $0 as? String }.first {
                 !$0.isEmpty && $0.count <= 100 && !$0.contains("\n")
             }
-            if let label { found.append(.init(label: label, role: role, bounds: box)) }
+            if role == "AXStaticText" {
+                if let text = label ?? (read(node, "AXValue") as? String), !text.isEmpty {
+                    visible.append(String(text.prefix(140)))
+                }
+                continue
+            }
+            // Share the executor's static-title/placeholder fallback. AXValue
+            // on an editable field could expose user data and is never a label.
+            if let name = label ?? SkyDipInput.controlLabel(node), !name.isEmpty,
+               name.count <= 100, !name.contains("\n") {
+                found.append(.init(label: name, role: role, bounds: box))
+            }
         }
-        return SkyDipView(target: target, candidates: found, pointer: pointer, time: time)
+        _ = try safeWindow(target)
+        return SkyDipView(target: target, candidates: found, pointer: pointer, time: time, visibleText: visible)
     }
 
     /// One foreground window only. No unfiltered display fallback or recording at idle.
@@ -111,6 +153,7 @@ enum SkyVision {
         guard #available(macOS 14.0, *), CGPreflightScreenCaptureAccess() else {
             throw SkyError("Window images need Screen Recording access on macOS 14 or later.")
         }
+        guard allowed(target) else { throw SkyDipBlock.changed }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         try Task.checkCancellation()
         let matches = content.windows.filter {
@@ -127,10 +170,18 @@ enum SkyVision {
         config.height = size.1
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
+        _ = try safeWindow(target)
         let time = ProcessInfo.processInfo.systemUptime
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        try Task.checkCancellation()
+        _ = try safeWindow(target)
         return Captured(image: image, source: target, capturedAt: time, windowID: window.windowID)
+    }
+
+    static var supportsVision: Bool {
+        #if compiler(>=6.4) && canImport(FoundationModels)
+        if #available(macOS 27.0, *) { return SystemLanguageModel.default.capabilities.contains(.vision) }
+        #endif
+        return false
     }
 
     static func local(prompt: String, frame: Captured?) async throws -> String {

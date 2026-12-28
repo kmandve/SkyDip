@@ -17,7 +17,21 @@ struct Review: Identifiable {
 
 @MainActor
 final class Desk: ObservableObject {
-    let input = SkyDipInput()
+    let input: SkyDipInput
+    init(input: SkyDipInput = SkyDipInput()) { self.input = input }
+    let awareness = SkyAwareness()
+    @Published var direct = false
+    @Published var workbook = WorkbookState()
+    @Published var checkpoint: SkyDipProgress?
+    @Published var stepsDone = [String]()
+    @Published var canContinue = false
+    var continuationDeadline: TimeInterval = 0
+    var conversation = SkyDipConversation()
+    var forgetTask: Task<Void, Never>?
+    var progressExpiry: Task<Void, Never>?
+    var testSurface: ((SkyDipTarget) async throws -> SkyDipView)?
+    var showWorkbook: () -> Void = {}
+    var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     let service = Service()
     let voice = SkyDipSpeech()
     let output = SpeechOutputEngine()
@@ -79,9 +93,9 @@ final class Desk: ObservableObject {
         return "Which one? Say or type a number from 1 to \(matches.count)."
     }
 
-    private var task: Task<Void, Never>?
+    var task: Task<Void, Never>?
     private var observeTask: Task<Void, Never>?
-    private var interaction = UUID()
+    var interaction = UUID()
     private var approval: CheckedContinuation<Bool, Never>?
     private var timeline = SkyDipTimeline()
     private var reference: TimeInterval?
@@ -114,6 +128,8 @@ final class Desk: ObservableObject {
             guard let self, self.listening else { return }
             self.observeTask?.cancel()
             self.timeline = SkyDipTimeline()
+            self.awareness.reset()
+            self.screen = false
             self.origin = nil
             self.reference = nil
             self.caption = ""
@@ -139,6 +155,7 @@ final class Desk: ObservableObject {
             }
             if final {
                 self.observeTask?.cancel()
+                self.screen = false
                 let unchanged = self.origin != nil && self.origin == NSWorkspace.shared.frontmostApplication?.processIdentifier
                 self.origin = nil
                 if self.pushing { self.mute() }
@@ -170,6 +187,7 @@ final class Desk: ObservableObject {
         pushing = false
         level = 0
         observeTask?.cancel()
+        screen = false
         voice.stop()
     }
 
@@ -183,6 +201,9 @@ final class Desk: ObservableObject {
         resolve(false)
         includeCrop = false
         service.stop()
+        awareness.reset()
+        workbook.cancel()
+        clearProgress()
         if preserve, let current = inProgress { previous = current }
         if !preserve { previous = nil }
         inProgress = nil
@@ -202,6 +223,9 @@ final class Desk: ObservableObject {
         caption = ""
         answer = ""
         invoices = InvoiceForm()
+        workbook = WorkbookState()
+        direct = false
+        clearConversation()
         sources = SkyDipSources()
         images = false
         credential = ""
@@ -239,6 +263,7 @@ final class Desk: ObservableObject {
     }
 
     func resetProfile() {
+        clearConversation()
         stop("Profile changed.")
         credential = ""
         consent = false
@@ -261,7 +286,17 @@ final class Desk: ObservableObject {
     func run(_ raw: String, spoken: Bool = false) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !paused else { return }
+        if text.utf8.count > 4096 { status = "Shorten the request."; return }
         if !spoken && origin != nil { mute() }
+        let lower = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        if ["clear conversation", "forget conversation", "start over"].contains(lower) {
+            stop("Cleared conversation.")
+            clearConversation()
+            caption = ""; answer = ""; prompt = ""
+            return
+        }
+        let continuing = lower == "continue task" || lower == "resume task" || lower.hasPrefix("continue task ")
+        let resumeFrom = continuing && canContinue && uptime <= continuationDeadline ? checkpoint : nil
         let savedTimeline = timeline
         let anchor = spoken ? reference : nil
         let correction = ["actually ", "wait,", "instead ", "only ", "except ", "skip "].contains {
@@ -278,12 +313,18 @@ final class Desk: ObservableObject {
         answer = ""
         caption = text
         previous = nil
+        clearProgress()
+        if continuing && resumeFrom == nil { status = "No paused task is available."; return }
         let simple = SkyDipCommand.parse(text)
         switch simple {
         case .stop: stop(); return
         case .pause: privacyPause(); return
         case .clearMarks: status = "Marks cleared."; return
         default: break
+        }
+        if ["edit workbook", "edit spreadsheet", "open workbook", "edit excel"].contains(lower) {
+            showWorkbook()
+            return
         }
         if ["reconcile invoices", "compare invoices", "compare these sheets", "reconcile payments"].contains(text.lowercased().trimmingCharacters(in: .punctuationCharacters)) {
             showFiles()
@@ -302,7 +343,11 @@ final class Desk: ObservableObject {
             do {
                 try self.guardCurrent(id)
                 let msg: String
-                if case .blocked(let why) = simple, old == nil {
+                if let resumed = resumeFrom {
+                    var job = resumed
+                    if lower.hasPrefix("continue task ") { try job.revise(String(text.dropFirst(14))) }
+                    msg = try await runSteps(job, scope: id, generation: generation, pid: pid)
+                } else if case .blocked(let why) = simple, old == nil {
                     throw SkyError(why)
                 } else if let choices, let index = SkyDipNumbers.index(text) {
                     let expected = choices.view.target
@@ -318,26 +363,22 @@ final class Desk: ObservableObject {
                         mark(item.bounds)
                         msg = "Marked \(item.label)."
                     } else {
-                        msg = try await perform(.click(item.point, item.label), expected: expected, scope: id,
+                        msg = try await perform(try self.control(item), expected: expected, scope: id,
                                                 generation: generation, pid: pid)
                     }
+                } else if let command = simple, old == nil, !lower.contains(" then ") {
+                    msg = try await self.perform(command, expected: nil, scope: id, generation: generation, pid: pid)
+                } else if let steps = try SkyDipStep.steps(text), old == nil {
+                    guard drive, requireAccess(), let start = await input.target(), start.pid == pid,
+                          !SkyVision.isExcluded(start.bundleID, exclusions: exclusions) else {
+                        throw SkyError("Enable control and focus a supported window.")
+                    }
+                    msg = try await runSteps(SkyDipProgress(start: start, steps: steps),
+                                             scope: id, generation: generation, pid: pid)
                 } else if let command = simple, old == nil {
                     msg = try await self.perform(command, expected: nil, scope: id, generation: generation, pid: pid)
                 } else if let workflow = SkyDipWorkflow.parse(text), old == nil {
                     msg = try await self.workflow(workflow, scope: id, generation: generation, pid: pid)
-                } else if let sequence = SkyDipJob.recipe(text), old == nil {
-                    guard drive, requireAccess(), let first = await input.target(), first.pid == pid
-                    else { throw SkyError("Enable control and focus a supported app.") }
-                    var result = ""
-                    for (index, step) in sequence.enumerated() {
-                        try guardCurrent(id)
-                        guard let current = await input.target(), first.sameWindow(as: current) else {
-                            throw SkyDipBlock.changed
-                        }
-                        self.status = "Step \(index + 1) of \(sequence.count)"
-                        result = try await self.perform(step, expected: current, scope: id, generation: generation, pid: pid)
-                    }
-                    msg = result
                 } else {
                     var job = old ?? SkyDipJob(text)
                     if old != nil { try job.correct(text) }
@@ -347,6 +388,7 @@ final class Desk: ObservableObject {
                 }
                 try self.guardCurrent(id)
                 self.status = msg
+                if !self.answer.isEmpty && self.route == .local { self.rememberTurn(text) }
                 if self.aloud && !self.listening { self.output.speakNative(text: String((self.answer.isEmpty ? msg : self.answer).prefix(400))) }
             } catch {
                 if self.interaction == id && !Task.isCancelled {
@@ -378,6 +420,9 @@ final class Desk: ObservableObject {
             else { throw SkyDipBlock.changed }
         }
         try guardCurrent(scope)
+        if !confirmed, let current = target {
+            try await authorize(command, in: current, scope: scope)
+        }
         if case .draft(let value) = command, !confirmed {
             guard await ask(Review(title: "Insert in " + (target?.bundleID ?? "editor") + "?",
                                    details: value, accept: "Insert draft")) else { throw CancellationError() }
@@ -401,12 +446,16 @@ final class Desk: ObservableObject {
             let until = ProcessInfo.processInfo.systemUptime + 30
             while self.listening && self.drive && !self.paused && !Task.isCancelled &&
                     ProcessInfo.processInfo.systemUptime < until {
-                if let target = await self.input.target(),
+                if let target = await self.input.target(), target.pid == self.origin,
                    !SkyVision.isExcluded(target.bundleID, exclusions: self.exclusions),
                    let snapshot = try? await self.observe(target), !Task.isCancelled {
+                    guard target.pid == self.origin else { self.awareness.reset(); return }
                     self.timeline.add(snapshot)
-                }
-                try? await Task.sleep(nanoseconds: 180_000_000)
+                    self.screen = true
+                    do { _ = try await self.awareness.record(snapshot, images: self.images) }
+                    catch { if !Task.isCancelled { self.awareness.reset() } }
+                } else if !Task.isCancelled { self.awareness.reset(); self.screen = false }
+                try? await Task.sleep(nanoseconds: 140_000_000)
             }
         }
     }
@@ -417,9 +466,14 @@ final class Desk: ObservableObject {
         let inspection = Task.detached(priority: .userInitiated) {
             try SkyVision.inspect(target, pointer: pointer, time: time)
         }
-        return try await withTaskCancellationHandler {
-            try await inspection.value
-        } onCancel: { inspection.cancel() }
+        do {
+            return try await withTaskCancellationHandler {
+                try await inspection.value
+            } onCancel: { inspection.cancel() }
+        } catch {
+            if !Task.isCancelled { awareness.reset() }
+            throw error
+        }
     }
 
     private func reason(_ start: SkyDipJob, anchor: SkyDipView?, scope: UUID, generation: UInt64,
@@ -469,29 +523,55 @@ final class Desk: ObservableObject {
                     let item = try view.unique(direct)
                     try guardCurrent(scope)
                     if marking { mark(item.bounds); return "Marked \(item.label)." }
-                    return try await perform(.click(item.point, item.label), expected: view.target, scope: scope,
+                    return try await perform(try control(item), expected: view.target, scope: scope,
                                              generation: generation, pid: pid)
                 }
             }
-            if images, let target {
+            if let target, let view = observation {
                 try guardCurrent(scope)
                 screen = true
-                defer { screen = false }
-                capture = try await SkyVision.capture(target)
+                labels = try await awareness.record(view, images: images, force: images)
                 try guardCurrent(scope)
-                if let capture {
-                    labels = try await Task.detached { try capture.labels() }.value
-                }
+                screen = false
+                capture = awareness.latest(for: target, age: 0.8)
                 guard await input.target() == target else { throw SkyDipBlock.changed }
+                if job.instructions.count == 1 && selecting && !readOnly && !marking && images,
+                   let frame = capture {
+                    let needle = original.split(separator: " ").dropFirst().joined(separator: " ")
+                        .trimmingCharacters(in: .punctuationCharacters)
+                    if let point = try ocrHit(needle, frame) {
+                        try guardCurrent(scope)
+                        let directHit = SkyDipCommand.tap(point, needle)
+                        try await authorize(directHit, in: target, scope: scope)
+                        try guardCurrent(scope)
+                        let now = try await SkyVision.capture(target)
+                        guard frame.windowID == now.windowID, frame.samePatch(as: now, at: point) else { throw SkyDipBlock.changed }
+                        return try await perform(directHit, expected: target, scope: scope,
+                                                 generation: generation, pid: pid, confirmed: true)
+                    }
+                }
             }
             try guardCurrent(scope)
             let items: [String] = (observation?.candidates ?? []).enumerated().map { idx, element in
                 "\(idx+1) \(element.role) \(element.label)"
             }
-            let data: JSONObject = ["instructions": job.instructions, "verified": job.verified,
-                                    "controls": items, "visibleText": labels]
-            let context = String(decoding: try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys]), as: UTF8.self)
-            let allowed = readOnly ? "answer, clarify" : "answer, clarify" +
+            var data: JSONObject = ["instructions": job.instructions, "verified": job.verified,
+                                    "controls": items.map { String($0.prefix(72)) },
+                                    "visibleText": condensed(labels + (observation?.visibleText ?? []), bytes: 2900)]
+            if route == .local {
+                data["recentConversation"] = conversation.context(now: uptime)
+                if let target { data["changes"] = String(awareness.context(for: target).prefix(550)) }
+            }
+            // Drop older context before sacrificing the user's current instructions.
+            var encoded = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
+            for key in ["recentConversation", "changes", "visibleText"] where encoded.count > 10_450 {
+                data.removeValue(forKey: key)
+                encoded = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
+            }
+            let context = String(decoding: encoded, as: UTF8.self)
+            let canPoint = !readOnly && selecting && !marking && route == .local &&
+                capture != nil && SkyVision.supportsVision
+            let allowed = readOnly ? "answer, clarify" : "answer, clarify" + (canPoint ? ", point" : "") +
                 (selecting ? ", choose" : "") + (drafting ? ", draft" : "") +
                 (navigate ? ", down, up, next, previous" : "")
             let prompt = """
@@ -499,6 +579,7 @@ final class Desk: ObservableObject {
             Reply with exactly one JSON object. Allowed actions: \(allowed).
             {"action":"answer","text":"concise result"} or {"action":"clarify","text":"question"}
             {"action":"choose","id":1} selects a unique listed control by number.
+            \(canPoint ? #"For a custom target absent from controls only, {"action":"point","x":500,"y":500,"text":"target label"} uses coordinates 0 to 999 from the top left of this window."# : "")
             {"action":"draft","text":"single line"} prepares unsent text.
             Navigation actions have only the action key. Only propose a further step when necessary.
             \(context)
@@ -541,8 +622,26 @@ final class Desk: ObservableObject {
                 guard current == item else { throw SkyDipBlock.changed }
                 try guardCurrent(scope)
                 if marking { mark(current.bounds); return "Marked \(item.label)." }
-                action = .click(current.point, current.label)
+                action = try control(current)
+                if direct {
+                    return try await perform(action, expected: view.target, scope: scope, generation: generation, pid: pid)
+                }
                 description = "Select \(current.label)"
+            case .point:
+                guard canPoint, let frame = capture, let target, let x = choice.x, let y = choice.y,
+                      let label = choice.text else { throw SkyDipBlock.unauthorized }
+                let bounds = target.bounds
+                let point = CGPoint(x: bounds.minX + CGFloat(x) * bounds.width / 1000,
+                                    y: bounds.minY + CGFloat(y) * bounds.height / 1000)
+                let tap = SkyDipCommand.tap(point, label)
+                try await authorize(tap, in: target, scope: scope, suggested: true)
+                try guardCurrent(scope)
+                let refreshed = try await SkyVision.capture(target)
+                guard refreshed.windowID == frame.windowID, frame.samePatch(as: refreshed, at: point)
+                else { throw SkyDipBlock.changed }
+                return try await perform(tap, expected: target, scope: scope,
+                                         generation: generation, pid: pid, confirmed: true)
+            case .fill, .wait: throw SkyDipBlock.unauthorized
             case .up, .down, .next, .previous:
                 guard navigate && !readOnly else { throw SkyDipBlock.unauthorized }
                 switch choice.action {
@@ -557,8 +656,10 @@ final class Desk: ObservableObject {
             let identity = "\(description) · \(target.bundleID) · \(target.windowTitle)"
             try job.reserve(identity)
             let detail = identity + (choice.action == .draft ? "\n" + answer : "")
-            guard await ask(Review(title: "Review the proposed action", details: detail, accept: "Apply once")) else {
-                throw CancellationError()
+            if !direct || choice.action == .draft {
+                guard await ask(Review(title: "Review the proposed action", details: detail, accept: "Apply once")) else {
+                    throw CancellationError()
+                }
             }
             let message = try await perform(action, expected: target, scope: scope, generation: generation,
                                             pid: pid, confirmed: true)

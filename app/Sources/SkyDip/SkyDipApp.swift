@@ -25,6 +25,7 @@ enum SkyDipApp {
                         try await SkyDipBench.run(trials: Int(CommandLine.arguments.dropFirst(i + 1).first ?? "30") ?? 0)
                     } else if CommandLine.arguments.contains("--model-test") {
                         try await SkyDipBench.checkReasoning()
+                        try await TaskChecks.run(model: true)
                     } else {
                         try await selfTest()
                     }
@@ -43,12 +44,25 @@ enum SkyDipApp {
     }
 
     @MainActor static func selfTest() async throws {
+        try WorkbookEdits.selfTest()
+        try await TaskChecks.run()
         let service = Service()
         defer { service.stop() }
         let files: JSONObject = [
             "invoices": "invoice_id,due_date,amount\nA,2026-06-20,55\nB,2026-06-21,40\nC,2026-06-21,60",
             "payments": "invoice_id,amount\nB,40\nA,10", "as_of": "2026-07-01", "month": "2026-06"
         ]
+        guard let sample = Bundle.main.url(forResource: "Sales", withExtension: "xlsx"),
+              let operations = try WorkbookEdits.parse("set A2 to Blue; set B2 to 15; highlight A3:C3")
+        else { throw SkyDipBlock.invalid }
+        let book = try await WorkbookEdits.read(sample)
+        let preview = try await service.call("workbook.preview", ["book":book,"sheet":"Sales","edits":operations])
+        guard let changed = preview["book"] as? String, let diff = preview["changes"] as? [String],
+              diff.count == 5, changed != book else { throw SkyDipBlock.invalid }
+        let readback = try await service.call("workbook.inspect", ["book":changed])
+        guard let sheets = readback["sheets"] as? [JSONObject], let rows = sheets.first?["rows"] as? [[String]],
+              rows.contains(["A2: Blue", "B2: 15", "C2: [formula]"]) else { throw SkyDipBlock.invalid }
+        print("Verified five workbook edits and formula preservation through the packaged service.")
         var data = files
         for pass in 0...2 {
             if pass == 1 { data["exclude"] = ["A"] }
@@ -82,6 +96,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         desk.showBar = { [weak self] in self?.openBar() }
         desk.showSettings = { [weak self] in self?.settings(0) }
         desk.showFiles = { [weak self] in self?.settings(2) }
+        desk.showWorkbook = { [weak self] in self?.settings(3) }
         desk.hideMarks = { [weak self] in
             self?.highlighters.forEach { $0.orderOut(nil) }
             self?.highlighters.removeAll()
@@ -129,7 +144,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "SkyDip")
         let menu = NSMenu()
         for (text, action) in [("Show SkyDip", #selector(openBar)), ("Settings…", #selector(optionsMenu)),
-                               ("Compare invoices…", #selector(filesMenu)), ("Stop", #selector(halt)),
+                               ("Compare invoices…", #selector(filesMenu)), ("Edit workbook…", #selector(bookMenu)), ("Stop", #selector(halt)),
                                ("Pause or resume", #selector(togglePrivacy)), ("Quit SkyDip", #selector(quit))] {
             let entry = menu.addItem(withTitle: text, action: action, keyEquivalent: "")
             entry.target = self
@@ -244,6 +259,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func openBar() { NSApp.unhideWithoutActivation(); bar.orderFrontRegardless() }
     @objc func optionsMenu() { settings(0) }
     @objc func filesMenu() { settings(2) }
+    @objc func bookMenu() { settings(3) }
     @objc func halt() { desk.mute(); desk.stop() }
     @objc func lock() { desk.privacyPause() }
     @objc func displayChange() { desk.stop("Display changed."); place() }
