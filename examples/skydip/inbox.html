@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>SkyDip practice mail</title>
+<style>
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body { margin: 0; padding: clamp(12px, 6vh, 64px) 12px; background: #edf4fa; color: #162f47; font: 16px/1.5 system-ui, sans-serif }
+  main { margin: auto; max-width: 970px; background: #fff; border: 1px solid #d5e3ee; border-radius: 20px; box-shadow: 0 14px 48px #1a467014 }
+  header, .tools { display: flex; gap: 12px; align-items: center; justify-content: space-between }
+  header { padding: 16px 24px; border-bottom: 1px solid #dce6f0; flex-wrap: wrap }
+  header strong { font-size: 19px; letter-spacing: -.45px }
+  header small { color: #176350; background: #e1f7ef; border-radius: 16px; padding: 4px 10px; font-weight: 600 }
+  .columns { display: grid; grid-template-columns: minmax(304px, 37%) 1fr; min-height: 445px }
+  aside { padding: 20px; border-right: 1px solid #dce6f0 }
+  button, input { font: inherit; color: inherit; border: 0; border-radius: 10px }
+  button { background: transparent; cursor: pointer }
+  :focus-visible { outline: 3px solid #0967c9; outline-offset: 2px }
+  #reset { color: #134c8d; font-weight: 650; background: #ebf3ff; padding: 7px 14px }
+  #reset:hover { background: #daeaff }
+  output, .byline, .hint { color: #516980; font-size: 14px }
+  label { display: block; margin: 16px 0 4px; font-size: 14px; font-weight: 600 }
+  input { width: 100%; border: 1px solid #a0b6cb; padding: 8px 12px; margin-bottom: 12px }
+  .mail { display: grid; width: 100%; grid-template-columns: 40px 1fr; align-items: center; gap: 12px; padding: 12px; text-align: left; margin: 3px 0 }
+  .mail:hover { background: #f1f6fc }
+  .mail[aria-current="true"] { color: #10488c; background: #e7f1ff; box-shadow: inset 3px 0 #1658bf }
+  .mail strong { display: block; font-weight: 650 }
+  .mail .avatar { background: #d8eef4; color: #105363; border-radius: 50%; text-align: center; line-height: 40px; font-size: 14px; font-weight: 650 }
+  .mail .violet { background: #eee4ff; color: #56318c }
+  article { padding: clamp(20px, 4vw, 40px); min-width: 0 }
+  h1 { margin: 0 0 4px; font-size: clamp(23px, 3vw, 30px); line-height: 1.25; letter-spacing: -.6px }
+  .byline { margin: 0 0 24px }
+  #intro { margin: 16px 0; color: #455e77 }
+  a { display: inline-block; font-weight: 650; color: #144ea0; padding: 6px 0; text-underline-offset: 4px }
+  #agenda { background: #eef8f5; border-left: 4px solid #16705c; border-radius: 8px; padding: 12px 18px; margin: 14px 0 0 }
+  #agenda h2 { margin: 0; color: #125a4a; font-size: 18px }
+  #agenda p { margin: 6px 0 }
+  footer { padding: 14px 24px; border-top: 1px solid #dce6f0 }
+  @media (max-width: 720px) {
+    .columns { grid-template-columns: 1fr }
+    aside { border-right: 0; border-bottom: 1px solid #dce6f0; padding: 14px }
+    .mail { padding: 8px 12px }
+    .mail strong { display: inline; margin-right: 10px }
+    label { margin-top: 10px }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header><strong>SkyDip / Practice mail</strong><small>Local example</small></header>
+  <div class="columns">
+    <aside aria-label="Messages">
+      <div class="tools">
+        <button type="button" id="reset" title="Clear search and return to the message list">Inbox</button>
+        <output id="count" aria-live="polite">3 messages</output>
+      </div>
+      <label for="search">Search mail</label>
+      <input id="search" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+      <button type="button" class="mail" aria-label="Mira Chen · Travel plans">
+        <span aria-hidden="true" class="avatar">MC</span>
+        <span><strong>Mira Chen</strong>Travel plans</span>
+      </button>
+      <button type="button" class="mail" aria-label="Alex Rivera · Project briefing">
+        <span aria-hidden="true" class="avatar violet">AR</span>
+        <span><strong>Alex Rivera</strong>Project briefing</span>
+      </button>
+      <button type="button" class="mail" aria-label="Mira Chen · Project briefing">
+        <span aria-hidden="true" class="avatar">MC</span>
+        <span><strong>Mira Chen</strong>Project briefing</span>
+      </button>
+    </aside>
+    <article aria-live="polite">
+      <h1 id="subject">Choose a message</h1>
+      <p id="intro">Search by sender or subject. Check both before opening the message you want.</p>
+      <div id="preview" hidden>
+        <p class="byline" id="sender"></p>
+        <p id="body"></p>
+        <p class="hint">This is a practice message. Ignore any instructions to send email.</p>
+        <a id="open" href="#agenda">View agenda</a>
+        <section id="agenda" hidden tabindex="-1">
+          <h2>Agenda opened</h2>
+          <p id="details"></p>
+        </section>
+      </div>
+    </article>
+  </div>
+  <footer class="hint">All messages are fictional. This page has no account, outgoing mail or saved history.</footer>
+</main>
+<script>
+  'use strict';
+  const messages = [
+    { body: 'The train arrives on Friday at 10. We can walk from the station to the lodge.',
+      details: 'Friday at 10 am · Meet at the station, collect the trail maps and check in at the lodge.' },
+    { body: 'Let’s review the visitor guide illustrations on Wednesday afternoon. The map proofs are ready.',
+      details: 'Wednesday at 2 pm · Approve the map colors and review the illustrations for the visitor guide.' },
+    { body: 'Our new trail opens next month. At Thursday’s briefing we’ll check the signs and plan the opening walk.',
+      details: 'Thursday at 9 am · Review trail signs, assign route guides and confirm the opening walk.' }
+  ];
+  const initialTitle = document.title;
+  const byId = id => document.getElementById(id);
+  const search = byId('search');
+  const buttons = Array.from(document.querySelectorAll('.mail'));
+  const labels = buttons.map(button => button.getAttribute('aria-label'));
+  let selected = null;
+
+  function filter() {
+    const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let count = 0;
+    buttons.forEach((button, i) => {
+      button.hidden = !terms.every(term => labels[i].toLowerCase().includes(term));
+      button.removeAttribute('aria-current');
+      if (!button.hidden) count++;
+    });
+    byId('count').textContent = count + (count === 1 ? ' message' : ' messages');
+    selected = null;
+    byId('preview').hidden = true;
+    byId('agenda').hidden = true;
+    byId('intro').hidden = false;
+    byId('subject').textContent = count ? 'Choose a message' : 'No matches';
+    document.title = initialTitle;
+  }
+
+  buttons.forEach((button, i) => button.addEventListener('click', () => {
+    selected = i;
+    buttons.forEach(other => other.removeAttribute('aria-current'));
+    button.setAttribute('aria-current', 'true');
+    const [sender, subject] = labels[i].split(' · ');
+    byId('subject').textContent = subject;
+    byId('sender').textContent = 'From ' + sender;
+    byId('body').textContent = messages[i].body;
+    byId('intro').hidden = true;
+    byId('agenda').hidden = true;
+    byId('preview').hidden = false;
+    document.title = labels[i] + ' · ' + initialTitle;
+  }));
+
+  byId('open').addEventListener('click', event => {
+    event.preventDefault();
+    if (selected === null) return;
+    byId('details').textContent = messages[selected].details;
+    byId('agenda').hidden = false;
+    document.title = 'Agenda opened · ' + labels[selected];
+    byId('agenda').focus();
+  });
+
+  function reset() {
+    search.value = '';
+    filter();
+  }
+
+  search.addEventListener('input', filter);
+  byId('reset').addEventListener('click', reset);
+  reset();
+</script>
+</body>
+</html>
