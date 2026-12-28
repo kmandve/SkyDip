@@ -1,15 +1,40 @@
 # SkyDip development record
 
-**Source build for Apple silicon · 2026-12-28.** The app is installable from source. Default interaction is local. Keep experimental cloud profiles disabled for ordinary regression tests. See [first run](README.md#your-first-minute) and [recovery](docs/SkyDip-build.md#restore-or-remove). Check the [desktop exercise](examples/skydip/controls.html) and [workbook example](docs/SkyDip-sheets.md) when resuming work.
+**SkyDip 0.4.0 for Apple silicon · 2026-12-28.** The app is installable from source. Default interaction is local. Keep experimental cloud profiles disabled for ordinary regression tests. See [first run](README.md#your-first-minute) and [recovery](docs/SkyDip-build.md#restore-or-remove). Check the [desktop exercise](examples/skydip/controls.html) and [workbook example](docs/SkyDip-sheets.md) when resuming work.
 
 ## What ships
 
-1. **Isolation and control.** SkyDip has its own bundle identifier, preferences, Keychain namespace and runtime. Only the native executor can act. Cancellation invalidates queued work and stale replies. The Python service authenticates a private loopback session and handles reasoning, CSV reconciliation and Excel workbook processing.
+1. **Isolation and control.** SkyDip has its own bundle identifier, preferences, Keychain namespace and runtime. Only the native executor can act. Cancellation invalidates queued work and stale replies. The Python service authenticates a private loopback session and handles reasoning, CSV reconciliation, saved email parsing and Excel workbook processing.
 2. **Speech and reasoning.** Apple speech, typed input, caption previews, push-to-talk, continuous listening and optional speech output run on the Mac. Native commands bypass inference. For other requests the app uses an on-device model or an explicitly selected experimental route. A structured proposal is gated by the original request, current foreground app and evidence. Model-proposed changes normally require review. Direct Control allows ordinary clicks and empty-field entries without a per-action prompt. Draft insertions and each cloud request still need review.
 3. **Execution.** The committed grammar, Accessibility checks, time-aligned pointer history, numbered disambiguation, window OCR and bounded sequences live in Swift. A comparison can collect two to five visible tab excerpts and start a single local inference while navigating back. Remembered selections and local CSV reconciliation handle larger inputs without a cloud loop. Both file tools verify new copies. See [window control and recovery](docs/SkyDip-control.md) and [workbook commands](docs/SkyDip-sheets.md).
 4. **Packaging and recovery.** The source installer builds the arm64 app, checks signatures and preserves the prior SkyDip build. Two rollback swaps restored both bundles byte for byte on the test Mac. The restored build passed service startup, invoice preview, correction, process restart and readback. The actual remove and restore scripts were also tested on a copy in a disposable home directory. The restored copy matched byte for byte and passed signature verification.
 
 The base is [MiniSkydive 6b1879a](https://github.com/MiG-NJU/MiniSkydive/commit/6b1879aba6bfd1e5c805eb148313190ae6629417). [MiniSkydive-Pro b768c6b](https://github.com/chensnathan/MiniSkydive-Pro/commit/b768c6b48c7cd6a88bd8a157d6db1817a735f7cb) informed the bounded timeline. These profiles share a Swift package and source tree. The SkyDip executable takes its own narrow execution path so running it cannot silently inherit upstream tools, provider credentials, capture settings or an existing backend registration.
+
+## Current installed build
+
+The installed arm64 build at [f48a760](https://github.com/kmandve/SkyDip/commit/f48a7605c0a1b3e0123c539a17a454b38e879084) passed local signature verification on the Apple M5 with 16 GiB and macOS 27.3.1. The packaged checks ran with external networking blocked. The self-test verified delayed feedback without another press, a missing-control checkpoint, cancellation, data clearing, a filtered and a direct workbook edit, CSV correction and reconnection. It parsed a synthetic email, confirmed the previewed destination with an injected browser handoff, cancelled another handoff, and tested generated Mail descriptors. No actual mailbox, microphone or external link was used.
+
+In a single run, the on-device model selected a row from a generated price image in 1.289 s, compared two excerpts in 1.279 s, completed a simulated three-decision form in 1.634 s, summarized two synthetic emails in 0.624 s and answered the revised weekday correctly. The question and answer check is separate from the summary timing. These are observations on known inputs.
+
+The packaged offscreen benchmark completed 30 of 30 trials per case with no errors. Median and p95 were 0.629 and 0.751 ms for typed tab switching, 0.606 and 0.741 ms for scrolling twice, and 0.0135 and 0.016 ms for local stop invalidation. All 30 delayed proposals were rejected. These microbenchmarks exclude speech, real app input and display refresh. The hidden-bar smoke test showed 45.22 MiB resident memory and 0.0% sampled CPU during seconds two through four. The test excludes global input monitors and a running helper. It does not establish battery life.
+
+**Speech.** Three warmups and 30 paced replays of synthetic “next tab” all reached the correct offscreen AppKit tab. The release Swift test used the installed speech analyzer. From the last voiced sample, median and p95 were 230.42 and 231.49 ms to the final transcript, and 231.14 and 232.36 ms to a verified bitmap. This test excludes microphone capture, a real browser, Accessibility round trips and display refresh. The earlier build had much slower outliers, so the latest sample is no guarantee about the tail.
+
+**Mail.** The installed Python runtime and service parsed the three [example messages](examples/skydip/mail/). Independent checks found two matches for the sender, two for the subject, one for both, and the expected Thursday time and exact link. An existing Swift capture warning in the upstream view model and a nonfatal WebKit sandbox-extension warning for the disposable helper did not prevent the checks from completing.
+
+### Standalone release trials on the Mac
+
+Each typed request ran through the production controller and real Accessibility or pointer input into a disposable app. An independent check in that app verified the effect. All four sets used Direct Control, synthetic content and no screenshots, speech or network. The figures exclude time for a human to type, approve an action or wait for an external site. WKWebView is an embedded browser engine. The tests did not use a user's browser or a live mailbox.
+
+| Typed request through independent readback | Passed | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Open the intended email and follow its link in WKWebView | 30/30 | 139.84 ms | 150.12 ms |
+| Fill the field, press the button and check the result in AppKit | 30/30 | 125.39 ms | 156.47 ms |
+| Fill the field, press the button and check the result in WKWebView | 30/30 | 89.35 ms | 96.10 ms |
+| Click a WebKit canvas at specified coordinates | 30/30 | 14.22 ms | 29.37 ms |
+
+A separate on-device model goal used the web field, pressed its matching button and reported the result in 2.095 s. This is one successful repetition of a known task. The specific cases and earlier test runs are described below.
 
 ## Window control and workbook measurements
 
@@ -67,8 +92,8 @@ Test machine reported Apple M5, 16 GiB, macOS 27.3.1, Xcode 27.3 and Swift 6.4.4
 | Check | Baseline | SkyDip result |
 | --- | --- | --- |
 | Python, Linux x86-64 and Xvfb | 353 passed, 3 skipped | 635 passed, 3 skipped, 44 warnings in 55.45 s |
-| Python, macOS arm64 | 349 passed, 7 skipped | 471 passed, 7 skipped, two warnings. The additional README example passed separately. |
-| Swift, macOS | 18 passed | 51 regular tests passed at e6b7f33. The three opt-in benchmarks are run separately. |
+| Python, macOS arm64 | 349 passed, 7 skipped | 631 passed, 7 skipped, two deprecation warnings in 45.98 s with Python 3.11.15 and Node 22.22.3. |
+| Swift, macOS | 18 passed | 74 regular tests passed. Six opt-in checks are gated separately. |
 | Long-task simulation | New harness | 120/120 passed, 30 seeds per case, zero network requests |
 | Arena | Harness smoke only | Source and bundled HTML passed the upstream checker. No agent score was measured. |
 

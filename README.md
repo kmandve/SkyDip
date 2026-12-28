@@ -2,7 +2,7 @@
 
 **Say “next tab.” Get the next tab.** SkyDip is a voice and keyboard assistant for Apple silicon Macs, built on [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive). It lives in a floating bar and the menu bar. It can switch tabs, search mail, follow links, fill a web form, click a canvas and edit a copy of an Excel workbook. English speech recognition, common commands and file operations run on the Mac. No subscription, API key or Codex session is required.
 
-On a 16 GiB M5 MacBook Pro, SkyDip opened the requested message and followed the right link in **30 of 30** trials in a disposable WebKit inbox. The median was **149 ms** and p95 was **159 ms** from a typed command to an independent check of the resulting page. Direct Control was enabled. No network, real mailbox, speech, model or approval time was involved. [See the full test conditions, speech results and limitations](IMPLEMENTATION_STATUS.md).
+On a 16 GiB M5 MacBook Pro, SkyDip opened the requested message and followed the right link in **30 of 30** trials in a disposable WebKit inbox. The median was **140 ms** and p95 was **150 ms** from a typed command to an independent check of the resulting page. Direct Control was enabled. No network, real mailbox, speech, model or approval time was involved. [See the full test conditions, speech results and limitations](IMPLEMENTATION_STATUS.md).
 
 ## Install from source
 
