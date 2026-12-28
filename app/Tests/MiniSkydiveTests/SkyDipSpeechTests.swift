@@ -1,0 +1,283 @@
+import AVFoundation
+import CoreMedia
+import Testing
+@testable import MiniSkydiveKit
+
+@MainActor
+@Suite("SkyDip on-device speech")
+struct SkyDipSpeechTests {
+    @MainActor
+    private final class Decoder: SkyDipRecognition {
+        let report: SkyDipSpeech.Report
+        var samples = 0
+        var checkpoints = 0
+        var finishes = 0
+        var cancelled = false
+        var accepts = true
+
+        init(_ report: @escaping SkyDipSpeech.Report) { self.report = report }
+        func append(_ buffer: AVAudioPCMBuffer) -> Bool {
+            samples += Int(buffer.frameLength)
+            return accepts
+        }
+        func checkpoint() { checkpoints += 1 }
+        func finish() { finishes += 1 }
+        func cancel() { cancelled = true }
+    }
+
+    @MainActor
+    private final class Replay {
+        let speech = SkyDipSpeech()
+        var decoders: [Decoder] = []
+        var activities = 0
+        var partials: [String] = []
+        var finals: [String] = []
+        var errors: [String] = []
+        var levels: [Float] = []
+
+        init(ptt: Bool = false) {
+            speech.onText = { [weak self] text, final in
+                if final { self?.finals.append(text) }
+                else { self?.partials.append(text) }
+            }
+            speech.onActivity = { [weak self] in self?.activities += 1 }
+            speech.onError = { [weak self] in self?.errors.append($0) }
+            speech.onLevel = { [weak self] in self?.levels.append($0) }
+            start(ptt: ptt)
+        }
+
+        func start(ptt: Bool = false) {
+            speech.beginReplay(pushToTalk: ptt) { [weak self] report in
+                let decoder = Decoder(report)
+                self?.decoders.append(decoder)
+                return decoder
+            }
+        }
+
+        func feed(ms: Int, amplitude: Int16 = 0) {
+            let block = AVAudioPCMBuffer(pcmFormat: SkyDipSpeechConverter.format, frameCapacity: 160)!
+            block.frameLength = 160
+            block.int16ChannelData![0].update(repeating: amplitude, count: 160)
+            for _ in 0..<(ms / 10) { speech.consume(block) }
+        }
+    }
+
+    @Test func quietPreRollAndImmediateOnset() throws {
+        let r = Replay()
+        r.feed(ms: 1000, amplitude: 40)
+        r.feed(ms: 10, amplitude: 9000)
+        r.feed(ms: 1000)
+        #expect(r.decoders.isEmpty)
+        #expect(r.activities == 0)
+        r.feed(ms: 20, amplitude: 5000)
+        #expect(r.activities == 1)
+        let decoder = try #require(r.decoders.first)
+        #expect(decoder.samples == 5120)
+        r.feed(ms: 100, amplitude: 5000)
+        #expect(decoder.samples == 6720)
+        #expect(r.activities == 1)
+        #expect(r.levels.contains(1))
+        #expect(r.levels.allSatisfy { (0...1).contains($0) })
+    }
+
+    @Test func closedCommandWaitsForRealFinal() throws {
+        let r = Replay()
+        r.feed(ms: 300, amplitude: 800)
+        let d = try #require(r.decoders.first)
+        d.report(.partial("Next tab."))
+        d.report(.partial("Next tab."))
+        r.feed(ms: 150)
+        #expect(d.finishes == 0)
+        r.feed(ms: 10)
+        #expect(d.finishes == 1)
+        #expect(r.partials == ["Next tab."])
+        #expect(r.finals.isEmpty)
+        d.report(.finished(" Previous tab. "))
+        d.report(.finished("Next tab."))
+        d.report(.failed("late"))
+        #expect(r.finals == ["Previous tab."])
+        #expect(r.errors.isEmpty)
+        r.feed(ms: 100, amplitude: 800)
+        #expect(r.activities == 2)
+        #expect(r.decoders.count == 2)
+    }
+
+    @Test func partialWordAtEndpoint() throws {
+        let r = Replay()
+        r.feed(ms: 300, amplitude: 1500)
+        let d = try #require(r.decoders.first)
+        d.report(.partial("Next"))
+        r.feed(ms: 220)
+        #expect(d.checkpoints == 1)
+        #expect(d.finishes == 0)
+        d.report(.partial("Next tab"))
+        #expect(d.finishes == 1)
+        #expect(r.finals.isEmpty)
+    }
+
+    @Test func correctionRetainsBothSegmentsAndResetsSilence() throws {
+        let r = Replay()
+        r.feed(ms: 300, amplitude: 1200)
+        let d = try #require(r.decoders.first)
+        d.report(.partial("Open Chrome"))
+        r.feed(ms: 310)
+        #expect(d.finishes == 0)
+        r.feed(ms: 500, amplitude: 2300)
+        d.report(.partial("Open Chrome, actually"))
+        r.feed(ms: 440)
+        #expect(d.finishes == 0)
+        r.feed(ms: 10)
+        #expect(d.finishes == 1)
+        d.report(.finished("Open Chrome, actually Safari."))
+        #expect(r.finals.map(SkyDipCommand.parse) == [.openApp("com.apple.Safari")])
+        #expect(r.activities == 1)
+    }
+
+    @Test func scrollWaitsForItsCount() throws {
+        let r = Replay()
+        r.feed(ms: 250, amplitude: 1500)
+        let d = try #require(r.decoders.first)
+        d.report(.partial("Scroll down"))
+        r.feed(ms: 200)
+        #expect(d.finishes == 0)
+        r.feed(ms: 100, amplitude: 1500)
+        d.report(.partial("Scroll down twice"))
+        r.feed(ms: 160)
+        #expect(d.finishes == 1)
+        d.report(.finished("Scroll down twice."))
+        #expect(r.finals.map(SkyDipCommand.parse) == [.scroll(2)])
+    }
+
+    @Test func unexpectedDecoderEndCannotExecuteAnIncompleteCommand() throws {
+        let r = Replay(ptt: true)
+        r.feed(ms: 200, amplitude: 1500)
+        let d = try #require(r.decoders.first)
+        d.report(.finished("Open Chrome"))
+        r.speech.finish()
+        #expect(d.cancelled)
+        #expect(r.errors.count == 1)
+        #expect(r.finals.isEmpty)
+    }
+
+    @Test func releasePTTOnceAndIgnoreEmptyPress() throws {
+        let r = Replay(ptt: true)
+        r.speech.finish()
+        r.feed(ms: 200, amplitude: 1000)
+        #expect(r.decoders.isEmpty)
+        r.start(ptt: true)
+        r.feed(ms: 200, amplitude: 1000)
+        let d = try #require(r.decoders.first)
+        d.report(.partial("Next tab"))
+        r.feed(ms: 1200)
+        #expect(d.finishes == 0)
+        #expect(d.checkpoints == 0)
+        r.speech.finish()
+        r.speech.finish()
+        #expect(d.finishes == 1)
+        d.report(.finished("Next tab"))
+        r.feed(ms: 300, amplitude: 1200)
+        #expect(r.finals == ["Next tab"])
+        #expect(r.decoders.count == 1)
+    }
+
+    @Test func escapeAndNewSessionRejectPendingCallbacks() throws {
+        let r = Replay(ptt: true)
+        r.feed(ms: 200, amplitude: 1000)
+        let d = try #require(r.decoders.first)
+        r.speech.finish()
+        r.speech.stop()
+        #expect(d.cancelled)
+        r.start()
+        r.feed(ms: 200, amplitude: 1000)
+        d.report(.partial("Old"))
+        d.report(.finished("Old"))
+        d.report(.failed("Old"))
+        #expect(r.partials.isEmpty && r.finals.isEmpty && r.errors.isEmpty)
+        #expect(r.activities == 2)
+    }
+
+    @Test func bargeInInvalidatesFinalInFlight() throws {
+        let r = Replay()
+        r.feed(ms: 250, amplitude: 1000)
+        let d = try #require(r.decoders.first)
+        d.report(.partial("Next tab"))
+        r.feed(ms: 180)
+        r.feed(ms: 100, amplitude: 1000)
+        #expect(d.cancelled)
+        d.report(.finished("Next tab"))
+        #expect(r.finals.isEmpty)
+        #expect(r.activities == 2)
+    }
+
+    @Test func stopFromActivityCallbackDoesNotRearm() {
+        let r = Replay()
+        r.speech.onActivity = { [weak speech = r.speech] in speech?.stop() }
+        r.feed(ms: 100, amplitude: 2000)
+        #expect(r.decoders.isEmpty)
+        #expect(r.errors.isEmpty)
+    }
+
+    @Test func emptyFinalClearsPartialAndOverrunFailsClosed() throws {
+        let r = Replay()
+        r.feed(ms: 300, amplitude: 1000)
+        let first = try #require(r.decoders.first)
+        first.report(.partial("Next tab"))
+        r.feed(ms: 160)
+        first.report(.finished(" "))
+        #expect(r.partials == ["Next tab", ""])
+        #expect(r.finals.isEmpty)
+        r.feed(ms: 200, amplitude: 1000)
+        let second = try #require(r.decoders.last)
+        second.accepts = false
+        r.feed(ms: 100, amplitude: 1000)
+        second.report(.finished("Next tab"))
+        #expect(second.cancelled)
+        #expect(r.errors.count == 1)
+        #expect(r.finals.isEmpty)
+    }
+
+    @Test func transcriptReplacesVolatileTimeRanges() {
+        var t = SkyDipSpeechTranscript()
+        let first = CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1))
+        let next = CMTimeRange(start: first.end, duration: first.duration)
+        t.update(range: first, text: "Open Cr", final: false)
+        t.update(range: first, text: "Open Chrome", final: true)
+        t.update(range: first, text: "late partial", final: false)
+        t.update(range: next, text: " actually", final: false)
+        #expect(t.preview == "Open Chrome actually")
+        #expect(t.final.isEmpty)
+        t.update(range: next, text: " actually Safari.", final: true)
+        t.update(range: next, text: " actually Safari.", final: true)
+        #expect(t.final == "Open Chrome actually Safari.")
+        t.update(range: CMTimeRange(start: .zero, end: next.end), text: "Open Safari.", final: true)
+        #expect(t.final == "Open Safari.")
+    }
+
+    @Test func converterPreservesStreamingDurationAndAdaptsToNewRates() throws {
+        let converter = SkyDipSpeechConverter()
+        for rate in [44_100, 48_000, 22_050, 16_000] {
+            let format = try #require(AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1))
+            let source = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate / 50)))
+            source.frameLength = source.frameCapacity
+            source.floatChannelData![0].update(repeating: 0.15, count: Int(source.frameLength))
+            var total = 0
+            for _ in 0..<50 {
+                let converted = try #require(try converter.convert(source))
+                #expect(converted.format == SkyDipSpeechConverter.format)
+                total += Int(converted.frameLength)
+                #expect(converted.int16ChannelData![0][Int(converted.frameLength) - 1] > 3000)
+            }
+            #expect(abs(total - 16_000) <= 32)
+        }
+    }
+
+    @Test func converterCapturesSpeechOnSecondChannel() throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let source = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 960))
+        source.frameLength = 960
+        source.floatChannelData![0].update(repeating: 0, count: 960)
+        source.floatChannelData![1].update(repeating: 0.2, count: 960)
+        let output = try #require(try SkyDipSpeechConverter().convert(source))
+        #expect(output.int16ChannelData![0][Int(output.frameLength) - 1] > 2000)
+    }
+}

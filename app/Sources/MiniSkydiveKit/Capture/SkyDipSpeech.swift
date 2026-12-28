@@ -1,0 +1,576 @@
+import AVFoundation
+import CoreMedia
+import Speech
+
+/// On-device English command dictation. Partial text is for display only.
+/// Continuous listening rearms after each utterance. Release PTT with finish()
+/// and use stop() for Escape, including while the decoder is finalizing.
+@MainActor
+public final class SkyDipSpeech {
+    public var onText: ((String, Bool) -> Void)?
+    public var onActivity: (() -> Void)?
+    public var onError: ((String) -> Void)?
+    public var onLevel: ((Float) -> Void)?
+
+    typealias Report = @MainActor (SkyDipSpeechEvent) -> Void
+    typealias Factory = @MainActor (@escaping Report) -> SkyDipRecognition
+
+    // All endpoint decisions use the converted sample clock, independent of
+    // microphone rate, tap size and the speed of callbacks on the main actor.
+    private static let preRollLength = 320 * 16
+    private static let shortPause = 160 * 16
+    private static let longPause = 450 * 16
+
+    private var capture: SkyDipMicrophone?
+    private var inputTask: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+    private var factory: Factory?
+    private var recognition: SkyDipRecognition?
+    private var generation: UInt64 = 0
+    private var utterance: UInt64 = 0
+    private var pushToTalk = false
+    private var releasing = false
+    private var finalizing = false
+    private var checkedPause = false
+    private var preview = ""
+    private var gate = SkyDipSpeechGate()
+    private var preRoll: [AVAudioPCMBuffer] = []
+    private var preRollFrames = 0
+    private var meterFrames = 0
+
+    public init() {}
+
+    deinit {
+        inputTask?.cancel()
+        deadline?.cancel()
+        capture?.close()
+        if let recognition { Task { @MainActor in recognition.cancel() } }
+    }
+
+    public func start(pushToTalk: Bool) {
+        stop()
+        self.pushToTalk = pushToTalk
+        openMicrophone(afterRouteChange: false)
+    }
+
+    public func finish() {
+        guard pushToTalk, !releasing else { return }
+        releasing = true
+        if let capture {
+            // Drain buffers already delivered to the tap before closing the decoder.
+            capture.close()
+        } else {
+            endPushToTalk()
+        }
+    }
+
+    public func stop() {
+        generation &+= 1
+        inputTask?.cancel()
+        inputTask = nil
+        capture?.close()
+        capture = nil
+        factory = nil
+        pushToTalk = false
+        releasing = false
+        resetUtterance()
+        gate = SkyDipSpeechGate()
+        preRoll.removeAll()
+        preRollFrames = 0
+        meterFrames = 0
+    }
+
+    private func openMicrophone(afterRouteChange: Bool) {
+        let token = generation
+        inputTask = Task { [weak self] in
+            do {
+                if afterRouteChange { try await Task.sleep(for: .milliseconds(250)) }
+                try Task.checkCancellation()
+                try await Self.authorizeMicrophone()
+                try Task.checkCancellation()
+                let make: Factory
+                if let installed = await Self.installedAnalyzer() {
+                    make = installed
+                } else {
+                    try Task.checkCancellation()
+                    make = try await Self.localFallback()
+                }
+                guard self?.generation == token else { return }
+                let mic = try SkyDipMicrophone()
+                self?.factory = make
+                self?.capture = mic
+                for try await buffer in mic.buffers {
+                    guard let self, self.generation == token else { return }
+                    self.consume(buffer)
+                }
+                guard let self, self.generation == token else { return }
+                self.capture = nil
+                if self.releasing {
+                    self.endPushToTalk()
+                } else {
+                    // A new input device requires a fresh format, converter and clock.
+                    let held = self.pushToTalk
+                    self.stop()
+                    self.pushToTalk = held
+                    self.openMicrophone(afterRouteChange: true)
+                }
+            } catch {
+                guard self?.generation == token else { return }
+                self?.fail(error.localizedDescription)
+            }
+        }
+    }
+
+    private func endPushToTalk() {
+        if recognition == nil { stop() }
+        else { finalize() }
+    }
+
+    private func resetUtterance() {
+        utterance &+= 1
+        deadline?.cancel()
+        deadline = nil
+        recognition?.cancel()
+        recognition = nil
+        finalizing = false
+        checkedPause = false
+        preview = ""
+    }
+
+    private func fail(_ message: String) {
+        stop()
+        onError?(message)
+    }
+
+    // File replay and tests inject the decoder here, bypassing all device access.
+    func beginReplay(pushToTalk: Bool, factory: @escaping Factory) {
+        stop()
+        self.pushToTalk = pushToTalk
+        self.factory = factory
+    }
+
+    /// The tap and file replay both supply owned, 16 kHz mono Int16 blocks.
+    func consume(_ buffer: AVAudioPCMBuffer) {
+        guard let factory, let samples = buffer.int16ChannelData?[0] else { return }
+        let session = generation
+        let count = Int(buffer.frameLength)
+        let wasActive = gate.active
+        let level = gate.measure(samples, count: count)
+        meterFrames += count
+        if meterFrames >= 640 {
+            meterFrames = 0
+            onLevel?(level)
+            guard session == generation else { return }
+        }
+
+        if !wasActive {
+            preRoll.append(buffer)
+            preRollFrames += count
+            while preRollFrames - Int(preRoll[0].frameLength) >= Self.preRollLength {
+                preRollFrames -= Int(preRoll.removeFirst().frameLength)
+            }
+            guard gate.active else { return }
+            // A barge-in invalidates a previous, still pending command.
+            resetUtterance()
+            let id = utterance
+            onActivity?()
+            guard session == generation, id == utterance else { return }
+            let decoder = factory { [weak self] event in
+                guard let self, self.utterance == id else { return }
+                self.receive(event)
+            }
+            recognition = decoder
+            for block in preRoll {
+                guard decoder.append(block) else { return fail("Speech input fell behind. Please try again.") }
+            }
+            preRoll.removeAll(keepingCapacity: true)
+            preRollFrames = 0
+        } else if recognition?.append(buffer) != true {
+            return fail("Speech input fell behind. Please try again.")
+        }
+
+        guard !pushToTalk, gate.quietFrames >= Self.shortPause else {
+            checkedPause = false
+            return
+        }
+        if gate.quietFrames >= Self.longPause {
+            finalize()
+        } else if !checkedPause {
+            checkedPause = true
+            if Self.isShortCommand(preview) { return finalize() }
+            // A short utterance can end before the first progressive result.
+            // Ask for that range now, keeping the stream open for corrections.
+            if Self.needsCheckpoint(preview) { recognition?.checkpoint() }
+        }
+    }
+
+    private static func needsCheckpoint(_ text: String) -> Bool {
+        let first = text.lowercased().split { !$0.isLetter }.first
+        guard let first else { return true }
+        return ["next", "previous", "switch", "scroll", "stop", "cancel", "pause", "new"].contains(first)
+    }
+
+    // Only closed commands get the 160 ms endpoint. Leave 450 ms for open-ended
+    // arguments, missing words and corrections such as "Open Chrome ... actually Safari".
+    private static func isShortCommand(_ text: String) -> Bool {
+        switch SkyDipCommand.parse(text) {
+        case .nextTab, .previousTab, .newTab, .stop, .pause, .clearMarks: return true
+        case .scroll(let count): return abs(count) > 1
+        default:
+            return false
+        }
+    }
+
+    private func finalize() {
+        guard !finalizing, let recognition else { return }
+        finalizing = true
+        gate.resetSpeech()
+        let id = utterance
+        deadline = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, self?.utterance == id else { return }
+            self?.fail("On-device speech recognition timed out. Please try again.")
+        }
+        recognition.finish()
+    }
+
+    private func receive(_ event: SkyDipSpeechEvent) {
+        switch event {
+        case .partial(let text):
+            guard text != preview else { return }
+            preview = text
+            if !pushToTalk, gate.quietFrames >= Self.shortPause, Self.isShortCommand(text) { finalize() }
+            onText?(text, false)
+        case .finished(let text):
+            // A recognizer that ended before our endpoint may have missed a correction.
+            guard finalizing else { return fail("Speech recognition ended early. Please repeat the command.") }
+            let final = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clearPreview = !preview.isEmpty
+            if pushToTalk { stop() }
+            else { resetUtterance() }
+            if !final.isEmpty { onText?(final, true) }
+            else if clearPreview { onText?("", false) }
+        case .failed(let message):
+            fail(message)
+        }
+    }
+
+    private static func authorizeMicrophone() async throws {
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            try requireUsageDescription("NSMicrophoneUsageDescription")
+            _ = await AVCaptureDevice.requestAccess(for: .audio)
+        }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            throw SpeechFailure("Allow microphone access in System Settings → Privacy & Security → Microphone.")
+        }
+    }
+
+    private static func requireUsageDescription(_ key: String) throws {
+        guard let text = Bundle.main.object(forInfoDictionaryKey: key) as? String,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SpeechFailure("This app needs \(key) in Info.plist to request permission.")
+        }
+    }
+
+    static func installedAnalyzer() async -> Factory? {
+        // FoundationModels serves only as a macOS 26 SDK availability check.
+        #if compiler(>=6.2) && canImport(FoundationModels)
+        if #available(macOS 26.0, *), SpeechTranscriber.isAvailable {
+            let english = await SpeechTranscriber.installedLocales.filter {
+                $0.language.languageCode?.identifier == "en"
+            }
+            if let locale = english.first(where: { $0.region?.identifier == "US" }) ?? english.first {
+                return { AnalyzerRecognition(locale: locale, report: $0) }
+            }
+        }
+        #endif
+        return nil
+    }
+
+    private static func localFallback() async throws -> Factory {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+              recognizer.supportsOnDeviceRecognition else {
+            throw SpeechFailure("On-device English recognition is unavailable. Install English dictation in System Settings → Keyboard.")
+        }
+        if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+            try requireUsageDescription("NSSpeechRecognitionUsageDescription")
+            await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { _ in continuation.resume() }
+            }
+        }
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
+            throw SpeechFailure("Allow speech recognition in System Settings → Privacy & Security → Speech Recognition.")
+        }
+        guard recognizer.isAvailable else { throw SpeechFailure("On-device speech recognition is unavailable.") }
+        return { LegacyRecognition(recognizer: recognizer, report: $0) }
+    }
+}
+
+private struct SpeechFailure: LocalizedError {
+    let errorDescription: String?
+    init(_ description: String) { errorDescription = description }
+}
+
+// Measure 10 ms windows independently of tap size. A brief attack rejects
+// isolated clicks. Hysteresis keeps quiet consonants in the current utterance.
+private struct SkyDipSpeechGate {
+    private var noise: Float = 0.001
+    private var attack = 0
+    private(set) var active = false
+    private(set) var quietFrames = 0
+
+    mutating func resetSpeech() {
+        active = false
+        attack = 0
+        quietFrames = 0
+    }
+
+    mutating func measure(_ samples: UnsafePointer<Int16>, count: Int) -> Float {
+        var peak: Float = 0
+        for offset in stride(from: 0, to: count, by: 160) {
+            let n = min(count - offset, 160)
+            var energy: Float = 0
+            for i in offset..<(offset + n) {
+                let x = Float(samples[i]) / 32768
+                energy += x * x
+            }
+            let rms = sqrt(energy / Float(n))
+            peak = max(peak, rms)
+            if active {
+                quietFrames = rms > max(0.003, noise * 2) ? 0 : quietFrames + n
+            } else if rms > max(0.006, noise * 3) {
+                attack += n
+                active = attack >= 320
+            } else {
+                attack = 0
+                noise += 0.04 * (rms - noise)
+            }
+        }
+        return min(1, peak * 8)
+    }
+}
+
+// The converter lives on the tap's serial callback, never on the UI thread.
+// Always return a new buffer because AVAudioEngine owns and reuses tap storage.
+final class SkyDipSpeechConverter {
+    static let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
+                                      channels: 1, interleaved: true)!
+    private var converter: AVAudioConverter?
+
+    func convert(_ source: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer? {
+        let format = source.format
+        guard source.frameLength > 0 else { return nil }
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw SpeechFailure("The microphone input format changed.")
+        }
+        if converter?.inputFormat != format {
+            converter = AVAudioConverter(from: format, to: Self.format)
+            converter?.primeMethod = .none
+            converter?.downmix = format.channelCount > 1
+        }
+        let frames = ceil(Double(source.frameLength) * Self.format.sampleRate / format.sampleRate)
+        guard let converter,
+              let output = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: AVAudioFrameCount(frames) + 32) else {
+            throw SpeechFailure("Unsupported microphone format.")
+        }
+        var supplied = false
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, state in
+            if supplied {
+                state.pointee = .noDataNow
+                return nil
+            }
+            supplied = true
+            state.pointee = .haveData
+            return source
+        }
+        if let error { throw error }
+        guard status != .error else { throw SpeechFailure("Microphone conversion failed.") }
+        return output.frameLength == 0 ? nil : output
+    }
+}
+
+private final class SkyDipMicrophone {
+    private let engine = AVAudioEngine()
+    private var observer: NSObjectProtocol?
+    private let continuation: AsyncThrowingStream<AVAudioPCMBuffer, Error>.Continuation
+    let buffers: AsyncThrowingStream<AVAudioPCMBuffer, Error>
+
+    init() throws {
+        guard MicCaptureEngine.systemHasDefaultAudioInputDevice() else {
+            throw SpeechFailure("Select a microphone in System Settings → Sound → Input.")
+        }
+        (buffers, continuation) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingOldest(32))
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        let hardware = input.inputFormat(forBus: 0)
+        guard hardware.sampleRate > 0, hardware.channelCount > 0,
+              format.sampleRate > 0, format.channelCount > 0 else {
+            throw SpeechFailure("The selected microphone has no audio input.")
+        }
+        let converter = SkyDipSpeechConverter()
+        input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate * 0.02),
+                         format: nil) { [continuation] buffer, _ in
+            do {
+                if let block = try converter.convert(buffer),
+                   case .dropped = continuation.yield(block) {
+                    continuation.finish(throwing: SpeechFailure("Microphone input fell behind. Please try again."))
+                }
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                                            object: engine, queue: nil) { [continuation] _ in
+            continuation.finish()
+        }
+        try engine.start()
+    }
+
+    func close() {
+        guard let observer else { return }
+        NotificationCenter.default.removeObserver(observer)
+        self.observer = nil
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        continuation.finish()
+    }
+
+    deinit { close() }
+}
+
+enum SkyDipSpeechEvent {
+    case partial(String)
+    case finished(String)
+    case failed(String)
+}
+
+@MainActor
+protocol SkyDipRecognition: AnyObject {
+    func append(_ buffer: AVAudioPCMBuffer) -> Bool
+    func checkpoint()
+    func finish()
+    func cancel()
+}
+
+@MainActor
+private final class LegacyRecognition: SkyDipRecognition {
+    private let request = SFSpeechAudioBufferRecognitionRequest()
+    private let task: SFSpeechRecognitionTask
+
+    init(recognizer: SFSpeechRecognizer, report: @escaping SkyDipSpeech.Report) {
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.taskHint = .dictation
+        task = recognizer.recognitionTask(with: request) { result, error in
+            let event: SkyDipSpeechEvent
+            if let result {
+                let text = result.bestTranscription.formattedString
+                event = result.isFinal ? .finished(text) : .partial(text)
+            } else if let error {
+                event = .failed(error.localizedDescription)
+            } else {
+                return
+            }
+            Task { @MainActor in report(event) }
+        }
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) -> Bool {
+        request.append(buffer)
+        return true
+    }
+
+    func checkpoint() {}
+    func finish() { request.endAudio() }
+    func cancel() { task.cancel() }
+}
+
+/// Results revise the same time range repeatedly. Keep distinct segments, and
+/// never promote an unconfirmed preview to command text when the stream closes.
+struct SkyDipSpeechTranscript {
+    private struct Segment {
+        var range: CMTimeRange
+        var text: String
+        var final: Bool
+    }
+    private var parts: [Segment] = []
+
+    mutating func update(range: CMTimeRange, text: String, final: Bool) {
+        func overlaps(_ part: Segment) -> Bool {
+            part.range.start == range.start || !part.range.intersection(range).isEmpty
+        }
+        if !final, parts.contains(where: { $0.final && overlaps($0) }) { return }
+        parts.removeAll(where: overlaps)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            parts.append(Segment(range: range, text: trimmed, final: final))
+            parts.sort { $0.range.start < $1.range.start }
+        }
+    }
+
+    var preview: String { parts.map(\.text).joined(separator: " ") }
+    var final: String { parts.allSatisfy(\.final) ? preview : "" }
+}
+
+#if compiler(>=6.2) && canImport(FoundationModels)
+@available(macOS 26.0, *)
+@MainActor
+private final class AnalyzerRecognition: SkyDipRecognition {
+    private let analyzer: SpeechAnalyzer
+    private let input: AsyncStream<AnalyzerInput>.Continuation
+    private let results: Task<Void, Never>
+    private let report: SkyDipSpeech.Report
+    private var frames: Int64 = 0
+
+    init(locale: Locale, report: @escaping SkyDipSpeech.Report) {
+        self.report = report
+        let module = SpeechTranscriber(locale: locale, preset: .timeIndexedProgressiveTranscription)
+        let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .bufferingOldest(128))
+        input = continuation
+        analyzer = SpeechAnalyzer(inputSequence: stream, modules: [module],
+                                  options: .init(priority: .userInitiated, modelRetention: .lingering))
+        results = Task {
+            do {
+                var transcript = SkyDipSpeechTranscript()
+                for try await result in module.results {
+                    guard !Task.isCancelled else { return }
+                    transcript.update(range: result.range, text: String(result.text.characters), final: result.isFinal)
+                    report(.partial(transcript.preview))
+                }
+                if !Task.isCancelled { report(.finished(transcript.final)) }
+            } catch {
+                if !Task.isCancelled { report(.failed(error.localizedDescription)) }
+            }
+        }
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) -> Bool {
+        frames += Int64(buffer.frameLength)
+        if case .enqueued = input.yield(AnalyzerInput(buffer: buffer)) { return true }
+        return false
+    }
+
+    func checkpoint() {
+        let end = CMTime(value: frames, timescale: 16_000)
+        Task { [analyzer] in try? await analyzer.finalize(through: end) }
+    }
+
+    func finish() {
+        input.finish()
+        Task { [analyzer, report] in
+            do {
+                try await analyzer.finalizeAndFinishThroughEndOfInput()
+            } catch {
+                report(.failed(error.localizedDescription))
+            }
+        }
+    }
+
+    func cancel() {
+        results.cancel()
+        input.finish()
+        Task { [analyzer] in await analyzer.cancelAndFinishNow() }
+    }
+}
+#endif
