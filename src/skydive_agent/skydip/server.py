@@ -25,6 +25,13 @@ class Invalid(ValueError):
     pass
 
 
+def _unique_fields(pairs: list[tuple]) -> dict:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise Invalid("Duplicate request field.")
+    return fields
+
+
 def _text(data: dict, key: str, limit: int) -> str:
     value = data.get(key)
     if not isinstance(value, str) or not value.strip() or len(value.encode()) > limit:
@@ -75,6 +82,8 @@ class Session:
         provider = _text(options, "provider", 16)
         if provider not in ("vercel", "sail") or options.get("dedicated_free") is not True or options.get("auto_billing") is not False:
             raise Invalid("Only a dedicated free account with billing disabled is allowed.")
+        if provider == "sail" and options.get("sail_rates_verified") is not True:
+            raise Invalid("Confirm Sail Starter ASAP pricing and no surcharges.")
         if type(options.get("cycle_end")) is not int or data.get("confirmed") is not True:
             raise Invalid("Confirm this request and the free credit period.")
         prompt = _text(data, "prompt", MAX_TEXT)
@@ -138,8 +147,8 @@ async def connection(socket, token: str, port: int, ledger: Path):
             await socket.send(json.dumps(message, ensure_ascii=False, allow_nan=False))
 
         async for raw in socket:
-            request = json.loads(raw)
-            if not isinstance(request, dict) or request.get("v") != PROTOCOL:
+            request = json.loads(raw, object_pairs_hook=_unique_fields)
+            if not isinstance(request, dict) or type(request.get("v")) is not int or request["v"] != PROTOCOL:
                 return await socket.close(1008)
             rid = request.get("id")
             payload = request.get("payload")
@@ -149,7 +158,7 @@ async def connection(socket, token: str, port: int, ledger: Path):
                 return await socket.close(1008)
             seen.add(rid)
             active = asyncio.create_task(reply(rid, request.get("method"), payload))
-    except (ConnectionClosed, TimeoutError, ValueError, TypeError, KeyError):
+    except (ConnectionClosed, TimeoutError, ValueError, TypeError, KeyError, RecursionError):
         pass
     finally:
         if active:
