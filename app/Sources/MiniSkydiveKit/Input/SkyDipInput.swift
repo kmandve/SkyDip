@@ -73,14 +73,18 @@ public final class SkyDipInput: @unchecked Sendable {
     let observe: (pid_t?) -> SkyDipTarget?
     private let perform: (SkyDipCommand, SkyDipTarget?, SkyDipPermit) -> SkyDipResult
 
+    private let fixtureApps: Set<String>
+
     public init() {
+        fixtureApps = []
         self.observe = SkyDipDesktop.target(matching:)
         self.perform = SkyDipDesktop.perform
     }
 
     /// Isolated fixture path. A supplied observer and executor replace both native hooks.
-    public init(observe: @escaping () -> SkyDipTarget?,
+    public init(fixtureApps: Set<String> = [], observe: @escaping () -> SkyDipTarget?,
                 perform: @escaping (SkyDipCommand, SkyDipTarget?, @escaping () -> Bool) -> SkyDipResult) {
+        self.fixtureApps = fixtureApps
         self.observe = { _ in observe() }
         self.perform = { command, target, permit in
             perform(command, target, { permit.active })
@@ -158,7 +162,7 @@ public final class SkyDipInput: @unchecked Sendable {
         case .stop, .pause, .clearMarks: return .unavailable // handled in the app
         case .blocked(let reason): return SkyDipResult(.denied, reason)
         case .openApp(let bundle):
-            guard SkyDipCommand.apps.values.contains(bundle) else { return .unavailable }
+            guard SkyDipCommand.apps.values.contains(bundle) || fixtureApps.contains(bundle) else { return .unavailable }
         case .calculate(let a, let b):
             guard SkyDipCommand.validProduct(a, b) else { return .unavailable }
         case .draft(let text):

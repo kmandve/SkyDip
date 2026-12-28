@@ -1,0 +1,144 @@
+import AppKit
+import Testing
+@testable import MiniSkydiveKit
+@testable import SkyDip
+
+@MainActor
+struct SkyDipRecoveryTests {
+    private let a = SkyDipTarget(pid: 90, bundleID: "com.apple.Safari", windowTitle: "Search",
+                                 bounds: CGRect(x: 0, y: 0, width: 500, height: 340))
+    private let b = SkyDipTarget(pid: 91, bundleID: "com.apple.Notes", windowTitle: "Notes",
+                                 bounds: CGRect(x: 0, y: 0, width: 500, height: 340))
+
+    @Test func explicitGrammar() throws {
+        #expect(try SkyDipStep.steps("Task switch to Safari then next tab then switch to Notes then press Browse") ==
+            [.switchTo(a.bundleID), .key(.nextTab), .switchTo(b.bundleID), .press("Browse")])
+        #expect(try SkyDipStep.steps("task fill City with Madrid then press Filter then wait up to 60 seconds for Madrid") ==
+            [.fill("City", "Madrid"), .press("Filter"), .waitUntil("Madrid", seconds: 60)])
+        #expect(try SkyDipStep.steps("replace City with São Paulo") == [.replace("City", "São Paulo")])
+        #expect(try SkyDipStep.steps("Copy field Project name to Topic in Notes") ==
+            [.copyField(source: "Project name", destination: "Topic", app: b.bundleID)])
+        #expect(try SkyDipStep.steps("Copy field Project to Topic") ==
+            [.copyField(source: "Project", destination: "Topic", app: nil)])
+        #expect(try SkyDipStep.steps("switch to Safari then task compare the plans") ==
+            [.switchTo(a.bundleID), .goal("compare the plans")])
+        for bad in ["wait up to 99 seconds for Content", "replace password with key",
+                    "copy field User to Topic in Imaginary", "copy field Name to Token",
+                    "switch to Notes then switch to Unknown", "replace City with Bogotá then press Send"] {
+            #expect(throws: SkyDipBlock.self) { try SkyDipStep.steps(bad) }
+        }
+    }
+
+    @Test func correctedStepRetainsVerifiedPrefix() throws {
+        var job = SkyDipProgress(start: a, steps: [.see("Ready"), .press("Wrong"), .see("Done")])
+        try job.observed("Ready")
+        try job.revise("actually click Filter")
+        #expect(job.steps == [.see("Ready"), .press("Filter"), .see("Done")])
+        #expect(job.history == ["Ready"])
+        #expect(throws: SkyDipBlock.self) { try job.revise("click Send") }
+        #expect(job.current == .press("Filter"))
+        try job.revise("press Browse then wait for Report")
+        #expect(job.steps == [.see("Ready"), .press("Browse"), .see("Report")])
+        #expect(job.index == 1)
+    }
+
+    @Test func changingAppsRequiresAnExplicitHandoff() throws {
+        var job = SkyDipProgress(start: a, steps: [.switchTo(b.bundleID), .see("Done")])
+        #expect(throws: SkyDipBlock.changed) { try job.arrived(b, bundle: b.bundleID) }
+        try job.begin("switch")
+        #expect(throws: SkyDipBlock.changed) { try job.arrived(a, bundle: b.bundleID) }
+        #expect(throws: SkyDipBlock.unauthorized) { try job.arrived(a, bundle: a.bundleID) }
+        try job.arrived(b, bundle: b.bundleID)
+        try job.verify(.init(.verified, "Notes"))
+        #expect(job.start == b)
+        #expect(job.current == .see("Done"))
+    }
+
+    @Test func crossAppBoundaryAndRepeatedActions() async throws {
+        var front = a
+        let start = a, destination = b
+        var actions = [SkyDipCommand]()
+        let input = SkyDipInput(observe: { front }) { command, _, _ in
+            actions.append(command)
+            if case .openApp(let bundle) = command {
+                front = bundle == destination.bundleID ? destination : start
+            }
+            return .init(.verified, "Checked")
+        }
+        let desk = Desk(input: input)
+        desk.drive = true
+        desk.direct = true
+        desk.testSurface = { SkyDipView(target: $0, candidates: [], pointer: .zero, visibleText: [$0.windowTitle]) }
+        defer { desk.privacyPause() }
+        let request = "switch to Notes then wait for Notes then switch to Safari then " +
+            Array(repeating: "next tab", count: 25).joined(separator: " then ")
+        let steps = try #require(try SkyDipStep.steps(request))
+        _ = try await desk.runSteps(.init(start: a, steps: steps), scope: desk.interaction,
+                                    generation: input.generation, pid: a.pid)
+        #expect(desk.stepsDone.count == 28)
+        #expect(actions.filter { $0 == .nextTab }.count == 25)
+        #expect(front == a)
+        do {
+            _ = try await desk.runSteps(.init(start: start, steps: [.switchTo("com.apple.Terminal")]),
+                                        scope: desk.interaction, generation: input.generation, pid: start.pid)
+            Issue.record("Excluded app handoff")
+        } catch SkyDipBlock.changed { }
+        #expect(actions.count == 27)
+    }
+
+    @Test func uncertainReceiptResumesObservationOnly() async throws {
+        let target = a
+        var calls = 0
+        let input = SkyDipInput(observe: { target }) { _, _, _ in
+            calls += 1
+            return .init(.unknown, "Unknown")
+        }
+        let desk = Desk(input: input)
+        desk.drive = true
+        desk.direct = true
+        desk.testSurface = { SkyDipView(target: $0, candidates: [], pointer: .zero, visibleText: ["Receipt"]) }
+        defer { desk.privacyPause() }
+        var job = SkyDipProgress(start: target, steps: [.press("Filter"), .see("Receipt")])
+        try job.begin("Filter", proof: "Receipt")
+        #expect(job.resumable)
+        #expect(throws: SkyDipBlock.limit) { try job.revise("press Again") }
+        _ = try await desk.runSteps(job, scope: desk.interaction, generation: input.generation, pid: target.pid)
+        #expect(calls == 0 && desk.stepsDone.count == 2)
+    }
+
+    @Test func interruptionRequiresWordsAndKeepsProgress() throws {
+        let target = a
+        let desk = Desk(input: SkyDipInput(observe: { target }) { _, _, _ in .stopped })
+        desk.connect()
+        defer { desk.privacyPause() }
+        var job = SkyDipProgress(start: target, steps: [.see("Ready"), .press("Filter")])
+        try job.observed("Ready")
+        desk.activeProgress = job
+        desk.working = true
+        desk.listening = true // Send synthetic callbacks only. Never start audio.
+        desk.voice.onActivity?()
+        desk.voice.onEmptyUtterance?()
+        #expect(desk.working && desk.activeProgress?.index == 1)
+        desk.voice.onActivity?()
+        desk.voice.onText?("unrelated conversation", false)
+        desk.voice.onText?("unrelated conversation", true)
+        #expect(!desk.working && desk.canContinue && desk.checkpoint?.history == ["Ready"])
+        desk.run("continue task click Send")
+        #expect(desk.canContinue && desk.checkpoint?.current == .press("Filter"))
+        desk.privacyPause()
+        #expect(!desk.canContinue && desk.activeProgress == nil && desk.checkpoint == nil)
+    }
+
+    @Test func spatialReferencesStayOnAxis() throws {
+        func item(_ label: String, _ x: Int, _ y: Int) -> SkyDipCandidate {
+            .init(label: label, role: "AXButton", bounds: CGRect(x: x, y: y, width: 36, height: 24))
+        }
+        let buttons = [item("Left", 0, 40), item("Center", 55, 40), item("Right", 110, 40),
+                       item("Below", 55, 80), item("Bottom", 55, 120)]
+        let view = SkyDipView(target: a, candidates: buttons, pointer: CGPoint(x: 70, y: 50))
+        #expect(try view.pointed(.left) == buttons[0])
+        #expect(try view.pointed(.right) == buttons[2])
+        #expect(try view.pointed(.below) == buttons[3])
+        #expect(throws: SkyDipBlock.ambiguous) { try view.pointed(.above) }
+    }
+}
