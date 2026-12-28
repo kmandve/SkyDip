@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>SkyDip practice</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; padding: 6vh 18px; font: 16px/1.45 system-ui, sans-serif; color: #152e48; background: #edf4fa }
+  main { max-width: 640px; margin: auto; background: white; border-radius: 22px; overflow: hidden; box-shadow: 0 14px 48px #1a467014 }
+  header, section { padding: 20px clamp(20px, 5vw, 36px) }
+  header, .row { display: flex; gap: 12px; align-items: center; justify-content: space-between }
+  header { border-bottom: 1px solid #deebf3; font-weight: 700 }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -.6px }
+  p { margin: 4px 0 14px; color: #48617a }
+  label { display: block; font-weight: 600; margin-bottom: 5px }
+  button, input { border-radius: 9px; padding: 10px 16px; font: inherit }
+  button { border: none; color: white; background: #1658bf; cursor: pointer; font-weight: 600 }
+  button:hover { background: #0c4193 }
+  #reset { color: #174b89; background: #ebf3ff; font-size: 14px; padding: 7px 13px }
+  #reset:hover { background: #dbeafe }
+  input { flex: 1; min-width: 0; border: 1px solid #94abc3; color: inherit }
+  :focus-visible { outline: 3px solid #287dee; outline-offset: 3px }
+  output { display: block; margin-top: 9px; font-weight: 600; color: #155c53; overflow-wrap: anywhere }
+  canvas { display: block; width: 100%; height: auto; border-radius: 12px; cursor: crosshair; background: #cce8fa }
+  section + section { padding-top: 0 }
+  small { color: #526780; font-weight: 500 }
+</style>
+</head>
+<body>
+<main>
+  <header><span>SkyDip <small>/ Offline practice</small></span><button id="reset" type="button">Reset</button></header>
+  <section>
+    <h1>Plan a landing</h1>
+    <p>Enter Denver in the empty field and apply the search. Everything runs on this page.</p>
+    <label for="city">City</label>
+    <div class="row">
+      <input type="text" id="city" maxlength="50" autocomplete="off" spellcheck="false">
+      <button id="filter" type="button">Filter</button>
+    </div>
+    <output id="results" for="city" aria-live="polite">Ready to search</output>
+  </section>
+  <section>
+    <p>Aim at the orange circle and say “click here.”</p>
+    <canvas id="map" width="1100" height="330" tabindex="0" aria-label="Landing zone. Press Enter to select."></canvas>
+    <output id="feedback" aria-live="polite">Waiting for landing</output>
+  </section>
+</main>
+<script>
+  'use strict';
+  const city = document.getElementById('city');
+  const results = document.getElementById('results');
+  const feedback = document.getElementById('feedback');
+  const map = document.getElementById('map');
+  const ctx = map.getContext('2d');
+  const initialTitle = document.title;
+  const target = { x: 735, y: 176, r: 76 };
+
+  function draw(hit) {
+    ctx.fillStyle = '#cce8fa';
+    ctx.fillRect(0, 0, map.width, map.height);
+    function mountain(color, points) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, map.height);
+      for (const [x, y] of points) ctx.lineTo(x, y);
+      ctx.lineTo(map.width, map.height);
+      ctx.fill();
+    }
+    mountain('#87b6d8', [[0,130],[143,209],[320,50],[562,228],[853,124],[958,54],[1100,156]]);
+    mountain('#457aa7', [[0,245],[170,127],[375,263],[576,180],[895,260],[1100,148]]);
+    mountain('#1a4969', [[0,211],[248,306],[534,258],[798,318],[1100,219]]);
+    ctx.fillStyle = hit ? '#087357' : '#e84b0f';
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.arc(target.x, target.y, target.r, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    if (hit) {
+      ctx.moveTo(target.x - 36, target.y);
+      ctx.lineTo(target.x - 9, target.y + 24);
+      ctx.lineTo(target.x + 36, target.y - 27);
+    } else {
+      ctx.arc(target.x, target.y, 33, 0, 2 * Math.PI);
+    }
+    ctx.stroke();
+  }
+
+  function applyFilter() {
+    const name = city.value.trim();
+    results.textContent = name ? name + ' results' : 'Enter a destination first';
+    document.title = results.textContent + ' · ' + initialTitle;
+  }
+
+  function land(hit) {
+    draw(hit);
+    feedback.textContent = hit ? 'Landing confirmed' : 'Outside the circle. Try again.';
+    document.title = feedback.textContent + ' · ' + initialTitle;
+  }
+
+  function reset() {
+    city.value = '';
+    results.textContent = 'Ready to search';
+    feedback.textContent = 'Waiting for landing';
+    document.title = initialTitle;
+    draw(false);
+  }
+
+  document.getElementById('filter').addEventListener('click', applyFilter);
+  document.getElementById('reset').addEventListener('click', reset);
+  city.addEventListener('input', () => {
+    results.textContent = 'Ready to search';
+    document.title = initialTitle;
+  });
+  city.addEventListener('keydown', event => { if (event.key === 'Enter') applyFilter() });
+  map.addEventListener('click', event => {
+    const box = map.getBoundingClientRect();
+    const x = (event.clientX - box.left) * map.width / box.width;
+    const y = (event.clientY - box.top) * map.height / box.height;
+    land(Math.hypot(x - target.x, y - target.y) <= target.r);
+  });
+  map.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      land(true);
+    }
+  });
+  reset();
+</script>
+</body>
+</html>

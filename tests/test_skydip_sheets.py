@@ -272,3 +272,55 @@ def test_workbook_service_protocol_and_no_paths(tmp_path):
                 await session.handle("workbook.preview", invalid)
         await session.close()
     asyncio.run(round_trip())
+
+
+@pytest.mark.parametrize("change", [
+    ("<a><b /></a><c />", "<a /><b><c /></b>"),  # same preorder, different parent
+    ("<b />", '<b ref="C2" />'),
+    ("<b />", "<b>text</b>"),
+    ("<b />", "<b />tail"),
+    ('xmlns:unused="urn:old"', 'xmlns:unused="urn:new"'),
+    ("<!--note-->", "<!--different-->"),
+])
+def test_structural_readback_detects_changes(change):
+    from skydive_agent.skydip.sheets import _Part
+    original = b'<r xmlns:unused="urn:old"><a><b /></a><c /><!--note--></r>'
+    part = _Part(original, [100])
+    assert part.matches(_Part(part.encode(), [100]))
+    assert not part.matches(_Part(original.replace(*[s.encode() for s in change]), [100]))
+
+
+def test_filter_checks_every_row_and_keeps_formula_outside_range():
+    files = _unpack(workbook())
+    rows = "".join(f'<row r="{i}"><c r="A{i}"><v>{i}</v></c></row>' for i in range(5, 1005))
+    files[SHEET] = files[SHEET].replace(b"</sheetData>", rows.encode() + b"</sheetData>")
+    book = _pack(files)
+    result, changes = edit_workbook(book, "Sales", [{"cell": "A5:A1004", "above": "504"}])
+    assert [line.split()[0] for line in changes] == [f"A{i}" for i in range(505, 1005)]
+    cells = {c.get("r"): c for c in ET.fromstring(_unpack(result)[SHEET]).iter(S + "c")}
+    assert {i for i in range(5, 1005) if cells[f"A{i}"].get("s")} == set(range(505, 1005))
+    assert cells["C2"].findtext(S + "f") == "SUM(B2:B3)"
+    with pytest.raises(WorkflowError, match="500"):
+        edit_workbook(book, "Sales", [{"cell": "A5:A1004", "above": "503"}])
+
+
+@pytest.mark.parametrize("key,limit,expected", [
+    ("above", "10.5", ["B3"]), ("below", "20", ["B2"]), ("above", "-1", ["B2", "B3"]),
+    ("above", "10.4999999999999", ["B2", "B3"]),
+])
+def test_strict_numeric_conditions(key, limit, expected):
+    _, changes = edit_workbook(workbook(), "Sales", [{"cell": "B2:B3", key: limit}])
+    assert [line.split()[0] for line in changes] == expected
+
+
+@pytest.mark.parametrize("edit", [
+    {"cell": "A2:A3", "above": "0"}, {"cell": "B2:C2", "above": "0"},
+    {"cell": "B2:B4", "below": "100"}, {"cell": "B2:B3", "above": "20"},
+    {"cell": "B2:B3", "above": "NaN"}, {"cell": "B2:B3", "below": "1e100"},
+    {"cell": "B2:B3", "below": True}, {"cell": "B2:B3", "below": "2", "above": "1"},
+    {"cell": "B2:B100000", "above": "1"}, {"cell": "D2:D2", "below": "2"},
+    {"cell": "B2:C3", "above": "0"}, {"cell": "E2:E2", "above": "0"},
+])
+def test_incomplete_or_unsafe_filter_never_returns_partial_workbook(edit):
+    with pytest.raises(WorkflowError):
+        edit_workbook(workbook(), "Sales", [edit])

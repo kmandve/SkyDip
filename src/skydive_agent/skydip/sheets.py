@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from copy import deepcopy
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from .workflows import WorkflowError
 
@@ -113,23 +113,41 @@ class _Part:
                              "Use a workbook without external formulas or linked data.")
         self.root = events.root
 
+    def matches(self, other: _Part) -> bool:
+        # Ordered preorder plus the child count at every node determines the
+        # whole tree. Compare the reopened document without serializing both
+        # trees again. Prefix declarations also matter for mc:Ignorable.
+        if self.namespaces != other.namespaces:
+            return False
+        for a, b in zip(self.root.iter(), other.root.iter(), strict=True):
+            if (a.tag != b.tag or len(a) != len(b) or a.attrib != b.attrib or
+                    a.text != b.text or a.tail != b.tail):
+                return False
+        return True
+
     def encode(self) -> bytes:
         # ElementTree normally creates new prefixes and drops unused declarations.
         # Work on a copy so prefix restoration never changes the verification tree.
         prefixes = {uri: prefix for prefix, uri in self.namespaces.items()}
         prefixes["http://www.w3.org/XML/1998/namespace"] = "xml"
 
+        short_names = {}
+
         def qualified(name):
+            if name in short_names:
+                return short_names[name]
             if not isinstance(name, str) or not name.startswith("{"):
                 return name
             uri, local = name[1:].split("}", 1)
             prefix = prefixes[uri]
-            return f"{prefix}:{local}" if prefix else local
+            short_names[name] = f"{prefix}:{local}" if prefix else local
+            return short_names[name]
 
         root = deepcopy(self.root)
         for element in root.iter():
             element.tag = qualified(element.tag)
-            element.attrib = {qualified(key): value for key, value in element.attrib.items()}
+            if element.attrib and any(key.startswith("{") for key in element.attrib):
+                element.attrib = {qualified(key): value for key, value in element.attrib.items()}
         for prefix, uri in self.namespaces.items():
             root.set("xmlns:" + prefix if prefix else "xmlns", uri)
         return ET.tostring(root, encoding="utf-8", xml_declaration=True)
@@ -326,7 +344,7 @@ class _Workbook:
             if path in modified:
                 # Compare the entire logical XML tree with namespaces resolved,
                 # including all untouched rows, formulas and style definitions.
-                _require(ET.tostring(self.xml[path].root) == ET.tostring(copy.xml[path].root),
+                _require(self.xml[path].matches(copy.xml[path]),
                          "Could not verify worksheet or style data.")
             else:
                 _require(original == copy.files[path], "A separate workbook part changed.")
@@ -347,14 +365,24 @@ def _value(value):
     return "n", str(value)
 
 
-def _plan(edits):
+def _plan(edits, wb, cells):
     _require(isinstance(edits, list) and 1 <= len(edits) <= 50, "Request 1–50 workbook operations.")
     pending = {}
+    scanned = 0
     for edit in edits:
         _require(isinstance(edit, dict) and isinstance(edit.get("cell"), str) and len(edit["cell"]) <= 21,
                  "Each edit needs an A1 cell reference.")
         address = edit["cell"]
-        if edit.keys() == {"cell", "value"}:
+        condition = None
+        if edit.keys() in ({"cell", "above"}, {"cell", "below"}):
+            condition = "above" if "above" in edit else "below"
+            bound = edit[condition]
+            _require(isinstance(bound, str) and len(bound) <= 32 and
+                     re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", bound),
+                     "Use a plain decimal threshold.")
+            threshold = Decimal(bound)
+            change = None
+        elif edit.keys() == {"cell", "value"}:
             _require(":" not in address, "Set one cell at a time.")
             change = _value(edit["value"])
         else:
@@ -362,22 +390,34 @@ def _plan(edits):
                      "Only literal values and yellow highlights are supported.")
             change = None
         x, y, right, bottom = _bounds(address)
-        _require(len(pending) + (right-x+1) * (bottom-y+1) <= 500, "Choose at most 500 cells.")
+        scanned += (right-x+1) * (bottom-y+1)
+        _require(scanned <= 20_000, "Choose at most 20,000 cells to check.")
+        before_count = len(pending)
         for row in range(y, bottom + 1):
             for col in range(x, right + 1):
                 ref = _column(col) + str(row)
+                if condition:
+                    cell = cells.get(ref)
+                    _require(cell is not None and cell.get("t", "n") == "n" and len(cell) == 1
+                             and cell[0].tag == _S + "v" and cell[0].text,
+                             "Choose a complete range of visible, stored numbers without formulas.")
+                    number = Decimal(wb.display(cell))
+                    if not (number > threshold if condition == "above" else number < threshold):
+                        continue
+                _require(len(pending) < 500, "Choose at most 500 cells to change.")
                 _require(ref not in pending, "Do not edit a cell more than once in one request.")
                 pending[ref] = change
+        _require(len(pending) > before_count, "No numbers matched the condition.")
     return pending
 
 
 def _edit(wb, name, edits):
     _require(isinstance(name, str) and name in wb.sheets, "Choose a visible sheet by its exact name.")
-    pending = _plan(edits)
     path = wb.sheets[name]
     root = wb.xml[path].root
     _require(root.find(_S + "sheetProtection") is None, "Choose an unprotected sheet.")
     cells = wb.cells(path)
+    pending = _plan(edits, wb, cells)
     _require(pending.keys() <= cells.keys(), "Choose existing cells in visible rows and columns.")
     points = [_point(ref) for ref in pending]
     spans = [node.get("ref", "") for node in root.iter(_S + "mergeCell")]
@@ -464,7 +504,7 @@ def _preview(wb):
     return {"sheets": sheets}
 
 
-_INVALID = (ValueError, TypeError, OverflowError, LookupError,
+_INVALID = (InvalidOperation, ValueError, TypeError, OverflowError, LookupError,
             ET.ParseError, zipfile.BadZipFile, zlib.error, OSError, EOFError, RuntimeError)
 
 

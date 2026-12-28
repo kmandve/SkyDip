@@ -44,6 +44,7 @@ enum SkyDipApp {
     }
 
     @MainActor static func selfTest() async throws {
+        try await Desk.checkSampleIsolation()
         try WorkbookEdits.selfTest()
         try await TaskChecks.run()
         let service = Service()
@@ -62,7 +63,11 @@ enum SkyDipApp {
         let readback = try await service.call("workbook.inspect", ["book":changed])
         guard let sheets = readback["sheets"] as? [JSONObject], let rows = sheets.first?["rows"] as? [[String]],
               rows.contains(["A2: Blue", "B2: 15", "C2: [formula]"]) else { throw SkyDipBlock.invalid }
-        print("Verified five workbook edits and formula preservation through the packaged service.")
+        guard let filtered = try WorkbookEdits.parse("highlight B2:B3 above 15") else { throw SkyDipBlock.invalid }
+        let match = try await service.call("workbook.preview", ["book":book,"sheet":"Sales","edits":filtered])
+        guard let changes = match["changes"] as? [String], changes.count == 1,
+              changes.first?.hasPrefix("B3 ") == true else { throw SkyDipBlock.invalid }
+        print("Verified exact workbook edits, full-range filtering and formula preservation through the packaged service.")
         var data = files
         for pass in 0...2 {
             if pass == 1 { data["exclude"] = ["A"] }

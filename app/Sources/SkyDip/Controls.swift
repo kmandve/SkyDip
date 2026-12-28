@@ -34,7 +34,7 @@ struct Companion: View {
                 if !desk.paused {
                     icon("pause.fill", "Privacy pause", desk.privacyPause)
                 }
-                icon("slider.horizontal.3", "Settings and CSV tools", desk.showSettings)
+                icon("slider.horizontal.3", "Settings and file tools", desk.showSettings)
                 icon("minus", "Hide bar", close)
             }
             if desk.paused {
@@ -261,6 +261,10 @@ struct OptionsView: View {
                 if desk.route == .sail {
                     Text("Only enable for verified Sail Starter ASAP rates of $0.09 / $0.006 / $0.30 per million fresh / cached / output tokens.").font(.caption)
                 }
+                Button("Test with sample", action: desk.checkCloudProfile)
+                    .disabled(!desk.consent || desk.working || desk.paused || desk.reset <= Date() ||
+                              desk.account.isEmpty || desk.allocation.isEmpty)
+                Text("Review a fixed price comparison in the floating bar. A test uses free credit.").font(.caption)
                 Text(desk.spending).font(.caption).textSelection(.enabled)
             }
         }.formStyle(.grouped)

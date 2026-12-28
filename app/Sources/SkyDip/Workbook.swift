@@ -41,11 +41,17 @@ enum WorkbookEdits {
     private static let invalid = SkyError("Use set B2 to 45 or highlight A2:D5. Separate edits with semicolons.")
     private static let cell = "[A-Z]{1,3}[1-9][0-9]{0,6}"
 
-    private static func validate(_ rows: [JSONObject]) throws -> [JSONObject] {
+    private static func validate(_ rows: [JSONObject], exact: Bool = false) throws -> [JSONObject] {
         guard (1...50).contains(rows.count) else { throw SkyError("Use 1–50 workbook edits at a time.") }
         return try rows.map { row in
             guard row.count == 2, let address = row["cell"] as? String else { throw invalid }
             let ref = address.uppercased()
+            if exact, let key = ["above", "below"].first(where: { row[$0] != nil }) {
+                guard let threshold = row[key] as? String, threshold.count <= 32,
+                      threshold.range(of: #"^-?[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil,
+                      ref.range(of: "^\(cell):\(cell)$", options: .regularExpression) != nil else { throw invalid }
+                return ["cell": ref, key: threshold]
+            }
             if let flag = row["highlight"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(), flag.boolValue,
                ref.range(of: "^\(cell)(:\(cell))?$", options: .regularExpression) != nil {
                 return ["cell": ref, "highlight": true]
@@ -100,6 +106,9 @@ enum WorkbookEdits {
             guard let verb = words.first?.lowercased() else { throw invalid }
             if verb == "highlight", words.count == 2 {
                 edits.append(["cell": String(words[1]), "highlight": true])
+            } else if verb == "highlight", words.count == 4, words[1].contains(":") {
+                guard ["above", "below"].contains(words[2].lowercased()) else { throw invalid }
+                edits.append(["cell": String(words[1]), words[2].lowercased(): String(words[3])])
             } else if verb == "set", words.count == 4, words[2].lowercased() == "to" {
                 let literal = String(words[3]).trimmingCharacters(in: .whitespaces)
                 let value: Any
@@ -118,7 +127,7 @@ enum WorkbookEdits {
                 return nil
             }
         }
-        return try validate(edits)
+        return try validate(edits, exact: true)
     }
 
     static func propose(_ request: String, sheet: WorkbookState.Sheet) async throws -> [JSONObject] {
@@ -174,9 +183,10 @@ enum WorkbookEdits {
               result[0]["cell"] as? String == "B2", result[0]["value"] as? Int == 45,
               result[1]["highlight"] as? Bool == true, result[2]["value"] as? String == "001",
               try parse(#"[{"cell":"D8","value":"Ready"}]"#)?.count == 1,
+              try parse("highlight b2:b1001 above 10.5")?.first?["above"] as? String == "10.5",
               try parse("Mark any late deliveries") == nil
         else { throw invalid }
-        for bad in ["set B0 to 8", "highlight A1; delete B3", #"{"edits":[{"cell":"A2","value":true}]}"#,
+        for bad in ["highlight B1:B10 below NaN", "set B0 to 8", "highlight A1; delete B3", #"{"edits":[{"cell":"A2","value":true}]}"#,
                     #"[{"cell":"C3","cell":"C3","highlight":true}]"#, #"[{"cell":"C3","highlight":1}]"#, #"[{"cell":"A2","value":1,"action":"send"}]"#] {
             if (try? parse(bad)) != nil { throw invalid }
         }
@@ -284,7 +294,7 @@ struct WorkbookView: View {
                 }.disabled(desk.working)
                 TextField("Set B2 to 45; highlight A3:D5", text: $desk.workbook.request, axis: .vertical)
                     .lineLimit(1...3).disabled(desk.working)
-                Text("Exact edits work offline. Natural instructions use Apple Intelligence on the local sheet sample.")
+                Text("Try “highlight B2:B100 above 15” to check the whole range offline. Apple Intelligence sees only the sheet sample.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("Preview changes", action: desk.previewWorkbook)
