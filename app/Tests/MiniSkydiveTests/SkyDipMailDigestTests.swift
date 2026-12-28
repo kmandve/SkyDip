@@ -36,4 +36,24 @@ struct SkyDipMailDigestTests {
         #expect(answer.split(separator: "\n").count == 2)
         #expect(answer.contains("(No message text)"))
     }
+
+    @Test func unavailableModelOrInvalidIndicesStillShowLabeledSource() async throws {
+        let intro = String(repeating: "Newsletter ", count: 22) + "update. "
+        let digest = MailDigest([mail(intro + "The deadline moved to April 15."), mail("Hotel closes on Sunday. " + intro, "Dana")])
+        let unavailable = try await digest.summarize { _ in throw SkyDipBlock.invalid }
+        let malformed = try await digest.summarize { _ in #"{"picks":[42]}"# }
+        #expect(unavailable.text == "1. Alex · Update — The deadline moved to April 15.\n2. Dana · Update — Hotel closes on Sunday.")
+        #expect(unavailable.note.contains("fallback"))
+        #expect(malformed.text == unavailable.text && malformed.note == unavailable.note)
+        let selected = try await digest.summarize { _ in #"{"picks":[2,1]}"# }
+        #expect(selected.text == unavailable.text && !selected.note.contains("fallback"))
+    }
+
+    @Test func cancellationNeverTriggersFallback() async throws {
+        let text = String(repeating: "Meeting notes. ", count: 18)
+        let digest = MailDigest([mail(text)])
+        await #expect(throws: CancellationError.self) {
+            try await digest.summarize { _ in throw CancellationError() }
+        }
+    }
 }

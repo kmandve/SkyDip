@@ -63,6 +63,10 @@ struct MailDigest {
 
     func render(_ response: String?) throws -> String {
         let selected = try response.map { try JSONDecoder().decode(Selection.self, from: Data($0.utf8)).picks } ?? []
+        return try format(selected)
+    }
+
+    private func format(_ selected: [Int]) throws -> String {
         guard selected.count == entries.filter({ $0.sentences.count > 1 }).count else { throw SkyDipBlock.invalid }
         var picks = selected.makeIterator()
         return try entries.enumerated().map { offset, entry in
@@ -71,5 +75,46 @@ struct MailDigest {
             let subject = entry.subject.isEmpty ? "" : " · \(entry.subject)"
             return "\(offset + 1). \(senders[offset])\(subject) — \(entry.sentences[pick - 1])"
         }.joined(separator: "\n")
+    }
+
+    /// A failed model or a malformed set of indices must not hide a message.
+    /// Show a labeled extract. Never send mail to a different provider.
+    func summarize(using model: (String) async throws -> String) async throws -> (text: String, note: String) {
+        try Task.checkCancellation()
+        do {
+            guard let prompt = try prompt() else {
+                return (try render(nil), "Compact excerpts · no model needed")
+            }
+            let response = try await model(prompt)
+            try Task.checkCancellation()
+            return (try render(response), "On-device sentence selection · check the originals")
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            let dates = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
+            let selections = entries.filter { $0.sentences.count > 1 }.map { entry in
+                let subject = Set(Self.words(entry.subject).filter { $0.count >= 4 })
+                var best = 0, bestScore = Int.min
+                for (index, sentence) in entry.sentences.enumerated() {
+                    let words = Self.words(sentence)
+                    var score = min(3, words.intersection(subject).count)
+                    if !words.isDisjoint(with: ["deadline", "due", "rescheduled", "moved", "updated", "cancelled",
+                                                "canceled", "postponed", "confirmed", "expires", "changed"]) { score += 5 }
+                    let range = NSRange(sentence.startIndex..<sentence.endIndex, in: sentence)
+                    if dates?.firstMatch(in: sentence, range: range) != nil ||
+                        !words.isDisjoint(with: ["monday", "tuesday", "wednesday", "thursday", "friday",
+                                                 "saturday", "sunday", "today", "tomorrow"]) { score += 4 }
+                    if words.contains("unsubscribe") || words.contains("copyright") { score -= 8 }
+                    if score > bestScore { best = index; bestScore = score }
+                }
+                return best + 1
+            }
+            return (try format(selections), "Local fallback excerpts · model selection unavailable · check the originals")
+        }
+    }
+
+    private static func words(_ value: String) -> Set<String> {
+        Set(value.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
     }
 }

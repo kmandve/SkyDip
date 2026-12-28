@@ -63,7 +63,7 @@ struct MailExcerpt {
               rows[1].contains("Ava"), rows[1].contains("Denver is on Friday") else {
             throw SkyError("The on-device digest missed an update in a longer message. \(desk.mailbox.note)")
         }
-        print("Verified two on-device email sentence selections in \(long.duration(to: .now)).")
+        print("Verified two long email excerpts in \(long.duration(to: .now)). Route: \(desk.mailbox.note)")
         desk.mailbox.files[1] = MailExcerpt(header: first, text: "Our meeting was moved from Monday to Thursday in Boston.", links: [])
         desk.readMail(first)
         await desk.task?.value
@@ -72,7 +72,7 @@ struct MailExcerpt {
         await desk.task?.value
         guard desk.mailbox.answer.localizedCaseInsensitiveContains("Thursday"),
               !desk.mailbox.answer.localizedCaseInsensitiveContains("Monday") else {
-            throw SkyError("The local model missed the updated meeting day.")
+            throw SkyError("The local model missed the updated meeting day. \(desk.mailbox.note)")
         }
         print("Verified the current meeting day from the selected email.")
     }
@@ -214,20 +214,14 @@ extension Desk {
                 try guardCurrent(scope)
             }
             let digest = MailDigest(messages)
-            var response: String?
-            if let prompt = try digest.prompt() {
-                mailbox.note = "Choosing key sentences on this Mac…"
-                response = try await SkyVision.local(prompt: prompt, frame: nil)
-                try guardCurrent(scope)
+            mailbox.note = "Choosing key sentences on this Mac…"
+            let result = try await digest.summarize { prompt in
+                try await SkyVision.local(prompt: prompt, frame: nil)
             }
+            try guardCurrent(scope)
             guard Array(mailbox.matches.prefix(5)) == matches else { throw SkyDipBlock.changed }
-            do {
-                mailbox.answer = try digest.render(response)
-            } catch {
-                throw SkyError("Couldn’t match the suggested sentences to the messages. Open the originals to check.")
-            }
-            mailbox.note = response == nil ? "Compact excerpts · no model needed" :
-                "On-device sentence selection · check the originals"
+            mailbox.answer = result.text
+            mailbox.note = result.note
         }
     }
 
