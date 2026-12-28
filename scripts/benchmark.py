@@ -20,7 +20,8 @@ import time
 from decimal import Decimal, InvalidOperation
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT / "src"))
 from skydive_agent.skydip.workflows import InvoiceIndex, TaskState, WorkflowError
 
 
@@ -215,7 +216,8 @@ def main() -> int:
     native.add_argument("--fixture", choices=["disposable"], required=True)
     for mode in (offline, native):
         mode.add_argument("--suite", choices=["release"], default="release")
-        mode.add_argument("--seed", type=int, default=42)
+        mode.add_argument("--seed", type=int, default=42, choices=[42] if mode is native else None,
+                          help="First fixture seed. The native UI fixture is fixed.")
         mode.add_argument("--trials", type=int, default=3)
     online = modes.add_parser("live", description=(
         "A synthetic text-only test on an already verified dedicated free account. Set all of "

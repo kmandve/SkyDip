@@ -121,7 +121,7 @@ def test_independent_readback_rejects_deleted_extra_mutated_and_misselected_rows
     index = InvoiceIndex(INVOICES, PAYMENTS, as_of=AS_OF)
     preview = index.preview()["csv"]
     for altered in [preview.replace("overdue", "paid"), preview.replace("paid,", "overdue,"),
-                    preview.replace("=SUM", "=OTHER"), preview + "extra\n",
+                    preview.replace("=SUM", "=OTHER"), preview.replace("0.01", "1.01"), preview + "extra\n",
                     preview[:preview.rfind("H,")]]:
         with pytest.raises(WorkflowError):
             index._verify(altered, None, set())
@@ -219,7 +219,7 @@ def test_explicit_resume_global_limits_and_terminal_stop():
         state.resume()
 
 
-def test_shortcuts_do_not_wait_for_model_and_hard_jobs_overlap_indexing():
+def test_hard_jobs_overlap_indexing_with_a_single_decision():
     async def run():
         state = TaskState("June")
         started = threading.Event()
@@ -267,5 +267,49 @@ def test_cancel_delayed_model_work(action):
         assert exited.is_set()
         with pytest.raises(WorkflowError):
             await state.prepare(lambda: "A", rule, revision=1)
+
+    asyncio.run(run())
+
+
+def test_session_reconciles_selected_contents_offline(tmp_path):
+    from skydive_agent.skydip.server import Invalid, Session
+
+    session = Session(tmp_path / "unused.sqlite")
+    request = {"invoices": INVOICES, "payments": PAYMENTS, "as_of": AS_OF,
+               "month": "2026-06", "exclude": ["F"]}
+    result = asyncio.run(session.handle("reconcile", request))
+    assert result["ids"] == ["A", "C", "G", "H"]
+    assert not any(tmp_path.iterdir())
+    with pytest.raises(Invalid):
+        asyncio.run(session.handle("reconcile", {**request, "month": "June"}))
+    assert session.provider is None
+
+
+def test_uncertain_effect_with_mismatched_readback_fails_closed():
+    state = TaskState("Save")
+    state.propose("A", "save", "A", {"version": 5}, revision=1)
+    state.dispatch("A", revision=1)
+    state.pause()
+    revision = state.resume()
+    assert not state.reconcile("A", {"version": 4}, revision=revision)
+    state.propose("B", "save", "B", {"version": 7}, revision=revision)
+    with pytest.raises(WorkflowError):
+        state.dispatch("B", revision=revision)
+
+
+def test_parallel_task_deadline_is_not_reset_by_correction():
+    async def run():
+        now = [0.0]
+        state = TaskState("Find", timeout=30, clock=lambda: now[0])
+        now[0] += 29
+        revision = state.correct("Only unpaid")
+
+        async def blocked():
+            now[0] += 2
+            return "late"
+
+        with pytest.raises(WorkflowError, match="Time limit"):
+            await state.prepare(lambda: (), blocked, revision=revision)
+        assert state.snapshot()["status"] == "expired"
 
     asyncio.run(run())

@@ -48,7 +48,7 @@ public enum SkyDipCommand: Equatable, Sendable {
         }
 
         // Literal dictation cannot turn into a launch, shortcut or submission.
-        for prefix in ["type ", "type the words ", "write the words ", "dictate "].sorted(by: { $0.count > $1.count }) {
+        for prefix in ["type the words ", "write the words ", "type ", "dictate "] {
             if lower.hasPrefix(prefix) {
                 let literal = String(phrase.dropFirst(prefix.count))
                 return validDraft(literal) ? .draft(literal) : .blocked("Use a short, single-line draft.")
@@ -56,9 +56,13 @@ public enum SkyDipCommand: Equatable, Sendable {
         }
         let words = lower.split(whereSeparator: { !$0.isLetter && $0 != "'" })
         let first = words.first ?? ""
-        if raw.contains("?") || raw.contains("\n") || raw.contains(";") ||
+        let question = raw.contains("?") ||
+            ["how", "why", "who", "where", "what", "when", "should", "would", "could", "can", "is"].contains(first)
+        if question && !words.contains(where: { ["open", "launch", "switch", "click", "send", "press", "run"].contains($0) }) {
+            return nil // app permits only read-only model answers to questions
+        }
+        if question || raw.contains("\n") || raw.contains(";") ||
             raw.hasPrefix("\"") || raw.hasPrefix("“") || raw.hasPrefix("'") ||
-            ["how", "why", "who", "where", "what", "when", "should", "would", "could", "can", "is"].contains(first) ||
             words.contains(where: { ["never", "don't", "dont", "cannot", "can't", "won't"].contains($0) }) ||
             lower.hasPrefix("do not ") || lower.hasPrefix("not ") || lower.hasPrefix("no ") {
             return .blocked("I won't act on a quotation, question or negated request.")

@@ -81,7 +81,8 @@ class TaskState:
         self, goal: str, *, constraints: dict | None = None, exclude: Iterable[str] = (),
         max_steps: int = 128, timeout: float = 300, clock: Callable[[], float] = time.monotonic,
     ):
-        if type(max_steps) is not int or max_steps < 1 or not math.isfinite(timeout) or timeout <= 0:
+        if (type(max_steps) is not int or max_steps < 1 or type(timeout) not in (int, float)
+                or not math.isfinite(timeout) or timeout <= 0):
             raise WorkflowError("Provide positive task limits.")
         self.goal = _text(goal)
         self.revision = 1
@@ -115,6 +116,9 @@ class TaskState:
                 evidence, answer = await pending
             self._check(revision)
             return evidence, answer
+        except TimeoutError:
+            self._check(revision)
+            raise WorkflowError("The decision timed out. No change was made.") from None
         finally:
             index.cancel()
             decision.cancel()
@@ -252,8 +256,11 @@ _OUTPUT = ("skydip_status", "skydip_outstanding", "skydip_note")
 def _parse_csv(text: str, required: set[str]) -> tuple[list[str], dict[str, int], list[list[str]]]:
     if not isinstance(text, str) or "\x00" in text:
         raise WorkflowError("Choose a UTF-8 CSV file.")
-    if len(text) > _MAX_BYTES or len(text.encode("utf-8")) > _MAX_BYTES:
-        raise WorkflowError("CSV files may be up to 2 MiB each.")
+    try:
+        if len(text) > _MAX_BYTES or len(text.encode("utf-8")) > _MAX_BYTES:
+            raise WorkflowError("CSV files may be up to 2 MiB each.")
+    except UnicodeEncodeError as exc:
+        raise WorkflowError("Choose a UTF-8 CSV file.") from exc
     reader = csv.reader(io.StringIO(text.removeprefix("\ufeff"), newline=""), strict=True)
     try:
         header = next(reader, [])
@@ -363,10 +370,11 @@ class InvoiceIndex:
         skip = _ids(exclude)
         if skip - self._keys:
             raise WorkflowError("An excluded ID has no matching invoice. Check the spelling.")
+        first = None
         if month is not None:
             if not isinstance(month, str):
                 raise WorkflowError("Use YYYY-MM for the due month.")
-            _date(month + "-01")
+            first = _date(month + "-01")
         output = io.StringIO(newline="")
         writer = csv.writer(output)
         writer.writerow([*self._header, *_OUTPUT])
@@ -374,11 +382,11 @@ class InvoiceIndex:
             balance = ""
             if item.outstanding is not None:
                 balance = f"{item.outstanding // 100}.{item.outstanding % 100:02}"
-            if item.issue:
+            if item.due is None:
                 status = "review"
             elif item.key in skip:
                 status = "skipped"
-            elif month and (item.due.year, item.due.month) != (int(month[:4]), int(month[5:])):
+            elif first and item.due.replace(day=1) != first:
                 status = "outside_scope"
             elif not item.outstanding:
                 status = "paid"
@@ -408,6 +416,9 @@ class InvoiceIndex:
                 and (month is None or item.due.isoformat()[:7] == month)
                 and item.outstanding is not None and item.outstanding > 0
             )
+            amount = _cents(row[-2]) if row[-2] else None
+            if amount != item.outstanding or row[-1] != item.issue:
+                raise WorkflowError("Balance or review note mismatch.")
             if eligible != (row[-3] == "overdue"):
                 raise WorkflowError("Selection mismatch. Review the source data.")
             if eligible:
