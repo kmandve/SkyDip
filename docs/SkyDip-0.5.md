@@ -8,7 +8,7 @@ These notes track the 34 requests reviewed for 0.5. See the [command guide](SkyD
 | --- | --- | --- |
 | 1, 12, 32 · Windows and apps | A sequence can name multiple apps, check activation, rebind to the focused window and finish with a model goal. A matching Accessibility window can be observed again after resizing. | App switches are user-directed. Coordinates remain tied to the earlier geometry. Unexpected windows and modal sheets stop input. |
 | 2, 13 · Desktop actions | Reviewed hover, double-click, right-click, drag and selected Command combinations. Save and Close shortcuts work in supported document editors. | No arbitrary keyboard injection. A delivered gesture may have an unknown outcome. |
-| 3, 31 · Editing | Reviewed replacement and cross-app field transfer check the exact original text, element and destination before writing. No clipboard. | Named single-line contents only. File-based Excel and mail operations retain their existing scope. |
+| 3, 31 · Editing | Reviewed replacement and cross-app field transfer check the exact original text, element and destination before writing. No clipboard. [Mail digests](SkyDip-mail.md) preserve source text and keep each excerpt attached to its sender. | Named single-line contents only. Excel operations work on file copies. Real inbox compatibility remains unmeasured. |
 | 4, 17, 18, 19 · Verification | A title or focus change alone cannot confirm a click. Check state on the target, an exact link destination or a newly observed expected label. Follow-up observations can continue without a second press. | Accessible state can be absent. Label waits support 1–90 seconds. A control change alone cannot prove the business outcome. |
 | 5, 6, 22 · Overlapping work | Pointer sampling can run during OCR. Local Task inference can overlap foreground change detection. Partial requests can prewarm an empty on-device session. Deterministic substeps skip inference. | No idle recording, parallel speculative inputs or persistent used model sessions. Dependent actions await evidence. |
 | 7, 15, 24 · Interruptions | Noise alone leaves work running. Recognized speech can pause at a safe boundary. A valid explicit correction changes the next action or unfinished sequence. | Speech is not speaker-identified. An effect with no reliable way to check it cannot be resumed automatically. |
@@ -32,12 +32,12 @@ SKYDIP_AX_FORM_BENCHMARK=3 swift test -c release --filter SkyDipAXFormTests.conf
 SKYDIP_DESK_BENCHMARK=30 SKYDIP_DESK_MODEL_TEST=1 swift test -c release --filter SkyDipAXFormTests.deskWorkflows
 SKYDIP_INBOX_BENCHMARK=30 swift test -c release --filter SkyDipAXFormTests.inbox
 SKYDIP_SPEECH_TAB_BENCHMARK=30 swift test -c release --filter SkyDipSpeechBenchmark.speechToVerifiedTab
-SKYDIP_GOAL_EVALUATION=1 swift test -c release --filter SkyDipGoalEvaluation
 SKYDIP_FRESH_GOALS=1 swift test -c release --filter SkyDipGoalEvaluation
+SKYDIP_GOAL_EVALUATION=1 swift test -c release --filter SkyDipGoalEvaluation
 .build/release/SkyDip --sustained-test 60
 ```
 
-The [goal evaluation](../app/Tests/MiniSkydiveTests/SkyDipGoalEvaluation.swift) uses the real local controller, including its deterministic shortcuts and Apple model, with simulated controls and a separate expected sequence. Every case gets one attempt and an eight-second cooperative timeout. The harness can pass while the model fails. Read the per-case outcome and aggregate score. The second set was written independently after the first tuning pass. Both sets are now public regression cases. New accuracy claims need new tasks.
+The [goal evaluation](../app/Tests/MiniSkydiveTests/SkyDipGoalEvaluation.swift) uses the real local controller, including its deterministic shortcuts and Apple model, with simulated controls and a separate expected sequence. Every case gets one attempt and an eight-second cooperative timeout. The harness can pass while the model fails. Read the per-case outcome and aggregate score. The set selected by `SKYDIP_FRESH_GOALS` was written independently after the first tuning pass. Both sets are now public regression cases. New accuracy claims need new tasks.
 
 The [transfer exercise](../app/Tests/MiniSkydiveTests/SkyDipAXTransferTests.swift) launches two temporary apps with random labels and content. It substitutes the allowed destination and activation mechanism to keep the test isolated. The source activates its peer, the test accepts the exact proposed review, and actual AX controls perform the reads and write. The test checks both fields independently. A second review races an intervening edit and must fail.
 

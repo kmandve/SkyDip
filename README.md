@@ -4,6 +4,8 @@
 
 **New in 0.5** · Try a sequence across named apps, review a field transfer or drag within a window. Pause and correct the next step without repeating completed work. [Changes, limits and test commands](docs/SkyDip-0.5.md) · [Measured performance and reasoning results](IMPLEMENTATION_STATUS.md)
 
+**Reliability** · Four explicit workflows passed 30/30 trials each in disposable Mac apps. On eight unfamiliar goals with simulated screens, the local controller solved three, stopped on four and gave one wrong answer. Supervise open-ended tasks.
+
 ## Install from source
 
 Use an arm64 shell, Xcode with Swift 6 and a native Python 3.11 or newer. The app targets macOS 13+. Use a current macOS and Xcode for Apple Intelligence and the latest speech APIs. This early source release is ad hoc signed locally. The first build installs a small private Python runtime and needs internet access or a [local wheel directory](docs/SkyDip-build.md).

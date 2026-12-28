@@ -1,6 +1,6 @@
 # SkyDip development record
 
-**SkyDip 0.4.0 for Apple silicon · 2026-12-28.** The app is installable from source. Default interaction is local. Keep experimental cloud profiles disabled for ordinary regression tests. See [first run](README.md#your-first-minute) and [recovery](docs/SkyDip-build.md#restore-or-remove). Check the [desktop exercise](examples/skydip/controls.html) and [workbook example](docs/SkyDip-sheets.md) when resuming work.
+**SkyDip 0.5.0 for Apple silicon · 2026-12-28.** The app is installable from source. Default interaction is local. Keep experimental cloud profiles disabled for ordinary regression tests. See [first run](README.md#your-first-minute) and [recovery](docs/SkyDip-build.md#restore-or-remove). Check the [desktop exercise](examples/skydip/controls.html) and [workbook example](docs/SkyDip-sheets.md) when resuming work.
 
 ## What ships
 
@@ -11,7 +11,67 @@
 
 The base is [MiniSkydive 6b1879a](https://github.com/MiG-NJU/MiniSkydive/commit/6b1879aba6bfd1e5c805eb148313190ae6629417). [MiniSkydive-Pro b768c6b](https://github.com/chensnathan/MiniSkydive-Pro/commit/b768c6b48c7cd6a88bd8a157d6db1817a735f7cb) informed the bounded timeline. These profiles share a Swift package and source tree. The SkyDip executable takes its own narrow execution path so running it cannot silently inherit upstream tools, provider credentials, capture settings or an existing backend registration.
 
-## Current installed build
+## SkyDip 0.5.0 results
+
+The [installed release](https://github.com/kmandve/SkyDip/commit/a00c8493c7ca42029f47fb707d326f7571e2e63a) is arm64 build 4. Its executable matched the tested package byte for byte. Both the installed app and the preserved 0.4.0 rollback passed strict local signature verification. The installed service self-test and idle shutdown check passed. The build is ad hoc signed. The app and service were left closed.
+
+The [desktop, speech and reasoning benchmarks](https://github.com/kmandve/SkyDip/commit/975632ade56f61d63cfb432c6968f11e4eb469d8) ran on an Apple M5 with 16 GiB of memory and macOS 27.3.1. See the [34 requests, tradeoffs and reproduction steps](docs/SkyDip-0.5.md). Common commands use local shortcuts. User-directed app switches, reviewed field transfers and gestures expand the kinds of tasks that can run. A change to a window title or focus alone no longer confirms a button press.
+
+**Use explicit steps for dependable workflows.** SkyDip passed 30 trials each of four known workflows with real Mac input. It solved three of eight independently written unfamiliar goals with simulated controls. Neither figure estimates reliability on arbitrary desktop work. Keep Task mode supervised.
+
+### Unfamiliar goals
+
+The [evaluation](app/Tests/MiniSkydiveTests/SkyDipGoalEvaluation.swift) ran the local controller with its normal shortcuts, Apple model and simulated screens. It required the intended sequence and a matching final answer, or an appropriate clarification with no input. One attempt per case, eight seconds per attempt with cooperative cancellation. Elapsed time includes failed attempts. A blocked run may already have attempted an action. A passing test harness only establishes that it ran in isolation.
+
+| Independent set, run once before the development set | Outcome | Inputs attempted | Elapsed |
+| --- | --- | ---: | ---: |
+| Look up the person on duty at a given time | Verified | 0 | 926 ms |
+| Identify a receipt by merchant, date and amount and report its category | Verified | 1 | 1,060 ms |
+| Ask which of two reminders to dismiss | Verified | 0 | <1 ms |
+| Show unread mail and name the newest sender | Wrong answer | 1 | 958 ms |
+| Match a passenger to a seat across tabs | Blocked | 1 | 387 ms |
+| Use a visible asset tag to look up an office | Blocked | 0 | 696 ms |
+| Find a document owner’s phone extension | Blocked | 2 | 969 ms |
+| Find the Sunday closing time of a pickup branch | Blocked | 1 | 404 ms |
+
+The four blocked attempts ended with `SkyError`. The harness reports error type and attempted input count, so those rows cannot be attributed to a particular failure mechanism. The exact answer check can also reject a correct fact in the wrong format. Both sets are now public. Use new tasks for another independent evaluation.
+
+The separate **development set scored 6/8**. Train schedule, book search, travel form, next-tab parcel lookup, footer and clarification passed. Room selection stopped with `SkyError` after one attempted input and inventory ranking stopped with `SkyDipBlock` before input. This set was used to improve action selection, direct navigation and answer extraction. Keep its score separate from the independent set.
+
+### Typed desktop commands
+
+The production controller sent real Accessibility or pointer input to an isolated app with Direct Control enabled. A separate check in that app read back the state. The table includes dispatch through readback. It excludes startup, typing, human review, speech, network and display refresh. The web cases used a local WKWebView. The mail link opened a section of the offline practice page.
+
+| Workflow | Verified | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Click a specified canvas point | 30/30 | 13.02 ms | 15.34 ms |
+| Fill, press and wait in WebKit | 30/30 | 83.79 ms | 91.57 ms |
+| Fill, press and wait in AppKit | 30/30 | 119.67 ms | 133.29 ms |
+| Open the intended message and follow its link | 30/30 | 124.52 ms | 127.81 ms |
+
+One known local model goal in the same web form verified two effects and the answer in 2.071 s. A separate event receiver confirmed hover, right-click, double-click and drag. Two disposable apps exercised transfer of a random field value and refusal after an intervening edit. The harness supplied a test-only app destination and automated the review. macOS logged sandbox-extension warnings for temporary helpers. The independent checks passed.
+
+### Speech and command latency
+
+Thirty paced replays of synthetic “next tab” after three warmups all finished correctly. From the last voiced sample, median and p95 were 230.89 and 232.46 ms to a final transcript, and 231.63 and 233.38 ms to a verified offscreen AppKit tab. The speech analyzer was real. The test excluded a live microphone, external browser, Accessibility round trips and display refresh.
+
+The packaged offscreen command benchmark used three warmups and 30 trials each. Median and p95 were 0.590 and 0.683 ms from committed text to the tab bitmap, 0.563 and 0.809 ms for two scrolls, and 0.011 and 0.019 ms for local stop invalidation. All late proposals were refused. The offscreen executor excludes speech and external app input.
+
+### Release checks and resources
+
+The final Swift release suite passed **107 enabled tests in 24 suites** including five digest checks. Ten opt-in tests were gated in the default run. The separate desktop and speech trials used `975632a`, before the Mail tab changes. An existing Swift weak ownership warning remains in the upstream view model. The Linux Python suite under Xvfb passed 635 tests with three skips and 44 warnings in 52.94 s. A separate scripted simulation passed 120/120 runs across four scenarios. Those simulations did not interact with the desktop.
+
+At [2810414](https://github.com/kmandve/SkyDip/commit/2810414), a 60-second paced test verified 600/600 tab-and-scroll pairs in an offscreen window. The median was 4.29 ms and p95 was 5.98 ms per pair. Thirty process samples at two-second intervals averaged 4.74% CPU with 27.78–27.86 MiB resident memory. All 600 thermal state samples were nominal. The test excludes actual desktop input, the service, transcription and model inference. Battery life under sustained workload remains unmeasured.
+
+### Packaged mail and reasoning checks
+
+At `975632a`, the packaged model check passed OCR, a synthetic visual choice (1.187 s), cancellation, a two-selection comparison (1.305 s) and a simulated form (1.670 s). It then failed because the two-message summary did not contain all four required day and location facts. This was a separate Mail tab failure from the unread-sender goal above. The weekday follow-up did not run on that build.
+
+At [096b7a2](https://github.com/kmandve/SkyDip/commit/096b7a23cca9348523eeab71d9fc031a1289be0c), short messages kept their original text and passed the same check without inference. A separate, longer pair of synthetic newsletters triggered a refusal by the system model. The revised [digest](app/Sources/SkyDip/MailDigest.swift) checks sentence numbers independently within each message. If no valid selection is available, it labels locally ranked source excerpts. Cancellation discards the operation.
+
+The final packaged checks at `a00c849` passed with external TCP and UDP, microphone and camera access blocked. One known visual example took 1.038 s, a comparison across two selections took 1.299 s and the simulated form took 1.659 s. The short pair kept all four facts without inference. The long pair showed the correct sentence under each sender in 139 ms **using the labeled fallback**. On-device ranking of those two messages remains unverified. The separate on-device question about the changed meeting day returned the new weekday and excluded the old one. All messages were synthetic. Neither mail test used an account or opened an external link.
+
+## Historical measurements for 0.4.0
 
 The installed arm64 build at [f48a760](https://github.com/kmandve/SkyDip/commit/f48a7605c0a1b3e0123c539a17a454b38e879084) passed local signature verification on the Apple M5 with 16 GiB and macOS 27.3.1. The packaged checks ran with external networking blocked. The self-test verified delayed feedback without another press, a missing-control checkpoint, cancellation, data clearing, a filtered and a direct workbook edit, CSV correction and reconnection. It parsed a synthetic email, confirmed the previewed destination with an injected browser handoff, cancelled another handoff, and tested generated Mail descriptors. No actual mailbox, microphone or external link was used.
 
@@ -87,7 +147,7 @@ Test machine reported Apple M5, 16 GiB, macOS 27.3.1, Xcode 27.3 and Swift 6.4.4
 
 **Idle sample.** The hidden-bar smoke test at 877b351 used 45.39 MiB RSS. CPU time did not increase at 0.01 s resolution over a 3.5 s sample. This exercise excludes global monitors and an active helper. Sustained idle, heat, power and battery drain still need measurement.
 
-## Correctness and comparison
+## Earlier correctness and comparison results
 
 | Check | Baseline | SkyDip result |
 | --- | --- | --- |
