@@ -39,13 +39,13 @@ struct SkyDipGestureTests {
 
     @Test func applicationSpecificChords() throws {
         let browser = window(), editor = window("com.apple.TextEdit"), other = window("org.example.Unknown")
-        let last = try #require(SkyDipGesture.parse("shortcut command shift t"))
+        let last = try #require(try SkyDipGesture.parse("shortcut command shift t"))
         #expect(try SkyDipGesture.parse("press CMD+Shift+T") == last)
         #expect(last.detail == "Press Command-Shift-T")
         #expect(last.accepts(browser))
         #expect(!last.accepts(editor))
         for text in ["shortcut command s", "shortcut command w", "press cmd+shift+z", "shortcut cmd+b"] {
-            let shortcut = try #require(SkyDipGesture.parse(text))
+            let shortcut = try #require(try SkyDipGesture.parse(text))
             #expect(shortcut.accepts(editor))
             #expect(!shortcut.accepts(browser))
             #expect(!shortcut.accepts(other))
@@ -55,7 +55,7 @@ struct SkyDipGestureTests {
                 Issue.record("Document editor missing")
                 continue
             }
-            let save = try #require(SkyDipGesture.parse("press command s"))
+            let save = try #require(try SkyDipGesture.parse("press command s"))
             #expect(save.accepts(window(id)))
         }
     }
