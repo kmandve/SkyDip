@@ -13,6 +13,19 @@ struct Captured: @unchecked Sendable {
     let capturedAt: TimeInterval
     let windowID: CGWindowID
 
+    /// Encode exactly the region shown in the one-request disclosure. No full-image fallback.
+    func previewJPEG(around point: CGPoint) -> Data? {
+        let bounds = source.bounds
+        guard !bounds.isEmpty, bounds.contains(point), image.width > 1, image.height > 1 else { return nil }
+        let x = (point.x - bounds.minX) * CGFloat(image.width) / bounds.width
+        let y = (point.y - bounds.minY) * CGFloat(image.height) / bounds.height
+        let w = min(512, image.width / 2), h = min(320, image.height / 2)
+        let box = CGRect(x: max(0, min(Int(x) - w / 2, image.width - w)),
+                         y: max(0, min(Int(y) - h / 2, image.height - h)), width: w, height: h)
+        guard let part = image.cropping(to: box) else { return nil }
+        return NSBitmapImageRep(cgImage: part).representation(using: .jpeg, properties: [.compressionFactor: 0.84])
+    }
+
     func labels() throws -> [String] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast

@@ -18,11 +18,13 @@ enum SkyDipApp {
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        if CommandLine.arguments.contains("--benchmark") || CommandLine.arguments.contains("--self-test") {
+        if CommandLine.arguments.contains(where: ["--benchmark", "--self-test", "--model-test"].contains) {
             Task { @MainActor in
                 do {
                     if let i = CommandLine.arguments.firstIndex(of: "--benchmark") {
                         try await SkyDipBench.run(trials: Int(CommandLine.arguments.dropFirst(i + 1).first ?? "30") ?? 0)
+                    } else if CommandLine.arguments.contains("--model-test") {
+                        try await SkyDipBench.checkReasoning()
                     } else {
                         try await selfTest()
                     }

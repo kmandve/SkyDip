@@ -42,6 +42,11 @@ struct Companion: View {
                     Text(verbatim: review.details).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: 175)
+                if let crop = review.crop, let image = NSImage(data: crop) {
+                    Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 150)
+                    Toggle("Also share this crop around the pointer", isOn: $desk.includeCrop)
+                        .font(.callout)
+                }
                 HStack {
                     Button("Cancel") { desk.stop("Cancelled.") }
                     Spacer()
@@ -170,12 +175,12 @@ struct OptionsView: View {
                         }
                     }
                 Text("Allow Accessibility, then focus a browser and say “next tab”. Press Esc to stop. Physical input takes over.").font(.caption)
-                Toggle("Use window images on this Mac", isOn: $desk.images)
+                Toggle("Use window images for visual requests", isOn: $desk.images)
                     .onChange(of: desk.images) { enable in
                         if enable && !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
                         if !enable { desk.stop("Window images disabled.") }
                     }
-                Text("Optional for visual requests. Requires Screen Recording. Only a matching foreground window can be captured.").font(.caption)
+                Text("Optional for visual requests. Requires Screen Recording. Foreground window only. Sending a crop requires separate approval.").font(.caption)
                 Toggle("Read results aloud when the microphone is off", isOn: $desk.aloud)
             }
             Section("Exclude apps by bundle ID") {
@@ -197,7 +202,7 @@ struct OptionsView: View {
             if desk.route == .local {
                 Text("Uses Apple Intelligence when available. Shortcuts work independently. Speech and CSV files stay local.").font(.callout)
             } else {
-                Text("DeepSeek V4.1 Flash 1214 · Review the exact text before each request. Labels and recognized text may contain personal data. Providers may retain requests.").font(.caption)
+                Text("DeepSeek V4.1 Flash 1214 · Review the exact text and optional crop each time. They can contain personal data. Providers may retain requests.").font(.caption)
                 TextField("Dedicated free account ID", text: $desk.account)
                     .onChange(of: desk.account) { _ in desk.credential = ""; desk.consent = false; keyMessage = "" }
                 SecureField("API key or leave empty for Keychain", text: $desk.credential)

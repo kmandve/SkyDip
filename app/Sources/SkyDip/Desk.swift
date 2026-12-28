@@ -12,6 +12,7 @@ struct Review: Identifiable {
     let title: String
     let details: String
     let accept: String
+    var crop: Data? = nil
 }
 
 @MainActor
@@ -34,6 +35,7 @@ final class Desk: ObservableObject {
     @Published var images = false
     @Published var aloud = false
     @Published var review: Review?
+    @Published var includeCrop = false
     @Published var answer = ""
     @Published var route: Route = .local
     @Published var account = ""
@@ -87,6 +89,7 @@ final class Desk: ObservableObject {
             guard let self, self.listening else { return }
             self.observeTask?.cancel()
             self.timeline = SkyDipTimeline()
+            self.origin = nil
             self.reference = nil
             self.caption = ""
             if self.pushing {
@@ -152,6 +155,7 @@ final class Desk: ObservableObject {
         task?.cancel()
         task = nil
         resolve(false)
+        includeCrop = false
         service.stop()
         if preserve, let current = inProgress { previous = current }
         if !preserve { previous = nil }
@@ -194,6 +198,7 @@ final class Desk: ObservableObject {
 
     func ask(_ item: Review) async -> Bool {
         guard !paused, !Task.isCancelled, approval == nil else { return false }
+        includeCrop = false
         showBar()
         return await withCheckedContinuation { continuation in
             approval = continuation
@@ -458,8 +463,9 @@ final class Desk: ObservableObject {
             if route == .local {
                 raw = try await SkyVision.local(prompt: prompt, frame: capture)
             } else {
+                let crop = observation.flatMap { capture?.previewJPEG(around: $0.pointer) }
                 raw = try await remote(prompt, effort: selecting && original.count < 70 ? "none" : "high",
-                                       target: target, scope: scope)
+                                       target: target, scope: scope, crop: crop)
             }
             try guardCurrent(scope)
             let choice = try SkyDipChoice.decode(raw)
@@ -513,16 +519,18 @@ final class Desk: ObservableObject {
         }
     }
 
-    func remote(_ prompt: String, effort: String, target: SkyDipTarget?, scope: UUID) async throws -> String {
+    func remote(_ prompt: String, effort: String, target: SkyDipTarget?, scope: UUID, crop: Data? = nil) async throws -> String {
         guard consent, reset > Date(), !account.isEmpty else { throw SkyError("Verify a free account in settings first.") }
         let provider = route.rawValue.lowercased()
         let profileID = account
         let expiry = Int(reset.timeIntervalSince1970)
         let amount = allocation
-        let details = "Review all text below. No audio or image is attached.\n\n" + prompt
-        guard await ask(Review(title: "Share this text with \(route.rawValue) and DeepSeek?",
-                               details: details, accept: "Share once")) else { throw CancellationError() }
+        let details = "Review the exact text below. No audio is sent.\n\n" + prompt
+        guard await ask(Review(title: "Share with \(route.rawValue) and DeepSeek?",
+                               details: details, accept: "Share once", crop: crop)) else { throw CancellationError() }
         try guardCurrent(scope)
+        let attachment = includeCrop && images ? crop : nil
+        includeCrop = false
         guard route.rawValue.lowercased() == provider, account == profileID, consent, expiry == Int(reset.timeIntervalSince1970),
               allocation == amount else { throw SkyDipBlock.changed }
         if let target, await input.target() != target { throw SkyDipBlock.changed }
@@ -531,12 +539,13 @@ final class Desk: ObservableObject {
         guard let key = value, !key.isEmpty else { throw SkyError("Add the key for this account first.") }
         let profile: JSONObject = [
             "provider": provider, "api_key": key, "account": account, "consent": true,
-            "dedicated_free": true, "auto_billing": false, "allow_images": false,
+            "dedicated_free": true, "auto_billing": false, "allow_images": attachment != nil,
             "cycle_end": expiry, "free_usd": amount, "sail_rates_verified": route == .sail
         ]
         status = "Checking free balance and requesting a decision…"
-        let reply = try await service.call("reason", ["profile": profile, "prompt": prompt,
-                                                        "effort": effort, "confirmed": true])
+        var packet: JSONObject = ["profile": profile, "prompt": prompt, "effort": effort, "confirmed": true]
+        if let attachment { packet["jpeg"] = attachment.base64EncodedString() }
+        let reply = try await service.call("reason", packet)
         try guardCurrent(scope)
         if let b = reply["budget"] as? [String: String] {
             spending = "USD · Confirmed \(b["confirmed"] ?? "—") · Estimated \(b["estimated"] ?? "—") · Pending \(b["pending"] ?? "—") · Left \(b["remaining"] ?? "—")"
