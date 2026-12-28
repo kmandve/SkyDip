@@ -72,12 +72,16 @@ struct Companion: View {
                         .textFieldStyle(.plain).font(.system(size: 14))
                         .focused($typing).onSubmit { submit() }
                         .onChange(of: desk.prompt) { _ in
+                            desk.prepareReasoning(desk.prompt)
                             if desk.working && !desk.prompt.isEmpty { desk.stop("Editing request.", preserve: true) }
                         }
                     if desk.listening {
                         Capsule().fill(Color.accentColor).frame(width: 4, height: 5 + 17 * CGFloat(min(1, max(0, desk.level))))
                     }
                     if desk.working {
+                        if desk.activeProgress != nil {
+                            Button("Pause") { desk.stop("Task paused.", preserve: true) }.controlSize(.small)
+                        }
                         Button("Stop") { desk.stop() }.tint(.red).buttonStyle(.borderedProminent)
                     } else if desk.prompt.isEmpty {
                         Text(held ? "Release" : "Hold to talk")
@@ -98,7 +102,7 @@ struct Companion: View {
                                 let goal = desk.prompt
                                 typing = false
                                 desk.run("Task " + goal)
-                            }.help("Work toward a goal in this window").controlSize(.small)
+                            }.help("Run a goal or a sequence across named apps").controlSize(.small)
                         }
                         icon("arrow.up.circle.fill", "Run request", submit).font(.title2).foregroundStyle(Color.accentColor)
                     }
@@ -125,6 +129,13 @@ struct Companion: View {
                             Button("Continue") { desk.run("Continue task") }.buttonStyle(.link)
                         }
                     }.font(.caption)
+                }
+                if desk.canContinue && !desk.working {
+                    HStack {
+                        Text("Change the next step with “continue task …”").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Discard") { desk.stop("Task discarded.") }.buttonStyle(.link).font(.caption)
+                    }
                 }
                 if !desk.answer.isEmpty {
                     ScrollView { Text(verbatim: desk.answer).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
@@ -210,6 +221,9 @@ struct OptionsView: View {
                         if !enable { desk.stop("Window images disabled.") }
                     }
                 Text("Sample the active window during speech and tasks. Requires Screen Recording. Sharing an image needs separate approval.").font(.caption)
+                Toggle("Use the Mac’s language for dictation", isOn: $desk.useSystemDictation)
+                    .disabled(desk.listening)
+                Text("Uses installed on-device speech. Commands still use English.").font(.caption)
                 Toggle("Read results aloud when the microphone is off", isOn: $desk.aloud)
             }
             Section("Exclude apps by bundle ID") {
@@ -218,7 +232,7 @@ struct OptionsView: View {
                 Text("Terminals, password managers and System Settings are excluded automatically.").font(.caption)
             }
             Section {
-                Text("Try “click here”, “fill City with Denver then click Filter” or start with “task” for a goal. Say “edit workbook” for Excel files.").font(.callout)
+                Text("Try “switch to Safari then next tab”, “replace City with Denver” or “hover at 160, 240”. Use “then wait for Results” to check an outcome.").font(.callout)
             }
         }.formStyle(.grouped)
     }

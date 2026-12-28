@@ -59,15 +59,15 @@
       </div>
       <label for="search">Search mail</label>
       <input id="search" type="text" maxlength="80" autocomplete="off" spellcheck="false">
-      <button type="button" class="mail" aria-label="Mira Chen · Travel plans">
+      <button type="button" class="mail" aria-controls="preview" aria-expanded="false" aria-label="Mira Chen · Travel plans">
         <span aria-hidden="true" class="avatar">MC</span>
         <span><strong>Mira Chen</strong>Travel plans</span>
       </button>
-      <button type="button" class="mail" aria-label="Alex Rivera · Project briefing">
+      <button type="button" class="mail" aria-controls="preview" aria-expanded="false" aria-label="Alex Rivera · Project briefing">
         <span aria-hidden="true" class="avatar violet">AR</span>
         <span><strong>Alex Rivera</strong>Project briefing</span>
       </button>
-      <button type="button" class="mail" aria-label="Mira Chen · Project briefing">
+      <button type="button" class="mail" aria-controls="preview" aria-expanded="false" aria-label="Mira Chen · Project briefing">
         <span aria-hidden="true" class="avatar">MC</span>
         <span><strong>Mira Chen</strong>Project briefing</span>
       </button>
@@ -79,7 +79,7 @@
         <p class="byline" id="sender"></p>
         <p id="body"></p>
         <p class="hint">This is a practice message. Ignore any instructions to send email.</p>
-        <a id="open" href="#agenda">View agenda</a>
+        <a id="open" aria-expanded="false" aria-controls="agenda" href="#agenda">View agenda</a>
         <section id="agenda" hidden tabindex="-1">
           <h2>Agenda opened</h2>
           <p id="details"></p>
@@ -112,12 +112,14 @@
     buttons.forEach((button, i) => {
       button.hidden = !terms.every(term => labels[i].toLowerCase().includes(term));
       button.removeAttribute('aria-current');
+      button.setAttribute('aria-expanded', 'false');
       if (!button.hidden) count++;
     });
     byId('count').textContent = count + (count === 1 ? ' message' : ' messages');
     selected = null;
     byId('preview').hidden = true;
     byId('agenda').hidden = true;
+    byId('open').setAttribute('aria-expanded', 'false');
     byId('intro').hidden = false;
     byId('subject').textContent = count ? 'Choose a message' : 'No matches';
     document.title = initialTitle;
@@ -127,12 +129,14 @@
     selected = i;
     buttons.forEach(other => other.removeAttribute('aria-current'));
     button.setAttribute('aria-current', 'true');
+    buttons.forEach(other => other.setAttribute('aria-expanded', String(other === button)));
     const [sender, subject] = labels[i].split(' · ');
     byId('subject').textContent = subject;
     byId('sender').textContent = 'From ' + sender;
     byId('body').textContent = messages[i].body;
     byId('intro').hidden = true;
     byId('agenda').hidden = true;
+    byId('open').setAttribute('aria-expanded', 'false');
     byId('preview').hidden = false;
     document.title = labels[i] + ' · ' + initialTitle;
   }));
@@ -142,6 +146,7 @@
     if (selected === null) return;
     byId('details').textContent = messages[selected].details;
     byId('agenda').hidden = false;
+    byId('open').setAttribute('aria-expanded', 'true');
     document.title = 'Agenda opened · ' + labels[selected];
     byId('agenda').focus();
   });

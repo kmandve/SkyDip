@@ -20,7 +20,7 @@ struct SkyDipTaskTests {
         #expect(try SkyDipStep.steps("press Next?") == nil)
         for bad in ["click at -2 120", "click at 1", "Click Next then Delete all", "Fill name with",
                     "click First then click Delete", "click here then click there",
-                    Array(repeating: "next tab", count: 13).joined(separator:" then ")] {
+                    Array(repeating: "next tab", count: 49).joined(separator:" then ")] {
             #expect(throws: SkyDipBlock.self) { try SkyDipStep.steps(bad) }
         }
     }
@@ -127,7 +127,7 @@ struct SkyDipTaskTests {
         try state.revise("Only show June")
         #expect(state.history.count == 1 && state.adjustments == ["Only show June"])
         #expect(throws: SkyDipBlock.stalled) { try state.begin("a") }
-        for _ in 0..<16 { try state.decision() }
+        for _ in 0..<SkyDipProgress.maxDecisions { try state.decision() }
         #expect(throws: SkyDipBlock.limit) { try state.decision() }
     }
 
@@ -147,7 +147,7 @@ struct SkyDipTaskTests {
     @Test func expiringConversation() {
         var turns = SkyDipConversation()
         for n in 1...12 { turns.add("Q\(n)", "A\(n)", now: Double(n)) }
-        #expect(turns.context(now: 15).map { $0["answer"] } == ["A10","A11","A12"])
+        #expect(turns.context(now: 15).map { $0["answer"] } == (5...12).map { "A\($0)" })
         #expect(turns.context(now: 200).isEmpty)
         #expect(turns.context(now: 1).isEmpty)
     }

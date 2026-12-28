@@ -153,11 +153,14 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 window.webkit.messageHandlers.check.postMessage(value);
               };
               const tile = document.getElementById("tile");
-              let down = false, up = false;
+              let down = false, up = false, taps = 0;
               tile.onpointerdown = e => { down = e.isTrusted && e.button === 0; };
               tile.onpointerup = e => { up = down && e.isTrusted && e.button === 0; };
               tile.onclick = e => {
-                if (down && up && e.isTrusted) window.webkit.messageHandlers.check.postMessage("tile");
+                if (down && up && e.isTrusted) {
+                  tile.setAttribute("aria-label", "Canvas tile " + (++taps));
+                  window.webkit.messageHandlers.check.postMessage("tile");
+                }
                 down = up = false;
               };
             </script>
@@ -193,7 +196,7 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     @objc private func forbidden() { exit(7) }
-    @objc private func noEffect() { report(255) }
+    @objc private func noEffect() { window.title += " · unrelated update"; report(255) }
 
     @objc private func checkProject() {
         guard field.stringValue == "Atlas \(turn) Ω" else { exit(5) }
@@ -414,6 +417,18 @@ struct SkyDipAXFormTests {
             let result = await owner.execute(.fill(field, text), target: try current(), generation: revision)
             try #require(result.status == expected, "Empty field policy failed: \(result.message)")
         }
+        // Read and replace using the native queue. A stale snapshot must
+        // never overwrite a value that changed during user review.
+        let old = try #require(await owner.fieldSnapshot(field, target: try current(), generation: revision))
+        try #require(old.value == "Atlas 1 Ω")
+        let changed = await owner.execute(.replace(old, "Changed Ω"), target: try current(), generation: revision)
+        try #require(changed.verified)
+        let stale = await owner.execute(.replace(old, "Stale"), target: try current(), generation: revision)
+        try #require(stale.status == .denied)
+        let edited = try #require(await owner.fieldSnapshot(field, target: try current(), generation: revision))
+        try #require(edited.value == "Changed Ω")
+        let restored = await owner.execute(.replace(edited, old.value), target: try current(), generation: revision)
+        try #require(restored.verified)
         let reset = try #require(items["Preview 1"])
         let result = await owner.execute(.press(reset), target: try current(), generation: revision)
         try #require(result.verified && readback(1), "AppKit readback failed: \(result.message)")

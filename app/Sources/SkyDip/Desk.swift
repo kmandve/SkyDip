@@ -26,6 +26,12 @@ final class Desk: ObservableObject {
     var showMail: () -> Void = {}
     var handOffMailLink: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     @Published var checkpoint: SkyDipProgress?
+    // Only action boundaries are safe to resume. Never restart an in-flight input.
+    @Published var activeProgress: SkyDipProgress?
+    private var interrupting = false
+    @Published var useSystemDictation = UserDefaults.standard.bool(forKey: "SystemDictation") {
+        didSet { UserDefaults.standard.set(useSystemDictation, forKey: "SystemDictation") }
+    }
     @Published var stepsDone = [String]()
     @Published var canContinue = false
     var continuationDeadline: TimeInterval = 0
@@ -119,17 +125,20 @@ final class Desk: ObservableObject {
         voice.onLevel = { [weak self] value in self?.level = value }
         voice.onActivity = { [weak self] in
             guard let self, self.listening, !self.paused else { return }
-            if self.working || self.review != nil || self.output.isSpeaking {
-                self.stop("Listening for a correction…", preserve: true)
-            }
+            self.interrupting = self.working || self.review != nil || self.output.isSpeaking
+            // Noise by itself must not erase a running task. A recognized
+            // utterance pauses at the last safe boundary, below.
+            if self.output.isSpeaking { self.output.stop() }
             self.origin = NSWorkspace.shared.frontmostApplication?.processIdentifier
             self.reference = nil
             self.caption = ""
-            self.sampleDuringSpeech()
+            if !self.interrupting { self.sampleDuringSpeech() }
         }
         voice.onEmptyUtterance = { [weak self] in
             guard let self, self.listening else { return }
             self.observeTask?.cancel()
+            self.interrupting = false
+            if self.working { self.origin = nil; self.caption = ""; return }
             self.timeline = SkyDipTimeline()
             self.awareness.reset()
             self.screen = false
@@ -148,6 +157,7 @@ final class Desk: ObservableObject {
         voice.onText = { [weak self] text, final in
             guard let self, self.listening, !self.paused else { return }
             self.caption = text
+            if !final { self.prepareReasoning(text) }
             let lower = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
             if ["stop", "stop now", "cancel", "pause"].contains(lower) {
                 if lower == "pause" { self.privacyPause() } else {
@@ -156,14 +166,32 @@ final class Desk: ObservableObject {
                 }
                 return
             }
+            let words = lower.trimmingCharacters(in: .whitespacesAndNewlines)
+            if self.interrupting, !words.isEmpty {
+                if self.working || self.review != nil {
+                    self.stop("Paused for a correction.", preserve: true)
+                }
+                // Overlapping speech never issues a new command by accident.
+                if !final { return }
+                self.interrupting = false
+                if !Self.continuation(words) && !Self.correction(words) {
+                    self.origin = nil
+                    self.status = self.canContinue ? "Task paused. Say “continue task” or give a correction." :
+                        "Interrupted. Check the last change before giving a new command."
+                    if self.pushing { self.mute() }
+                    return
+                }
+            }
             if final {
+                self.interrupting = false
                 self.observeTask?.cancel()
+                self.awareness.cancelPreview()
                 self.screen = false
                 let unchanged = self.origin != nil && self.origin == NSWorkspace.shared.frontmostApplication?.processIdentifier
                 self.origin = nil
                 if self.pushing { self.mute() }
                 if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    guard unchanged else { self.stop("The foreground app changed. Please repeat."); return }
+                    guard unchanged else { self.stop("The foreground app changed. Please repeat.", preserve: true); return }
                     self.run(text, spoken: true)
                 }
             }
@@ -181,11 +209,13 @@ final class Desk: ObservableObject {
         listening = true
         pushing = hold
         status = hold ? "Release to finish." : "Speak a command. Esc stops input."
-        voice.start(pushToTalk: hold)
+        voice.start(pushToTalk: hold, locale: useSystemDictation ? .current : Locale(identifier: "en-US"))
     }
 
     func mute() {
         listening = false
+        interrupting = false
+        awareness.cancelPreview()
         origin = nil
         pushing = false
         level = 0
@@ -207,7 +237,13 @@ final class Desk: ObservableObject {
         awareness.reset()
         workbook.cancel()
         if mailbox.busy { mailbox.busy = false; mailbox.note = "Stopped." }
-        clearProgress()
+        if preserve {
+            if let progress = activeProgress {
+                if progress.resumable { suspend(progress) }
+                else if progress.uncertain { status = "Interrupted during input. Check the result before continuing." }
+            }
+        } else { clearProgress() }
+        activeProgress = nil
         if preserve, let current = inProgress { previous = current }
         if !preserve { previous = nil }
         inProgress = nil
@@ -219,7 +255,15 @@ final class Desk: ObservableObject {
         status = message
     }
 
+    func prepareReasoning(_ text: String) {
+        guard !paused, !working, route == .local, testSurface == nil,
+              ["task ", "summarize ", "compare ", "explain ", "describe "]
+                .contains(where: text.lowercased().hasPrefix) else { return }
+        SkyVision.prewarm()
+    }
+
     func privacyPause() {
+        SkyVision.cancelPrewarm()
         paused = true
         mute()
         stop("Microphone and window access are off.")
@@ -264,10 +308,11 @@ final class Desk: ObservableObject {
     func physicalInput(pointerOnly: Bool = false) {
         if !pointerOnly && pending != nil { forgetMarks() }
         if !pointerOnly && origin != nil { mute(); stop("You took over."); return }
-        if working || output.isSpeaking { stop("You took over.") }
+        if working || output.isSpeaking { stop("You took over.", preserve: true) }
     }
 
     func resetProfile() {
+        SkyVision.cancelPrewarm()
         clearConversation()
         stop("Profile changed.")
         credential = ""
@@ -288,6 +333,14 @@ final class Desk: ObservableObject {
         guard !paused, interaction == id, !Task.isCancelled else { throw CancellationError() }
     }
 
+    private static func continuation(_ text: String) -> Bool {
+        ["continue task", "resume task"].contains { text == $0 || text.hasPrefix($0 + " ") }
+    }
+
+    private static func correction(_ text: String) -> Bool {
+        ["actually ", "wait,", "instead ", "only ", "except ", "skip "].contains(where: text.hasPrefix)
+    }
+
     func run(_ raw: String, spoken: Bool = false) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !paused else { return }
@@ -300,13 +353,26 @@ final class Desk: ObservableObject {
             caption = ""; answer = ""; prompt = ""
             return
         }
-        let continuing = lower == "continue task" || lower == "resume task" || lower.hasPrefix("continue task ")
-        let resumeFrom = continuing && canContinue && uptime <= continuationDeadline ? checkpoint : nil
+        let correction = Self.correction(lower)
+        let continuing = Self.continuation(lower) || (correction && (activeProgress != nil || canContinue))
+        if continuing, working || review != nil { stop(preserve: true) }
+        var resumeFrom = continuing && canContinue && uptime <= continuationDeadline ? checkpoint : nil
+        if continuing {
+            guard var revised = resumeFrom else { status = "No paused task is available."; return }
+            let detail = correction ? text : String(text.dropFirst(lower.hasPrefix("resume task") ? 11 : 13))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !detail.isEmpty {
+                do { try revised.revise(detail) }
+                catch {
+                    status = revised.uncertain ? "Continue to check the last result. No action will be repeated." :
+                        "Correction not applied. Try “continue task” followed by the replacement step."
+                    return
+                }
+            }
+            resumeFrom = revised
+        }
         let savedTimeline = timeline
         let anchor = spoken ? reference : nil
-        let correction = ["actually ", "wait,", "instead ", "only ", "except ", "skip "].contains {
-            text.lowercased().hasPrefix($0)
-        }
         let old = correction ? (inProgress ?? previous) : nil
         let choices = pending
         if working || review != nil { stop(preserve: correction) }
@@ -319,7 +385,6 @@ final class Desk: ObservableObject {
         caption = text
         previous = nil
         clearProgress()
-        if continuing && resumeFrom == nil { status = "No paused task is available."; return }
         let simple = SkyDipCommand.parse(text)
         switch simple {
         case .stop: stop(); return
@@ -355,9 +420,7 @@ final class Desk: ObservableObject {
                 try self.guardCurrent(id)
                 let msg: String
                 if let resumed = resumeFrom {
-                    var job = resumed
-                    if lower.hasPrefix("continue task ") { try job.revise(String(text.dropFirst(14))) }
-                    msg = try await runSteps(job, scope: id, generation: generation, pid: pid)
+                    msg = try await runSteps(resumed, scope: id, generation: generation, pid: pid)
                 } else if case .blocked(let why) = simple, old == nil {
                     throw SkyError(why)
                 } else if let choices, let index = SkyDipNumbers.index(text) {
@@ -463,8 +526,7 @@ final class Desk: ObservableObject {
                     guard target.pid == self.origin else { self.awareness.reset(); return }
                     self.timeline.add(snapshot)
                     self.screen = true
-                    do { _ = try await self.awareness.record(snapshot, images: self.images) }
-                    catch { if !Task.isCancelled { self.awareness.reset() } }
+                    self.awareness.preview(snapshot, images: self.images)
                 } else if !Task.isCancelled { self.awareness.reset(); self.screen = false }
                 try? await Task.sleep(nanoseconds: 140_000_000)
             }
@@ -526,9 +588,11 @@ final class Desk: ObservableObject {
                 let matches = view.candidates.filter { $0.key == needle }
                 if matches.count > 1 { return try offer(matches, in: view, marking: marking) }
                 var direct = matches.first
-                if needle.contains("that one") || needle.contains("above it") || needle == "that" {
+                if let direction = SkyDipView.reference(needle) {
                     guard let anchor, anchor.target == view.target else { throw SkyDipBlock.ambiguous }
-                    direct = try anchor.pointed(above: needle.contains("above"))
+                    let pointed = try anchor.pointed(direction)
+                    guard try view.unique(pointed) == pointed else { throw SkyDipBlock.changed }
+                    direct = pointed
                 }
                 if let direct {
                     let item = try view.unique(direct)
@@ -575,6 +639,13 @@ final class Desk: ObservableObject {
             }
             // Drop older context before sacrificing the user's current instructions.
             var encoded = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
+            if var turns = data["recentConversation"] as? [[String: String]] {
+                while encoded.count > 10_450 && !turns.isEmpty {
+                    turns.removeFirst()
+                    data["recentConversation"] = turns
+                    encoded = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
+                }
+            }
             for key in ["recentConversation", "changes", "visibleText"] where encoded.count > 10_450 {
                 data.removeValue(forKey: key)
                 encoded = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])

@@ -243,3 +243,44 @@ public struct SkyDipNumbers: Sendable {
         return items[index]
     }
 }
+
+extension SkyDipView {
+    public enum Reference { case here, above, below, left, right }
+
+    public static func reference(_ phrase: String) -> Reference? {
+        switch phrase {
+        case "that", "this", "that one", "this one": return .here
+        case "above it", "the one above it", "the one above", "above that": return .above
+        case "below it", "the one below it", "the one below", "below that": return .below
+        case "left of it", "the one to the left", "the one left of it": return .left
+        case "right of it", "the one to the right", "the one right of it": return .right
+        default: return nil
+        }
+    }
+
+    /// Resolve relative to one time-aligned control, never whichever item
+    /// happens to be under the pointer when recognition finishes.
+    public func pointed(_ direction: Reference) throws -> SkyDipCandidate {
+        if direction == .here || direction == .above { return try pointed(above: direction == .above) }
+        let origin = try pointed()
+        func distance(_ item: SkyDipCandidate) -> CGFloat? {
+            guard item.role == origin.role, item != origin else { return nil }
+            let rect = item.bounds
+            switch direction {
+            case .below where rect.minX <= pointer.x && rect.maxX >= pointer.x:
+                return rect.minY - origin.bounds.maxY
+            case .left where rect.minY <= pointer.y && rect.maxY >= pointer.y:
+                return origin.bounds.minX - rect.maxX
+            case .right where rect.minY <= pointer.y && rect.maxY >= pointer.y:
+                return rect.minX - origin.bounds.maxX
+            default: return nil
+            }
+        }
+        let rows = candidates.compactMap { item -> (SkyDipCandidate, CGFloat)? in
+            guard let d = distance(item), d >= 0 else { return nil }
+            return (item, d)
+        }.sorted { $0.1 < $1.1 }
+        guard let first = rows.first, rows.dropFirst().first?.1 != first.1 else { throw SkyDipBlock.ambiguous }
+        return try unique(first.0)
+    }
+}

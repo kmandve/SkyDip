@@ -8,7 +8,20 @@ public enum SkyDipStep: Equatable, Sendable {
     case email(sender: String?, subject: String?)
     case link(String)
     case fill(String, String)
+    case replace(String, String)
+    case copyField(source: String, destination: String, app: String?)
+    case switchTo(String)
     case see(String)
+    case waitUntil(String, seconds: Int)
+
+    public static let maxSteps = 48
+    public var expectation: (text: String, seconds: Int)? {
+        switch self {
+        case .see(let label): return (label, 15)
+        case .waitUntil(let label, let seconds): return (label, seconds)
+        default: return nil
+        }
+    }
     case atPointer
     case at(Int, Int)
     case key(SkyDipCommand)
@@ -41,12 +54,24 @@ public enum SkyDipStep: Equatable, Sendable {
         let lower = text.lowercased()
         let pieces = text.replacingOccurrences(of: " then ", with: "\n", options: .caseInsensitive)
             .components(separatedBy: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " ,")) }
-        // The Task button must also keep explicit mail/link steps deterministic.
-        if let taskGoal, !pieces.contains(where: isMailOrLink) { return [.goal(taskGoal)] }
+        // Use a model only for a goal. Explicit transfers, cross-app stages,
+        // gestures and mail commands never grant a model these privileges.
+        func extended(_ part: String) -> Bool {
+            let phrase = part.lowercased()
+            return isMailOrLink(part) || ["copy field ", "replace ", "hover ", "drag ", "double click ",
+                "right click ", "double-click ", "right-click ", "shortcut ", "press command ", "press cmd+",
+                "switch to ", "wait up to "].contains(where: phrase.hasPrefix)
+        }
+        if let taskGoal, !pieces.contains(where: extended) {
+            // An exact deterministic chain can skip all inference. Preserve
+            // open-ended goals if even one part is outside the narrow grammar.
+            if let parsed = try? stepsWithoutGoal(text), !parsed.isEmpty { return parsed }
+            return [.goal(taskGoal)]
+        }
         if ["type ", "dictate ", "write the words "].contains(where: lower.hasPrefix) { return nil }
-        guard (1...12).contains(pieces.count) else { throw SkyDipBlock.limit }
+        guard (1...maxSteps).contains(pieces.count) else { throw SkyDipBlock.limit }
         if pieces.count == 1 {
-            guard isMailOrLink(text) || ["fill ", "enter ", "press ", "click here", "click there", "click at ", "wait for "]
+            guard extended(text) || ["fill ", "enter ", "press ", "click here", "click there", "click at ", "wait for "]
                 .contains(where: lower.hasPrefix) else { return nil }
         }
         var result = [Self]()
@@ -57,6 +82,28 @@ public enum SkyDipStep: Equatable, Sendable {
             if case .blocked = SkyDipCommand.parse(part) { throw SkyDipBlock.unauthorized }
             if isMailOrLink(part) {
                 result.append(try mailOrLink(part))
+            } else if phrase.hasPrefix("switch to "), case .openApp(let app) = SkyDipCommand.parse(part) {
+                result.append(.switchTo(app))
+            } else if phrase.hasPrefix("task "), i == pieces.count - 1, i > 0 {
+                let goal = String(part.dropFirst(5))
+                guard !goal.isEmpty else { throw SkyDipBlock.invalid }
+                result.append(.goal(goal))
+            } else if phrase.hasPrefix("copy field ") {
+                let rest = String(part.dropFirst(11))
+                guard let split = rest.range(of: " to ", options: .caseInsensitive) else { throw SkyDipBlock.invalid }
+                let from = String(rest[..<split.lowerBound]).trimmingCharacters(in: .whitespaces)
+                var to = String(rest[split.upperBound...]).trimmingCharacters(in: .whitespaces)
+                var app: String?
+                if let suffix = to.range(of: " in ", options: [.caseInsensitive, .backwards]) {
+                    let name = String(to[suffix.upperBound...]).lowercased()
+                    guard let bundle = SkyDipCommand.apps[name] else { throw SkyDipBlock.unauthorized }
+                    app = bundle
+                    to = String(to[..<suffix.lowerBound])
+                }
+                guard SkyDipInput.safeLabel(from), SkyDipInput.safeLabel(to) else { throw SkyDipBlock.unauthorized }
+                result.append(.copyField(source: from, destination: to, app: app))
+            } else if let gesture = try SkyDipGesture.parse(part) {
+                result.append(.key(.gesture(gesture)))
             } else if phrase == "click here" || phrase == "click there" {
                 guard pieces.count == 1 else { throw SkyDipBlock.unauthorized }
                 result.append(.atPointer)
@@ -65,9 +112,10 @@ public enum SkyDipStep: Equatable, Sendable {
                 guard xy.count == 2, let x = Int(xy[0]), let y = Int(xy[1]),
                       x >= 0, y >= 0, x <= 100_000, y <= 100_000 else { throw SkyDipBlock.invalid }
                 result.append(.at(x,y))
-            } else if phrase.hasPrefix("fill ") || phrase.hasPrefix("enter ") {
+            } else if phrase.hasPrefix("fill ") || phrase.hasPrefix("enter ") || phrase.hasPrefix("replace ") {
                 let enter = phrase.hasPrefix("enter ")
-                let rest = String(piece.dropFirst(enter ? 6 : 5))
+                let replace = phrase.hasPrefix("replace ")
+                let rest = String(piece.dropFirst(enter ? 6 : (replace ? 8 : 5)))
                 guard let split = rest.range(of: enter ? " into " : " with ", options: .caseInsensitive)
                 else { throw SkyDipBlock.invalid }
                 let left = String(rest[..<split.lowerBound]), right = String(rest[split.upperBound...])
@@ -75,11 +123,19 @@ public enum SkyDipStep: Equatable, Sendable {
                 let value = (enter ? left : right).trimmingCharacters(in: .whitespaces)
                 guard SkyDipInput.safeLabel(label), SkyDipCommand.validDraft(value), value.count <= 512
                 else { throw SkyDipBlock.unauthorized }
-                result.append(.fill(label, value))
+                result.append(replace ? .replace(label, value) : .fill(label, value))
             } else if ["click ", "press ", "select ", "choose "].contains(where: phrase.hasPrefix) {
                 let label = String(part.drop { !$0.isWhitespace }).trimmingCharacters(in: .whitespaces)
                 guard SkyDipInput.safeLabel(label) else { throw SkyDipBlock.unauthorized }
                 result.append(.press(label))
+            } else if phrase.hasPrefix("wait up to ") {
+                let words = part.split(whereSeparator: \.isWhitespace)
+                guard words.count >= 7, let seconds = Int(words[3]), (1...90).contains(seconds),
+                      ["second", "seconds"].contains(words[4].lowercased()), words[5].lowercased() == "for"
+                else { throw SkyDipBlock.invalid }
+                let label = words.dropFirst(6).joined(separator: " ")
+                guard !label.isEmpty, label.count <= 120 else { throw SkyDipBlock.invalid }
+                result.append(.waitUntil(label, seconds: seconds))
             } else if phrase.hasPrefix("wait for ") {
                 let label = String(part.dropFirst(9))
                 guard !label.isEmpty, label.count <= 120 else { throw SkyDipBlock.invalid }
@@ -95,6 +151,12 @@ public enum SkyDipStep: Equatable, Sendable {
             } else { throw SkyDipBlock.invalid }
         }
         return result
+    }
+
+    private static func stepsWithoutGoal(_ text: String) throws -> [Self]? {
+        guard !text.lowercased().hasPrefix("task"), !text.contains(". "), !text.contains(", then "),
+              !text.lowercased().contains(" then task ") else { return nil }
+        return try steps(text)
     }
 
     private static func isMailOrLink(_ text: String) -> Bool {
@@ -165,14 +227,24 @@ extension SkyDipCandidate {
 }
 
 public struct SkyDipProgress: Sendable {
-    public let start: SkyDipTarget
-    public let steps: [SkyDipStep]
+    public static let maxDecisions = 48
+    public static let maxEffects = 96
+    public static let timeLimit: TimeInterval = 720
+    public private(set) var start: SkyDipTarget
+    public private(set) var steps: [SkyDipStep]
     public private(set) var index = 0
     public private(set) var history = [String]()
     public private(set) var uncertain = false
     public private(set) var decisions = 0
     public private(set) var adjustments = [String]()
     private var used = Set<String>()
+    public private(set) var pendingProof: String?
+    public private(set) var pendingControl: SkyDipCandidate?
+    public private(set) var pendingModel = false
+    public var resumable: Bool {
+        current != nil && (!uncertain || pendingProof != nil) &&
+            (decisions < Self.maxDecisions || pendingProof != nil) && history.count < Self.maxEffects
+    }
     private var completedControls = [SkyDipCandidate]()
     public var hasCompletedControl: Bool { !completedControls.isEmpty }
 
@@ -183,21 +255,63 @@ public struct SkyDipProgress: Sendable {
     public var current: SkyDipStep? { steps.indices.contains(index) ? steps[index] : nil }
 
     public mutating func decision() throws {
-        guard !uncertain, decisions < 16 else { throw SkyDipBlock.limit }
+        guard !uncertain, decisions < Self.maxDecisions else { throw SkyDipBlock.limit }
         decisions += 1
     }
 
     public mutating func revise(_ detail: String) throws {
         guard !uncertain, adjustments.count < 5, detail.utf8.count <= 1024 else { throw SkyDipBlock.limit }
+        guard let current, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SkyDipBlock.invalid
+        }
+        switch current {
+        case .goal, .consult:
+            guard (adjustments + [detail]).reduce(0, { $0 + $1.utf8.count }) <= 2048 else { throw SkyDipBlock.limit }
+        default:
+            // A single correction replaces only the paused step. A complete
+            // replacement sequence explicitly supersedes the unfinished tail.
+            var replacement = detail.trimmingCharacters(in: .whitespaces)
+            for prefix in ["instead ", "actually "] where replacement.lowercased().hasPrefix(prefix) {
+                replacement.removeFirst(prefix.count)
+                break
+            }
+            if ["click ", "choose ", "select "].contains(where: replacement.lowercased().hasPrefix),
+               !replacement.lowercased().hasPrefix("click link "), !replacement.lowercased().hasPrefix("click at "),
+               !replacement.lowercased().contains(" then ") {
+                replacement = "press " + replacement.drop(while: { !$0.isWhitespace }).dropFirst()
+            }
+            guard let revised = try SkyDipStep.steps(replacement), !revised.isEmpty,
+                  index + revised.count <= SkyDipStep.maxSteps else { throw SkyDipBlock.invalid }
+            if revised.count > 1 { steps.replaceSubrange(index..., with: revised) }
+            else { steps[index] = revised[0] }
+            // Explicit corrections are instructions, never model context.
+            return
+        }
         adjustments.append(detail)
     }
 
     /// Set before any native call. A cancelled or unacknowledged effect never
     /// becomes a candidate for automatic replay, even if the user says "resume".
-    public mutating func begin(_ identity: String) throws {
-        guard current != nil, !uncertain, history.count < 24 else { throw SkyDipBlock.limit }
+    public mutating func begin(_ identity: String, proof: String? = nil,
+                               model: Bool = false, control: SkyDipCandidate? = nil) throws {
+        guard current != nil, !uncertain, history.count < Self.maxEffects else { throw SkyDipBlock.limit }
         guard used.insert("\(index) \(identity)").inserted else { throw SkyDipBlock.stalled }
         uncertain = true
+        pendingProof = proof
+        pendingModel = model
+        pendingControl = control
+    }
+
+    /// Only bind a new window at an explicitly requested app transition.
+    public mutating func arrived(_ target: SkyDipTarget, bundle: String) throws {
+        guard target.pid > 0, target.bundleID == bundle, uncertain else { throw SkyDipBlock.changed }
+        switch current {
+        case .switchTo(let requested) where requested == bundle: break
+        case .copyField(_, _, let requested) where requested == bundle: break
+        default: throw SkyDipBlock.unauthorized
+        }
+        start = target
+        completedControls.removeAll()
     }
 
     public mutating func verify(_ result: SkyDipResult, advance: Bool = true,
@@ -206,6 +320,9 @@ public struct SkyDipProgress: Sendable {
         history.append(String(result.message.prefix(180)))
         if let control { completedControls.append(control) }
         uncertain = false
+        pendingProof = nil
+        pendingModel = false
+        pendingControl = nil
         if advance { index += 1 }
     }
 
@@ -248,7 +365,7 @@ public struct SkyDipProgress: Sendable {
     }
 
     public mutating func observed(_ message: String) throws {
-        guard !uncertain, current != nil else { throw SkyDipBlock.stalled }
+        guard !uncertain, current != nil, history.count < Self.maxEffects else { throw SkyDipBlock.stalled }
         history.append(String(message.prefix(180)))
         index += 1
     }
@@ -262,10 +379,10 @@ public struct SkyDipConversation {
         guard !answer.isEmpty else { return }
         turns.removeAll { now - $0.time > 180 || $0.time > now }
         turns.append((now, String(question.prefix(320)), String(answer.prefix(700))))
-        if turns.count > 4 { turns.removeFirst() }
+        if turns.count > 8 { turns.removeFirst() }
     }
     public func context(now: TimeInterval) -> [[String: String]] {
-        turns.filter { now >= $0.time && now - $0.time <= 180 }.suffix(3).map {
+        turns.filter { now >= $0.time && now - $0.time <= 180 }.suffix(8).map {
             ["request": $0.user, "answer": $0.response]
         }
     }
