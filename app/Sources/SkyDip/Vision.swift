@@ -146,3 +146,23 @@ enum SkyVision {
 private extension CGRect {
     var midpoint: CGPoint { CGPoint(x: midX, y: midY) }
 }
+
+extension SkyVision {
+    /// Request only the selected text. Never copy it through the system pasteboard.
+    static func selection(_ target: SkyDipTarget) throws -> String {
+        let app = AXUIElementCreateApplication(target.pid)
+        AXUIElementSetMessagingTimeout(app, 0.08)
+        guard let focused = read(app, "AXFocusedUIElement"),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { throw SkyDipBlock.changed }
+        let node = focused as! AXUIElement
+        AXUIElementSetMessagingTimeout(node, 0.08)
+        guard let role = read(node, "AXRole") as? String,
+              ["AXStaticText", "AXTextArea", "AXWebArea", "AXGroup"].contains(role),
+              read(node, "AXSubrole") as? String != "AXSecureTextField",
+              read(node, "AXProtectedContent") as? Bool != true,
+              let selected = read(node, "AXSelectedText") as? String, !selected.isEmpty else {
+            throw SkyError("Select text in a supported document first.")
+        }
+        return selected
+    }
+}

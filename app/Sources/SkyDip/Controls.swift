@@ -90,6 +90,15 @@ struct Companion: View {
                 if !desk.caption.isEmpty {
                     Text(verbatim: desk.caption).lineLimit(2).font(.callout).textSelection(.enabled)
                 }
+                if !desk.sources.entries.isEmpty {
+                    HStack {
+                        Text("\(desk.sources.entries.count) selections in memory").font(.caption)
+                        Spacer()
+                        Button("Compare") { desk.run("Compare selections") }
+                            .disabled(desk.sources.entries.count < 2)
+                        Button("Forget") { desk.run("Forget selections") }
+                    }.buttonStyle(.link).font(.caption)
+                }
                 if !desk.answer.isEmpty {
                     ScrollView { Text(verbatim: desk.answer).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                         .frame(maxHeight: 170)
@@ -123,7 +132,7 @@ struct Companion: View {
 struct OptionsView: View {
     @ObservedObject var desk: Desk
     @State private var keyMessage = ""
-    @Binding var tab: Int
+    @State var tab: Int
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -175,7 +184,7 @@ struct OptionsView: View {
                 Text("Terminals, password managers and System Settings are excluded automatically.").font(.caption)
             }
             Section {
-                Text("Try “scroll down twice”, “previous tab”, “open Calculator and calculate 29 times 41” or “compare invoices”.").font(.callout)
+                Text("Try “next tab”, “scroll down until Returns”, “compare these three tabs” or “remember selection” in two documents, then “compare selections”.").font(.callout)
             }
         }.formStyle(.grouped)
     }

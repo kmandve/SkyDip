@@ -74,7 +74,6 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var icon: NSStatusItem?
     var monitors: [Any] = []
     let hotkeys = GlobalHotkeyMonitor()
-    var settingsTab = 0
     var lastPointer = CGPoint.zero
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -171,7 +170,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.lastPointer = current
                 if hypot(current.x - previous.x, current.y - previous.y) < 3 { return }
             }
-            self.desk.physicalInput()
+            self.desk.physicalInput(pointerOnly: event.type == .mouseMoved)
         }) { monitors.append(monitor) }
     }
 
@@ -212,7 +211,6 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard desk.review == nil else { return }
         desk.mute()
         desk.stop("Choose a setting or return to your app.")
-        settingsTab = tab
         if options == nil {
             let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 556, height: 538),
                                styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
@@ -222,8 +220,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             win.center()
             options = win
         }
-        let binding = Binding<Int>(get: { self.settingsTab }, set: { self.settingsTab = $0 })
-        options?.contentView = NSHostingView(rootView: OptionsView(desk: desk, tab: binding))
+        options?.contentView = NSHostingView(rootView: OptionsView(desk: desk, tab: tab))
         bar.orderOut(nil)
         NSApp.activate(ignoringOtherApps: true)
         options?.makeKeyAndOrderFront(nil)

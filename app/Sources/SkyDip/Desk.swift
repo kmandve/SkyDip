@@ -61,7 +61,7 @@ final class Desk: ObservableObject {
     private var previous: SkyDipJob?
     private var inProgress: SkyDipJob?
     private var origin: pid_t?
-    private var speechInterrupted = false
+    @Published var sources = SkyDipSources()
 
     var label: String {
         if paused { return "Paused" }
@@ -78,6 +78,7 @@ final class Desk: ObservableObject {
             if self.working || self.review != nil || self.output.isSpeaking {
                 self.stop("Listening for a correction…", preserve: true)
             }
+            self.origin = NSWorkspace.shared.frontmostApplication?.processIdentifier
             self.reference = nil
             self.caption = ""
             self.sampleDuringSpeech()
@@ -109,8 +110,11 @@ final class Desk: ObservableObject {
             }
             if final {
                 self.observeTask?.cancel()
+                let unchanged = self.origin != nil && self.origin == NSWorkspace.shared.frontmostApplication?.processIdentifier
+                self.origin = nil
                 if self.pushing { self.mute() }
                 if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    guard unchanged else { self.stop("The foreground app changed. Please repeat."); return }
                     self.run(text, spoken: true)
                 }
             }
@@ -133,6 +137,7 @@ final class Desk: ObservableObject {
 
     func mute() {
         listening = false
+        origin = nil
         pushing = false
         level = 0
         observeTask?.cancel()
@@ -167,6 +172,8 @@ final class Desk: ObservableObject {
         caption = ""
         answer = ""
         invoices = InvoiceForm()
+        sources = SkyDipSources()
+        images = false
         credential = ""
         consent = false
         route = .local
@@ -194,7 +201,8 @@ final class Desk: ObservableObject {
         }
     }
 
-    func physicalInput() {
+    func physicalInput(pointerOnly: Bool = false) {
+        if !pointerOnly && origin != nil { mute(); stop("You took over."); return }
         if working || output.isSpeaking { stop("You took over.") }
     }
 
@@ -221,6 +229,7 @@ final class Desk: ObservableObject {
     func run(_ raw: String, spoken: Bool = false) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !paused else { return }
+        if !spoken && origin != nil { mute() }
         let savedTimeline = timeline
         let anchor = spoken ? reference : nil
         let correction = ["actually ", "wait,", "instead ", "only ", "except ", "skip "].contains {
@@ -264,11 +273,19 @@ final class Desk: ObservableObject {
                     throw SkyError(why)
                 } else if let command = simple, old == nil {
                     msg = try await self.perform(command, expected: nil, scope: id, generation: generation, pid: pid)
+                } else if let workflow = SkyDipWorkflow.parse(text), old == nil {
+                    msg = try await self.workflow(workflow, scope: id, generation: generation, pid: pid)
                 } else if let sequence = SkyDipJob.recipe(text), old == nil {
+                    guard drive, requireAccess(), let first = await input.target(), first.pid == pid
+                    else { throw SkyError("Enable control and focus a supported app.") }
                     var result = ""
                     for (index, step) in sequence.enumerated() {
+                        try guardCurrent(id)
+                        guard let current = await input.target(), first.sameWindow(as: current) else {
+                            throw SkyDipBlock.changed
+                        }
                         self.status = "Step \(index + 1) of \(sequence.count)"
-                        result = try await self.perform(step, expected: nil, scope: id, generation: generation, pid: pid)
+                        result = try await self.perform(step, expected: current, scope: id, generation: generation, pid: pid)
                     }
                     msg = result
                 } else {
@@ -280,7 +297,7 @@ final class Desk: ObservableObject {
                 }
                 try self.guardCurrent(id)
                 self.status = msg
-                if self.aloud && !self.listening { self.output.speakNative(text: String(msg.prefix(240))) }
+                if self.aloud && !self.listening { self.output.speakNative(text: String((self.answer.isEmpty ? msg : self.answer).prefix(400))) }
             } catch {
                 if self.interaction == id && !Task.isCancelled {
                     self.status = error.localizedDescription
@@ -296,7 +313,7 @@ final class Desk: ObservableObject {
         }
     }
 
-    private func perform(_ command: SkyDipCommand, expected: SkyDipTarget?, scope: UUID,
+    func perform(_ command: SkyDipCommand, expected: SkyDipTarget?, scope: UUID,
                          generation: UInt64, pid: pid_t?, confirmed: Bool = false) async throws -> String {
         try guardCurrent(scope)
         guard drive else { throw SkyError("Control is off. Enable it in SkyDip settings.") }
@@ -331,7 +348,9 @@ final class Desk: ObservableObject {
         observeTask = Task { [weak self] in
             guard let self else { return }
             // Pro-style bounded sampling only while someone is speaking.
-            while self.listening && !self.paused && !Task.isCancelled {
+            let until = ProcessInfo.processInfo.systemUptime + 30
+            while self.listening && self.drive && !self.paused && !Task.isCancelled &&
+                    ProcessInfo.processInfo.systemUptime < until {
                 if let target = await self.input.target(),
                    !SkyVision.isExcluded(target.bundleID, exclusions: self.exclusions),
                    let snapshot = try? await self.observe(target), !Task.isCancelled {
@@ -342,12 +361,15 @@ final class Desk: ObservableObject {
         }
     }
 
-    private func observe(_ target: SkyDipTarget) async throws -> SkyDipView {
+    func observe(_ target: SkyDipTarget) async throws -> SkyDipView {
         let pointer = CGEvent(source: nil)?.location ?? .zero
         let time = ProcessInfo.processInfo.systemUptime
-        return try await Task.detached(priority: .userInitiated) {
+        let inspection = Task.detached(priority: .userInitiated) {
             try SkyVision.inspect(target, pointer: pointer, time: time)
-        }.value
+        }
+        return try await withTaskCancellationHandler {
+            try await inspection.value
+        } onCancel: { inspection.cancel() }
     }
 
     private func reason(_ start: SkyDipJob, anchor: SkyDipView?, scope: UUID, generation: UInt64,
@@ -491,7 +513,7 @@ final class Desk: ObservableObject {
         }
     }
 
-    private func remote(_ prompt: String, effort: String, target: SkyDipTarget?, scope: UUID) async throws -> String {
+    func remote(_ prompt: String, effort: String, target: SkyDipTarget?, scope: UUID) async throws -> String {
         guard consent, reset > Date(), !account.isEmpty else { throw SkyError("Verify a free account in settings first.") }
         let provider = route.rawValue.lowercased()
         let profileID = account

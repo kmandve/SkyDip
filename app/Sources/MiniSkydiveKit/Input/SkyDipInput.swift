@@ -24,7 +24,12 @@ public struct SkyDipTarget: Equatable, @unchecked Sendable {
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        guard lhs.pid == rhs.pid, lhs.bundleID == rhs.bundleID, lhs.windowTitle == rhs.windowTitle,
+        lhs.windowTitle == rhs.windowTitle && lhs.sameWindow(as: rhs)
+    }
+
+    public func sameWindow(as rhs: Self) -> Bool {
+        let lhs = self
+        guard lhs.pid == rhs.pid, lhs.bundleID == rhs.bundleID,
               lhs.bounds == rhs.bounds else { return false }
         switch (lhs.window, rhs.window) {
         case (nil, nil): return true
