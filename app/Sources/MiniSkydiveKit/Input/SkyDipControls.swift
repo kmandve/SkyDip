@@ -176,8 +176,8 @@ enum SkyDipControls {
 
     /// Use only the supplied process for lookup. A label elsewhere in the
     /// window, even an identical one, cannot become a substitute target.
-    private static func locate(_ point: CGPoint, _ target: SkyDipTarget,
-                               candidate: SkyDipCandidate? = nil) -> AXUIElement? {
+    static func locate(_ point: CGPoint, _ target: SkyDipTarget,
+                        candidate: SkyDipCandidate? = nil) -> AXUIElement? {
         guard allows(target.bundleID), target.bounds.contains(point),
               SkyDipDesktop.target(matching: target.pid) == target else { return nil }
         let app = AXUIElementCreateApplication(target.pid)
@@ -231,12 +231,26 @@ enum SkyDipControls {
 
     static func fill(_ item: SkyDipCandidate, _ text: String, _ target: SkyDipTarget,
                      _ permit: SkyDipPermit) -> SkyDipResult {
+        write(item, text, target, permit, replacing: nil)
+    }
+
+    static func replace(_ snapshot: SkyDipFieldSnapshot, _ text: String, _ target: SkyDipTarget,
+                        _ permit: SkyDipPermit) -> SkyDipResult {
+        guard snapshot.accepts(text, in: target) else { return .unavailable }
+        return write(snapshot.item, text, target, permit, replacing: snapshot)
+    }
+
+    private static func write(_ item: SkyDipCandidate, _ text: String, _ target: SkyDipTarget,
+                              _ permit: SkyDipPermit, replacing snapshot: SkyDipFieldSnapshot?) -> SkyDipResult {
         guard let field = locate(item.point, target, candidate: item) else { return .stale }
         var settable = DarwinBoolean(false)
         guard AXUIElementIsAttributeSettable(field, "AXValue" as CFString, &settable) == .success,
               settable.boolValue, let current = AX.value(field, "AXValue") as? String else { return .unavailable }
+        if let snapshot, !snapshot.matches(field, current) { return .stale }
         if current.utf8.elementsEqual(text.utf8) { return SkyDipResult(.verified, "Field already matches.") }
-        guard current.isEmpty else { return SkyDipResult(.denied, "Choose an empty field. Existing text was kept.") }
+        guard snapshot != nil || current.isEmpty else {
+            return SkyDipResult(.denied, "Use Replace to review a change to an existing field.")
+        }
         // WebKit can accept an AXValue write without applying it to a blurred editor.
         if inWebPage(field, target), AX.value(field, "AXFocused") as? Bool != true {
             guard let fresh = locate(item.point, target, candidate: item), CFEqual(field, fresh) else { return .stale }
@@ -246,8 +260,11 @@ enum SkyDipControls {
             }
             guard focused.verified else { return focused }
         }
+        // Focusing a web input can trigger scripts that replace the element
+        // or change its value. A previous review does not cover those changes.
         guard let fresh = locate(item.point, target, candidate: item), CFEqual(field, fresh),
-              AX.value(field, "AXValue") as? String == "" else { return .stale }
+              let existing = AX.value(fresh, "AXValue") as? String,
+              current.utf8.elementsEqual(existing.utf8) else { return .stale }
         guard AX.set(field, "AXValue", text as CFString, permit: permit) else { return .unconfirmed }
         return SkyDipDesktop.verify(permit, message: "Field text verified.") {
             guard let now = locate(item.point, target, candidate: item), CFEqual(field, now),
@@ -275,7 +292,7 @@ enum SkyDipControls {
         var actions: CFArray?
         guard AXUIElementCopyActionNames(node, &actions) == .success,
               (actions as? [String])?.contains("AXPress") == true else { return .unavailable }
-        let before = Evidence(node, target)
+        let before = Evidence(node, destination: item.destination, target: target)
         guard let fresh = locate(item.point, target, candidate: item), CFEqual(node, fresh) else { return .stale }
         var status = AXError.failure
         guard permit.issue({ status = AXUIElementPerformAction(node, "AXPress" as CFString) }) else { return .stopped }
@@ -287,7 +304,7 @@ enum SkyDipControls {
     static func tap(_ point: CGPoint, _ label: String, _ target: SkyDipTarget,
                     _ permit: SkyDipPermit) -> SkyDipResult {
         guard SkyDipInput.safeLabel(label), let node = locate(point, target) else { return .stale }
-        let before = Evidence(node, target)
+        let before = Evidence(node)
         let screen = CGPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).height - point.y)
         let number = NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)
         guard number > 0 else { return .stale }
@@ -317,50 +334,73 @@ enum SkyDipControls {
             down.postToPid(target.pid)
             up.postToPid(target.pid)
         }) else { return .stopped }
-        return before.verify(node, target, permit, allowFocus: true)
+        return before.verify(node, target, permit)
     }
 
-    /// Never treat a successful AX call, lost focus, or disappeared element
-    /// alone as proof of a press. Poll evidence on the same window/control.
-    private struct Evidence {
-        let document: String?
-        let role: String?
-        let state: [String: AnyHashable]
+    /// Only a change on the activated control or arrival at the exact
+    /// reviewed link can establish success. Focus, window title, disabling
+    /// during loading and a disappeared element are all inconclusive.
+    struct Evidence {
+        private let destination: SkyDipDestination?
+        private let document: String?
+        private let role: String?
+        private let state: [String: AnyHashable]
 
-        init(_ node: AXUIElement, _ target: SkyDipTarget) {
-            document = target.window.flatMap { AX.value($0, "AXDocument") as? String }
-            let a = AX.attributes(node, ["AXRole", "AXTitle", "AXDescription", "AXSelected", "AXExpanded",
-                                         "AXEnabled", "AXFocused"])
-            role = a["AXRole"] as? String
-            var values: [String: AnyHashable] = [:]
-            for name in ["AXTitle", "AXDescription"] {
-                if let text = a[name] as? String, !text.isEmpty { values[name] = text }
+        init(_ node: AXUIElement, destination: SkyDipDestination? = nil, target: SkyDipTarget? = nil) {
+            var attributes = AX.attributes(node, ["AXRole", "AXTitle", "AXDescription", "AXSelected", "AXExpanded"])
+            if let role = attributes["AXRole"] as? String, buttons.contains(role) {
+                attributes["AXValue"] = AX.value(node, "AXValue")
             }
-            for name in ["AXSelected", "AXExpanded", "AXEnabled", "AXFocused"] {
-                values[name] = a[name] as? Bool
+            var document: String?
+            if destination != nil, let window = target?.window {
+                document = AX.value(window, "AXDocument") as? String
+            }
+            self.init(attributes, destination: destination, document: document)
+        }
+
+        init(_ attributes: [String: AnyObject], destination: SkyDipDestination? = nil, document: String? = nil) {
+            self.destination = destination
+            self.document = document
+            role = attributes["AXRole"] as? String
+            var values: [String: AnyHashable] = [:]
+            // A hit test may return a container or the window itself.
+            // Their titles can change independently of the requested click.
+            if let role, buttons.contains(role) || ["AXImage", "AXCanvas", "AXGroup"].contains(role) {
+                for name in ["AXTitle", "AXDescription"] {
+                    if let text = attributes[name] as? String, !text.isEmpty { values[name] = text }
+                }
+            }
+            for name in ["AXSelected", "AXExpanded"] {
+                values[name] = attributes[name] as? Bool
             }
             if let role, buttons.contains(role) {
-                let value = AX.value(node, "AXValue")
-                if let number = value as? NSNumber { values["AXValue"] = number }
-                if let text = value as? String { values["AXValue"] = text }
+                if let number = attributes["AXValue"] as? NSNumber { values["AXValue"] = number }
+                if let text = attributes["AXValue"] as? String { values["AXValue"] = text }
             }
             state = values
         }
 
-        func verify(_ node: AXUIElement, _ target: SkyDipTarget, _ permit: SkyDipPermit,
-                    allowFocus: Bool = false) -> SkyDipResult {
+        func arrived(at current: String?) -> Bool {
+            guard role == "AXLink", let destination, let document, !document.isEmpty, let current,
+                  current != document, let url = URL(string: current) else { return false }
+            return SkyDipDestination(url) == destination
+        }
+
+        func changed(to after: Self) -> Bool {
+            guard role != nil, role == after.role else { return false }
+            return state.contains { key, value in
+                guard let now = after.state[key] else { return false }
+                return now != value
+            }
+        }
+
+        func verify(_ node: AXUIElement, _ target: SkyDipTarget, _ permit: SkyDipPermit) -> SkyDipResult {
             SkyDipDesktop.verify(permit, seconds: 0.65, message: "Control change verified.") {
                 guard let current = SkyDipDesktop.target(matching: target.pid), current.sameWindow(as: target)
                 else { return false }
-                if !current.windowTitle.isEmpty, current.windowTitle != target.windowTitle { return true }
-                guard AX.inWindow(node, target) else { return false }
-                let after = Evidence(node, current)
-                if let document, let now = after.document, !now.isEmpty, document != now { return true }
-                guard role != nil, role == after.role else { return false }
-                return state.contains { key, value in
-                    guard let now = after.state[key], now != value else { return false }
-                    return key != "AXFocused" || (allowFocus && now == AnyHashable(true))
-                }
+                if destination != nil, let window = current.window,
+                   arrived(at: AX.value(window, "AXDocument") as? String) { return true }
+                return AX.inWindow(node, target) && changed(to: Evidence(node))
             }
         }
     }
