@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.3.0</string>
+	<string>0.4.0</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
@@ -38,6 +38,8 @@
 	<string>SkyDip listens to your voice so you can speak naturally and trigger desktop actions.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Transcribe your commands on this Mac with local speech recognition.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>When you load Apple Mail, SkyDip reads inbox headers and the messages you choose on this Mac.</string>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>SkyDip uses Accessibility to click, type, and draw on macOS while stopping immediately when you take over.</string>
 	<key>NSHumanReadableCopyright</key>

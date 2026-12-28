@@ -26,6 +26,7 @@ enum SkyDipApp {
                     } else if CommandLine.arguments.contains("--model-test") {
                         try await SkyDipBench.checkReasoning()
                         try await TaskChecks.run(model: true)
+                        try await MailExcerpt.modelTest()
                     } else {
                         try await selfTest()
                     }
@@ -44,11 +45,13 @@ enum SkyDipApp {
     }
 
     @MainActor static func selfTest() async throws {
+        try AppleMail.selfTest()
         try await Desk.checkSampleIsolation()
         try WorkbookEdits.selfTest()
         try await TaskChecks.run()
         let service = Service()
         defer { service.stop() }
+        try await MailExcerpt.selfTest(service)
         let files: JSONObject = [
             "invoices": "invoice_id,due_date,amount\nA,2026-06-20,55\nB,2026-06-21,40\nC,2026-06-21,60",
             "payments": "invoice_id,amount\nB,40\nA,10", "as_of": "2026-07-01", "month": "2026-06"
@@ -101,6 +104,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         desk.showBar = { [weak self] in self?.openBar() }
         desk.showSettings = { [weak self] in self?.settings(0) }
         desk.showFiles = { [weak self] in self?.settings(2) }
+        desk.showMail = { [weak self] in self?.settings(4) }
         desk.showWorkbook = { [weak self] in self?.settings(3) }
         desk.hideMarks = { [weak self] in
             self?.highlighters.forEach { $0.orderOut(nil) }
@@ -149,7 +153,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "SkyDip")
         let menu = NSMenu()
         for (text, action) in [("Show SkyDip", #selector(openBar)), ("Settings…", #selector(optionsMenu)),
-                               ("Compare invoices…", #selector(filesMenu)), ("Edit workbook…", #selector(bookMenu)), ("Stop", #selector(halt)),
+                               ("Compare invoices…", #selector(filesMenu)), ("Edit workbook…", #selector(bookMenu)), ("Search mail…", #selector(mailMenu)), ("Stop", #selector(halt)),
                                ("Pause or resume", #selector(togglePrivacy)), ("Quit SkyDip", #selector(quit))] {
             let entry = menu.addItem(withTitle: text, action: action, keyEquivalent: "")
             entry.target = self
@@ -259,11 +263,12 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         options?.makeKeyAndOrderFront(nil)
     }
-    func windowWillClose(_ notification: Notification) { openBar() }
+    func windowWillClose(_ notification: Notification) { desk.closeMailbox(); openBar() }
     func hideBar() { desk.mute(); desk.stop(); bar.orderOut(nil) }
     @objc func openBar() { NSApp.unhideWithoutActivation(); bar.orderFrontRegardless() }
     @objc func optionsMenu() { settings(0) }
     @objc func filesMenu() { settings(2) }
+    @objc func mailMenu() { settings(4) }
     @objc func bookMenu() { settings(3) }
     @objc func halt() { desk.mute(); desk.stop() }
     @objc func lock() { desk.privacyPause() }

@@ -57,6 +57,21 @@ def _reconcile(data: dict) -> dict:
         raise Invalid(str(e)[:180]) from None
 
 
+def _mail(data: dict) -> dict:
+    from .mail import parse_message
+    from .workflows import WorkflowError
+
+    if set(data) != {"message"}:
+        raise Invalid("Choose a local email file.")
+    try:
+        raw = base64.b64decode(_text(data, "message", 3 << 20), validate=True)
+        if not 0 < len(raw) <= 2 << 20:
+            raise Invalid("Choose a message up to 2 MiB.")
+        return parse_message(raw)
+    except (ValueError, WorkflowError):
+        raise Invalid("Unable to read this email. Choose a valid .eml file up to 2 MiB.") from None
+
+
 def _workbook(method: str, data: dict) -> dict:
     """Only handle supplied bytes. Never open a client-supplied path."""
     from .sheets import edit_workbook, inspect_workbook
@@ -101,6 +116,8 @@ class Session:
     async def handle(self, method: str, data: dict) -> dict:
         if method == "reconcile":
             return await asyncio.to_thread(_reconcile, data)
+        if method == "mail.inspect":
+            return await asyncio.to_thread(_mail, data)
         if method in ("workbook.inspect", "workbook.preview"):
             return await asyncio.to_thread(_workbook, method, data)
         if method != "reason":

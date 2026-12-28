@@ -22,6 +22,9 @@ final class Desk: ObservableObject {
     let awareness = SkyAwareness()
     @Published var direct = false
     @Published var workbook = WorkbookState()
+    @Published var mailbox = MailWorkspace()
+    var showMail: () -> Void = {}
+    var handOffMailLink: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     @Published var checkpoint: SkyDipProgress?
     @Published var stepsDone = [String]()
     @Published var canContinue = false
@@ -203,6 +206,7 @@ final class Desk: ObservableObject {
         service.stop()
         awareness.reset()
         workbook.cancel()
+        if mailbox.busy { mailbox.busy = false; mailbox.note = "Stopped." }
         clearProgress()
         if preserve, let current = inProgress { previous = current }
         if !preserve { previous = nil }
@@ -224,6 +228,7 @@ final class Desk: ObservableObject {
         answer = ""
         invoices = InvoiceForm()
         workbook = WorkbookState()
+        mailbox = MailWorkspace()
         direct = false
         clearConversation()
         sources = SkyDipSources()
@@ -321,6 +326,12 @@ final class Desk: ObservableObject {
         case .pause: privacyPause(); return
         case .clearMarks: status = "Marks cleared."; return
         default: break
+        }
+        if let filter = SkyDipMail.search(text) {
+            mailbox = MailWorkspace()
+            mailbox.query = filter
+            showMail()
+            return
         }
         if ["edit workbook", "edit spreadsheet", "open workbook", "edit excel"].contains(lower) {
             showWorkbook()
@@ -623,7 +634,7 @@ final class Desk: ObservableObject {
                 try guardCurrent(scope)
                 if marking { mark(current.bounds); return "Marked \(item.label)." }
                 action = try control(current)
-                if direct {
+                if direct || current.role == "AXLink" {
                     return try await perform(action, expected: view.target, scope: scope, generation: generation, pid: pid)
                 }
                 description = "Select \(current.label)"

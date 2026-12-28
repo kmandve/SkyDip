@@ -175,12 +175,13 @@ struct OptionsView: View {
                 general.tabItem { Label("General", systemImage: "slider.horizontal.3") }.tag(0)
                 models.tabItem { Label("Reasoning", systemImage: "brain") }.tag(1)
                 FilesView(desk: desk).tabItem { Label("Compare CSVs", systemImage: "tablecells") }.tag(2)
+                MailboxView(desk: desk).tabItem { Label("Mail", systemImage: "envelope") }.tag(4)
                 WorkbookView(desk: desk).tabItem { Label("Workbook", systemImage: "tablecells.badge.ellipsis") }.tag(3)
             }.disabled(desk.paused)
             HStack {
                 Button("Quit SkyDip") { NSApp.terminate(nil) }
                 Spacer()
-                Button("Back to bar") { NSApp.keyWindow?.orderOut(nil); NSApp.hide(nil); desk.showBar() }
+                Button("Back to bar") { desk.closeMailbox(); NSApp.keyWindow?.orderOut(nil); NSApp.hide(nil); desk.showBar() }
             }
         }.padding(18).frame(width: 556, height: 538)
     }
