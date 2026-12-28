@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 
 /// All calls run on the input queue. Limit each cross-process AX request so
 /// a hung app cannot hold up takeover or indefinitely delay the next request.
-private enum AX {
+enum AX {
     static func attributes(_ element: AXUIElement, _ names: [String]) -> [String: AnyObject] {
         AXUIElementSetMessagingTimeout(element, 0.030)
         var result: CFArray?
@@ -103,8 +103,11 @@ enum SkyDipDesktop {
         let application = AXUIElementCreateApplication(app.processIdentifier)
         let active = AX.attributes(application, ["AXFocusedWindow", "AXFocusedUIElement"])
         guard let window = AX.element(active["AXFocusedWindow"]) else { return nil }
-        if let focused = AX.element(active["AXFocusedUIElement"]),
-           AX.value(focused, "AXSubrole") as? String == "AXSecureTextField" { return nil }
+        if let focused = AX.element(active["AXFocusedUIElement"]) {
+            let attrs = AX.attributes(focused, ["AXSubrole", "AXProtectedContent"])
+            if attrs["AXSubrole"] as? String == "AXSecureTextField" ||
+                attrs["AXProtectedContent"] as? Bool == true { return nil }
+        }
         let details = AX.attributes(window, ["AXTitle", "AXPosition", "AXSize", "AXModal", "AXSheets"])
         var position = CGPoint.zero
         var size = CGSize.zero
@@ -133,6 +136,9 @@ enum SkyDipDesktop {
         case .scroll(let count): return scroll(count, expected, permit)
         case .click(let point, let label): return click(point, label, expected, permit)
         case .draft(let text): return draft(text, expected, permit)
+        case .press(let item): return SkyDipControls.press(item, expected, permit)
+        case .fill(let item, let text): return SkyDipControls.fill(item, text, expected, permit)
+        case .tap(let point, let label): return SkyDipControls.tap(point, label, expected, permit)
         default: return .unavailable
         }
     }
@@ -147,8 +153,8 @@ enum SkyDipDesktop {
 
     /// Poll only target-specific evidence with one deadline. Every wait is
     /// interruptible. The AX checks run off the main thread.
-    private static func verify(_ permit: SkyDipPermit, seconds: TimeInterval = 0.42, message: String,
-                               matches: () -> Bool) -> SkyDipResult {
+    static func verify(_ permit: SkyDipPermit, seconds: TimeInterval = 0.42, message: String,
+                       matches: () -> Bool) -> SkyDipResult {
         let until = ProcessInfo.processInfo.systemUptime + seconds
         var wait: TimeInterval = 0.006
         while permit.active {

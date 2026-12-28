@@ -66,18 +66,18 @@ public final class SkyDipInput: @unchecked Sendable {
     // after its receipts are gone. A full epoch fails closed instead of evicting IDs.
     private var receiptEpoch: UInt64 = 0
     private var receipts: [UUID: SkyDipResult] = [:]
-    private let observe: () -> SkyDipTarget?
+    private let observe: (pid_t?) -> SkyDipTarget?
     private let perform: (SkyDipCommand, SkyDipTarget?, SkyDipPermit) -> SkyDipResult
 
     public init() {
-        self.observe = SkyDipDesktop.target
+        self.observe = SkyDipDesktop.target(matching:)
         self.perform = SkyDipDesktop.perform
     }
 
     /// Isolated fixture path. A supplied observer and executor replace both native hooks.
     public init(observe: @escaping () -> SkyDipTarget?,
                 perform: @escaping (SkyDipCommand, SkyDipTarget?, @escaping () -> Bool) -> SkyDipResult) {
-        self.observe = observe
+        self.observe = { _ in observe() }
         self.perform = { command, target, permit in
             perform(command, target, { permit.active })
         }
@@ -111,7 +111,7 @@ public final class SkyDipInput: @unchecked Sendable {
         let revision = generation
         return await withCheckedContinuation { continuation in
             queue.async {
-                let target = self.generation == revision ? self.observe() : nil
+                let target = self.generation == revision ? self.observe(nil) : nil
                 continuation.resume(returning: self.generation == revision ? target : nil)
             }
         }
@@ -163,6 +163,15 @@ public final class SkyDipInput: @unchecked Sendable {
             guard query.isEmpty || (query.count <= 160 && SkyDipCommand.validDraft(query)) else { return .unavailable }
         case .click(let point, let label):
             guard target?.bounds.contains(point) == true, Self.safeLabel(label) else { return .unavailable }
+        case .tap(let point, let label):
+            guard let target, target.pid > 0, point.x.isFinite, point.y.isFinite,
+                  target.bounds.contains(point), Self.safeLabel(label) else { return .unavailable }
+        case .press(let item):
+            guard SkyDipControls.accepts(item, in: target, roles: SkyDipControls.buttons) else { return .unavailable }
+        case .fill(let item, let text):
+            guard SkyDipControls.accepts(item, in: target, roles: SkyDipControls.fields),
+                  SkyDipCommand.validDraft(text), !text.trimmingCharacters(in: .whitespaces).isEmpty
+            else { return .unavailable }
         case .scroll(let count):
             guard count != 0, (-5...5).contains(count) else { return .unavailable }
         case .nextTab, .previousTab, .newTab: break
@@ -180,7 +189,7 @@ public final class SkyDipInput: @unchecked Sendable {
         for step in 0..<repeats {
             guard permit.active else { return .stopped }
             if let target {
-                guard Self.allowedApp(target.bundleID, for: action), observe() == target else {
+                guard Self.allowedApp(target.bundleID, for: action), observe(target.pid) == target else {
                     return step > 0 ? .unconfirmed : .stale
                 }
             } else {
@@ -202,6 +211,7 @@ public final class SkyDipInput: @unchecked Sendable {
         case .openApp, .calculate: return true
         case .newTab, .find: return browser
         case .nextTab, .previousTab: return browser || bundle == "com.apple.finder"
+        case .press, .fill, .tap: return SkyDipControls.allows(bundle)
         case .draft:
             // Only apps with a plain, local document editor. In particular,
             // editable browser controls can include URL bars or JS consoles.
@@ -212,21 +222,6 @@ public final class SkyDipInput: @unchecked Sendable {
                  "com.microsoft.Word", "com.apple.iWork.Keynote"].contains(bundle)
         default: return false
         }
-    }
-
-    /// Reject even a valid model candidate when it looks consequential.
-    /// This profile has no general-purpose button or URL execution path.
-    static func safeLabel(_ label: String) -> Bool {
-        let normalized = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty, normalized.count <= 160, !label.contains("://") else { return false }
-        let tokens = normalized.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-                                        locale: Locale(identifier: "en_US_POSIX"))
-            .lowercased().split(whereSeparator: { !$0.isLetter })
-        let blocked: Set<Substring> = ["delete", "remove", "send", "publish", "post", "buy", "pay",
-            "purchase", "subscribe", "account", "password", "login", "security", "transfer", "order",
-            "confirm", "authorize", "allow", "install", "run", "terminal", "console", "submit", "approve",
-            "share", "checkout", "erase", "trash", "discard", "execute", "script", "download"]
-        return !tokens.contains(where: blocked.contains)
     }
 }
 

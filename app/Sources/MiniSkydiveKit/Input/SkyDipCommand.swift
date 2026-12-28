@@ -12,6 +12,10 @@ public enum SkyDipCommand: Equatable, Sendable {
     case calculate(Int, Int) // bounded integer multiplication
     case click(CGPoint, String) // global Quartz point and exact accessible label
     case draft(String)
+    // Desk authorizes these separately. None are reachable from the text grammar.
+    case press(SkyDipCandidate)
+    case fill(SkyDipCandidate, String)
+    case tap(CGPoint, String)
     case blocked(String)
 
     static let browsers: Set<String> = [
