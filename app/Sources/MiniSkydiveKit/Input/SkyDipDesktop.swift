@@ -153,6 +153,7 @@ enum SkyDipDesktop {
         case .replace(let snapshot, let text): return SkyDipControls.replace(snapshot, text, expected, permit)
         case .gesture(let gesture): return gesture.perform(expected, permit)
         case .tap(let point, let label): return SkyDipControls.tap(point, label, expected, permit)
+        case .reviewed(let binding): return binding.press(expected, permit: permit)
         default: return .unavailable
         }
     }

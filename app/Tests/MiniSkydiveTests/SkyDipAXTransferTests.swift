@@ -9,12 +9,13 @@ import ApplicationServices
 final class TransferFixture: NSObject, NSApplicationDelegate {
     private let field = NSTextField(frame: NSRect(x: 16, y: 24, width: 336, height: 26))
     private var window: NSWindow!
+    private var sibling: NSWindow?
     private var monitor: Any?
 
     static func main() {
         let app = NSApplication.shared
         let delegate = TransferFixture()
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.regular)
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
@@ -54,6 +55,21 @@ final class TransferFixture: NSObject, NSApplicationDelegate {
             guard args.count == 5, NSApp.isActive, window.isKeyWindow,
                   let pid = pid_t(args[3]), let app = NSRunningApplication(processIdentifier: pid),
                   app.bundleIdentifier == args[4], app.activate(options: []) else { exit(6) }
+        case 3:
+            guard NSApp.isActive && window.isKeyWindow else { exit(11) }
+            let second = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 350, height: 80),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            second.title = "Other " + window.title
+            second.tabbingMode = .disallowed
+            second.setFrameOrigin(CGPoint(x: window.frame.minX + 64, y: window.frame.minY + 110))
+            sibling = second
+            second.order(.below, relativeTo: window.windowNumber)
+        case 4:
+            guard NSApp.isActive && sibling?.isKeyWindow == true else { exit(12) }
+        case 5:
+            guard NSApp.isActive && window.isKeyWindow else { exit(13) }
+            sibling?.orderOut(nil)
+            sibling = nil
         default: exit(7)
         }
         FileHandle.standardOutput.write(Data(field.stringValue.utf8))
@@ -101,7 +117,7 @@ struct SkyDipAXTransferTests {
             let executable = bin.appendingPathComponent("TransferFixture")
             try FileManager.default.copyItem(at: binary, to: executable)
             let info: [String: Any] = ["CFBundleIdentifier": id, "CFBundleExecutable": "TransferFixture",
-                                       "CFBundlePackageType": "APPL", "LSUIElement": true]
+                                       "CFBundlePackageType": "APPL", "LSUIElement": false]
             try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
                 .write(to: contents.appendingPathComponent("Info.plist"))
             process.executableURL = executable
@@ -176,6 +192,27 @@ struct SkyDipAXTransferTests {
         try #require(destination.check(destination.value))
         let start = try await source.launch(peer: destination)
         try #require(source.check(source.value) && start.pid != end.pid)
+
+        if ProcessInfo.processInfo.environment["SKYDIP_WINDOW_TEST"] == "1" {
+            try #require(source.check(source.value, command: 3))
+            let native = SkyDipInput(scopedPID: start.pid)
+            let initial = ContinuousClock.now
+            let windows = await native.windows(generation: native.generation)
+            try #require(windows.count == 2 && windows.allSatisfy { $0.target.pid == start.pid })
+            let other = try #require(windows.first { $0.target.windowTitle == "Other " + start.windowTitle })
+            let toSecond = await native.execute(.raiseWindow(other.target), target: start, generation: native.generation)
+            try #require(toSecond.verified && source.check(source.value, command: 4), "\(toSecond.message)")
+            let split = ContinuousClock.now
+            let back = await native.execute(.raiseWindow(start), target: other.target, generation: native.generation)
+            try #require(back.verified && source.check(source.value, command: 5), "\(back.message)")
+            try #require(source.current() == start)
+            let cross = SkyDipInput()
+            let moved = await cross.execute(.raiseWindow(end), target: start, generation: cross.generation)
+            try #require(moved.verified && destination.current() == end)
+            let returned = await cross.execute(.raiseWindow(start), target: end, generation: cross.generation)
+            try #require(returned.verified && source.current() == start)
+            print("windows native verified 4/4, enumerate+raise+readback \(initial.duration(to: split)), total \(initial.duration(to: .now))")
+        }
 
         func observe() -> SkyDipTarget? {
             guard permit.active else { return nil }

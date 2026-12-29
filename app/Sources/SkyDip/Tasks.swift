@@ -66,6 +66,17 @@ extension Desk {
         try guardCurrent(scope)
         let detail: String
         var alwaysReview = false
+        var impact: SkyDipImpact?
+        // Protect generic controls used on the way to a sensitive outcome
+        // too. A harmless-looking “OK” or a raw coordinate is not evidence
+        // that a purchase or deletion is safe to perform autonomously.
+        let requested = SkyDipImpact.classify(caption)
+        func contextual(_ label: String) -> SkyDipImpact? {
+            if let requested, requested != .change { return requested }
+            if ["ok", "yes", "proceed", "do it", "i agree", "allow once", "continue anyway", "agree", "done"]
+                .contains(label.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)) { return .change }
+            return nil
+        }
         switch command {
         case .web(let request):
             alwaysReview = true
@@ -76,6 +87,7 @@ extension Desk {
             detail = "Insert the following text without pressing Return.\n\n\(value)"
         case .quitApp:
             alwaysReview = true
+            impact = .change
             detail = "Quit the whole app, including any other windows. You’ll handle any save prompts."
         case .closeWindow:
             detail = "Close this window, including its tabs."
@@ -88,35 +100,43 @@ extension Desk {
             }
         case .gesture(let gesture):
             alwaysReview = true
+            if case .drag = gesture { impact = requested ?? .change }
+            if case .doubleClick = gesture { impact = requested ?? .change }
             detail = gesture.detail
         case .replace(let field, let value):
             alwaysReview = true
             detail = "Replace “\(field.item.label)”\n\nCurrent text\n\(field.value.isEmpty ? "Empty field" : field.value)\n\nNew text\n\(value)"
         case .press(let item):
             guard SkyDipInput.safeLabel(item.label) else { throw SkyDipBlock.unauthorized }
+            impact = contextual(item.label)
             if item.role == "AXLink" {
                 guard let host = item.linkHost else { throw SkyDipBlock.unauthorized }
                 detail = "Open “\(item.label)”\nDestination host: \(host)"
             } else { detail = "Press “\(item.label)”" }
         case .tap(let point, let label):
             guard target.bounds.contains(point), SkyDipInput.safeLabel(label) else { throw SkyDipBlock.unauthorized }
+            impact = contextual(label)
+            if suggested && impact == nil { alwaysReview = true }
             detail = "Click “\(label)” at \(Int(point.x - target.bounds.minX)), \(Int(point.y - target.bounds.minY))"
         case .focus(let item):
             detail = "Focus the field “\(item.label)”."
         case .fill(let item, let value):
             guard SkyDipInput.safeLabel(item.label) else { throw SkyDipBlock.unauthorized }
             detail = "Fill the empty field “\(item.label)” with\n\(value)"
-        case .click(_, let label) where suggested: detail = "Select “\(label)”"
+        case .click(_, let label):
+            impact = contextual(label)
+            if impact == nil && !suggested { return command }
+            detail = "Select “\(label)”"
         case .scroll(let n) where suggested: detail = n > 0 ? "Scroll down" : "Scroll up"
         case .nextTab where suggested: detail = "Next tab"
         case .previousTab where suggested: detail = "Previous tab"
         default: return command
         }
-        if direct && !alwaysReview { return command }
+        if direct && !alwaysReview && impact == nil { return command }
         let writing = WritingReview(command, in: target)
         let request = Review(title: writing?.title ?? "Review this step",
                              details: "\(target.bundleID)\n\(target.windowTitle)\n\n\(detail)",
-                             accept: writing?.verb ?? "Apply once", writing: writing)
+                             accept: writing?.verb ?? "Apply once", writing: writing, impact: impact)
         guard let accepted = await reviewed(request), accepted.id == request.id else { throw CancellationError() }
         try guardCurrent(scope)
         if let edit = accepted.writing { return try command.edited(to: edit.value) }

@@ -16,6 +16,7 @@ struct Review: Identifiable {
     var crop: Data? = nil
     var note: String? = nil
     var writing: WritingReview? = nil
+    var impact: SkyDipImpact? = nil
     var canAccept: Bool { writing?.valid ?? true }
 }
 
@@ -405,6 +406,19 @@ final class Desk: ObservableObject {
     }
 
     func resolve(_ accepted: Bool) {
+        guard !accepted || review?.impact == nil else { return }
+        finishReview(accepted)
+    }
+
+    func clickToConfirm(id: UUID, event: NSEvent?) {
+        guard let review, review.id == id, review.impact != nil, !paused,
+              let event, event.type == .leftMouseUp, event.clickCount == 1, let cg = event.cgEvent,
+              cg.getIntegerValueField(.eventSourceUserData) != MiniSkydiveConstants.syntheticEventTag,
+              cg.getIntegerValueField(.eventSourceUnixProcessID) == 0 else { return }
+        finishReview(true)
+    }
+
+    private func finishReview(_ accepted: Bool) {
         if accepted && review?.canAccept != true { return }
         let pending = approval
         let result = accepted ? review : nil
@@ -576,6 +590,8 @@ final class Desk: ObservableObject {
                                                 generation: generation, pid: pid)
                 } else if case .blocked(let why) = simple, old == nil {
                     throw SkyError(why)
+                } else if old == nil, simple == nil, let request = GuardedRequest.parse(text) {
+                    msg = try await self.reviewEffect(request, scope: id, generation: generation, pid: pid)
                 } else if let choices, let index = SkyDipNumbers.index(text) {
                     let expected = choices.view.target
                     guard drive, expected.pid == pid, await input.target() == expected,

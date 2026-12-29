@@ -9,6 +9,7 @@ public enum SkyDipCommand: Equatable, Sendable {
     case selectTab(SkyDipTabChoice)
     case windows(SkyDipWindowChoice)
     case raiseWindow(SkyDipTarget)
+    case reviewed(SkyDipReviewedControl)
     case web(SkyDipWebRequest)
     case browserBack, browserForward
     case closeTab, closeWindow(String?), quitApp(String)

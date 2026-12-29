@@ -304,8 +304,10 @@ struct Companion: View {
 
     private func approval(_ review: Review) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(review.title, systemImage: review.note == nil ? "hand.raised" : "lock.shield")
+            Label(review.title, systemImage: review.impact != nil ? "exclamationmark.triangle.fill" :
+                  (review.note == nil ? "hand.raised" : "lock.shield"))
                 .font(.headline)
+                .foregroundStyle(review.impact == nil ? Color.primary : MSDesign.amber)
             if let note = review.note { Text(note).font(.callout).fixedSize(horizontal: false, vertical: true) }
             if let writing = review.writing {
                 WritingEditor(desk: desk, id: review.id, writing: writing)
@@ -328,14 +330,22 @@ struct Companion: View {
             HStack {
                 Button("Cancel") { desk.stop("Cancelled.") }
                 Spacer()
-                Button(review.accept) {
-                    guard desk.review?.id == review.id, let event = NSApp.currentEvent,
-                          [.leftMouseUp, .keyDown].contains(event.type),
-                          event.cgEvent?.getIntegerValueField(.eventSourceUserData) != MiniSkydiveConstants.syntheticEventTag
-                    else { return }
-                    desk.resolve(true)
-                }.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: [.command])
-                    .disabled(!review.canAccept)
+                if let impact = review.impact {
+                    Button(review.accept) {
+                        desk.clickToConfirm(id: review.id, event: NSApp.currentEvent)
+                    }.buttonStyle(.borderedProminent)
+                        .tint(impact == .destructive ? Color.red : MSDesign.indigo)
+                        .help("Click once to confirm. Voice and keyboard shortcuts cannot approve this.")
+                } else {
+                    Button(review.accept) {
+                        guard desk.review?.id == review.id, let event = NSApp.currentEvent,
+                              [.leftMouseUp, .keyDown].contains(event.type),
+                              event.cgEvent?.getIntegerValueField(.eventSourceUserData) != MiniSkydiveConstants.syntheticEventTag
+                        else { return }
+                        desk.resolve(true)
+                    }.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: [.command])
+                        .disabled(!review.canAccept)
+                }
             }
         }
     }

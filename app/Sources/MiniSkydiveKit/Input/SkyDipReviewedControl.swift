@@ -1,0 +1,119 @@
+import AppKit
+import ApplicationServices
+
+/// A local AX action that cannot be decoded from a provider reply. The binding
+/// expires, includes the exact live node and is consumed even on AX timeout.
+public final class SkyDipReviewedControl: @unchecked Sendable, Equatable, CustomStringConvertible {
+    public static func == (lhs: SkyDipReviewedControl, rhs: SkyDipReviewedControl) -> Bool { lhs === rhs }
+    public var description: String { "Reviewed control" }
+
+    let target: SkyDipTarget
+    let generation: UInt64
+    let choice: SkyDipCandidate?
+    let node: AXUIElement
+    let fingerprint: [String]
+    private let expiry: TimeInterval
+    private weak var owner: SkyDipInput?
+    private var spent = false // mutation only on the owner's serial input queue
+
+    fileprivate init(_ owner: SkyDipInput, target: SkyDipTarget, generation: UInt64,
+                     choice: SkyDipCandidate?, node: AXUIElement, fingerprint: [String]) {
+        self.owner = owner
+        self.target = target
+        self.generation = generation
+        self.choice = choice
+        self.node = node
+        self.fingerprint = fingerprint
+        expiry = ProcessInfo.processInfo.systemUptime + 45
+    }
+
+    func matches(_ target: SkyDipTarget?, _ permit: SkyDipPermit) -> Bool {
+        owner === permit.owner && !spent && self.target == target && generation == permit.generation &&
+            ProcessInfo.processInfo.systemUptime < expiry
+    }
+
+    func press(_ target: SkyDipTarget, permit: SkyDipPermit) -> SkyDipResult {
+        guard matches(target, permit), let bound = Self.locate(choice, in: target),
+              CFEqual(bound.0, node), bound.1 == fingerprint,
+              SkyDipDesktop.target(matching: target.pid) == target, matches(target, permit) else { return .stale }
+        spent = true
+        var status = AXError.failure
+        AXUIElementSetMessagingTimeout(node, 0.05)
+        guard permit.issue({ status = AXUIElementPerformAction(node, kAXPressAction as CFString) }) else { return .stopped }
+        // A disappearing control does not prove a transaction succeeded. The
+        // app may also open its own confirmation sheet. Never retry this press.
+        if status == .success {
+            return .init(.unknown, "Pressed once. Check the app for its confirmation or result.")
+        }
+        return .unconfirmed
+    }
+
+    fileprivate static func locate(_ choice: SkyDipCandidate?, in target: SkyDipTarget) -> (AXUIElement, [String])? {
+        guard SkyDipControls.allows(target.bundleID), target.window != nil,
+              SkyDipDesktop.target(matching: target.pid) == target else { return nil }
+        guard let choice else { return trashItem(target) }
+        guard choice.role == "AXButton", SkyDipImpact.classify(choice.label) != nil,
+              SkyDipImpact.reviewable(choice.label), target.bounds.contains(choice.bounds),
+              let hit = AX.hit(choice.point, target) else { return nil }
+        var node = hit
+        for _ in 0..<8 {
+            guard AX.inWindow(node, target) else { return nil }
+            let keys = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXHelp", "AXIdentifier", "AXDOMIdentifier"]
+            let data = AX.attributes(node, keys + ["AXEnabled", "AXHidden", "AXProtectedContent", "AXParent",
+                                                   "AXPosition", "AXSize", "AXURL"])
+            guard data["AXHidden"] as? Bool != true, data["AXProtectedContent"] as? Bool != true,
+                  let role = data["AXRole"] as? String else { return nil }
+            if ["AXStaticText", "AXImage", "AXGroup"].contains(role), let parent = AX.element(data["AXParent"]) {
+                node = parent
+                continue
+            }
+            let info = keys.map { data[$0] as? String ?? "" }
+            var p = CGPoint.zero, size = CGSize.zero
+            guard role == choice.role, data["AXEnabled"] as? Bool == true,
+                  data["AXURL"] as? URL == nil, data["AXURL"] as? String == nil,
+                  info.allSatisfy({ $0.isEmpty || SkyDipImpact.reviewable($0) }),
+                  [info[2], info[3]].contains(where: { $0.utf8.elementsEqual(choice.label.utf8) }),
+                  AX.read(data["AXPosition"], type: .cgPoint, into: &p),
+                  AX.read(data["AXSize"], type: .cgSize, into: &size),
+                  CGRect(origin: p, size: size) == choice.bounds else { return nil }
+            return (node, info)
+        }
+        return nil
+    }
+
+    /// Finder owns the destructive operation. No shell command, guessed
+    /// keyboard shortcut, private Trash path or simulated final dialog click.
+    private static func trashItem(_ target: SkyDipTarget) -> (AXUIElement, [String])? {
+        guard target.bundleID == "com.apple.finder",
+              let bar = AX.element(AX.value(AXUIElementCreateApplication(target.pid), "AXMenuBar")) else { return nil }
+        func children(_ element: AXUIElement) -> [AXUIElement] {
+            ((AX.value(element, "AXChildren") as? [AnyObject]) ?? []).prefix(80).compactMap { AX.element($0) }
+        }
+        guard let finderMenu = children(bar).first(where: { AX.value($0, "AXTitle") as? String == "Finder" }),
+              let menu = children(finderMenu).first, AX.value(menu, "AXRole") as? String == "AXMenu" else { return nil }
+        let matches = children(menu).compactMap { item -> (AXUIElement, [String])? in
+            let attrs = AX.attributes(item, ["AXRole", "AXTitle", "AXEnabled", "AXHidden"])
+            guard attrs["AXRole"] as? String == "AXMenuItem", attrs["AXEnabled"] as? Bool == true,
+                  attrs["AXHidden"] as? Bool != true, let title = attrs["AXTitle"] as? String,
+                  ["Empty Trash…", "Empty Trash...", "Empty Bin…", "Empty Bin..."].contains(title) else { return nil }
+            return (item, [title])
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+}
+
+extension SkyDipInput {
+    package func reviewedControl(_ candidate: SkyDipCandidate?, target: SkyDipTarget,
+                                 generation: UInt64) async -> SkyDipReviewedControl? {
+        guard !Task.isCancelled, target.window != nil else { return nil }
+        return await withCheckedContinuation { reply in
+            queue.async {
+                guard generation == self.generation, self.observe(target.pid) == target,
+                      let pair = SkyDipReviewedControl.locate(candidate, in: target),
+                      generation == self.generation else { return reply.resume(returning: nil) }
+                reply.resume(returning: SkyDipReviewedControl(self, target: target, generation: generation,
+                                                           choice: candidate, node: pair.0, fingerprint: pair.1))
+            }
+        }
+    }
+}
