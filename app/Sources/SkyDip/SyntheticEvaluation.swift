@@ -5,7 +5,7 @@ import MiniSkydiveKit
 /// supplies observations and accepts input. No native permissions required.
 @MainActor
 struct SyntheticEvaluation {
-    private struct Page {
+    struct Page {
         let text: [String]
         let controls: [SkyDipCandidate]
         init(_ text: [String], _ controls: [SkyDipCandidate] = []) {
@@ -14,7 +14,7 @@ struct SyntheticEvaluation {
         }
     }
 
-    private struct Scenario {
+    struct Scenario {
         let key: String
         let request: SkyDipStep
         let pages: [Page]
@@ -30,7 +30,9 @@ struct SyntheticEvaluation {
             case .goal(let raw), .consult(let raw): text = SkyDipIntent.canonical(raw)
             default: throw SkyDipBlock.invalid
             }
-            guard SkyDipCommand.parse(text) == nil, SkyDipWorkflow.parse(text) == nil,
+            // Desk routes compound "find" goals before the native Find shortcut.
+            guard SkyDipCommand.parse(text) == nil || SkyDipIntent.complexSearch(text.lowercased()),
+                  SkyDipWorkflow.parse(text) == nil,
                   SkyDipMail.search(text) == nil else { throw SkyDipBlock.invalid }
             let routed = try SkyDipIntent.plan(text)
             switch request {
@@ -266,7 +268,7 @@ struct SyntheticEvaluation {
         }
     }
 
-    private func evaluate(_ task: Scenario, access: CloudAccess?, service: Service) async throws -> Bool {
+    func evaluate(_ task: Scenario, access: CloudAccess?, service: Service) async throws -> Bool {
         let target = SkyDipTarget(pid: 99, bundleID: "com.apple.Safari", windowTitle: "Demo",
                                   bounds: CGRect(x: 0, y: 0, width: 640, height: 450))
         let surface = Surface(task)
