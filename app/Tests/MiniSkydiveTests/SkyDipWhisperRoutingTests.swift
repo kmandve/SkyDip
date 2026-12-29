@@ -80,6 +80,49 @@ import Testing
         }
     }
 
+    @Test func anIndependentReadingCanResolveOnlyReversibleNavigation() {
+        let pair = SkyDipSpeechChoice(apple: "Next app", second: "Next tab.", engine: .qwen)
+        #expect(WhisperRouting(pair) == .repeatRequest)
+        #expect(pair.needsNavigationVote)
+        #expect(WhisperRouting(pair.voting("Next tab")) == .route("Next tab."))
+        #expect(WhisperRouting(pair.voting("Next app.")) == .route("Next app"))
+        #expect(WhisperRouting(pair.voting("Previous tab")) == .repeatRequest)
+        #expect(WhisperRouting(pair.voting("Don't switch tab")) == .repeatRequest)
+        for (a, b) in [("Next time", "Next tab"), ("New tab", "Next tab"),
+                       ("Click A", "Click B"), ("Close Notes", "Close Music"),
+                       ("Next window", "Previous tab"), ("type next app", "next tab")] {
+            let dispute = SkyDipSpeechChoice(apple: a, second: b, engine: .qwen)
+            #expect(!dispute.needsNavigationVote)
+            #expect(WhisperRouting(dispute.voting(b)) == .repeatRequest)
+        }
+    }
+
+    @Test func quietSpeechKeepsTheWholeCommandWhenOnlyTheOpeningVerbWasClipped() {
+        for (partial, full) in [("Back to the previous window", "Switch back to the previous window."),
+                                ("Witch to the last window", "Switch to the last window"),
+                                ("Roll down a little", "Scroll down a little"),
+                                ("Go to the previous", "Go to the previous tab")] {
+            #expect(route(partial, full) == .route(full))
+        }
+        for bad in ["Don't go to the previous tab", "click the previous tab", "close the previous tab",
+                    "not to the previous tab", "how to the previous tab", "wait to the previous tab"] {
+            #expect(route(bad, "Go to the previous tab") == .repeatRequest)
+        }
+        #expect(route("Find the most recent train", "Find the most recent train.") ==
+                .route("Find the most recent train"))
+    }
+
+    @Test func informationSearchDoesNotOpenFindForComparisons() {
+        for goal in ["Find the lowest total including tax", "Find the highest rating",
+                     "Find the earliest train", "Find the fastest flight"] {
+            #expect(SkyDipIntent.complexSearch(goal.lowercased()))
+            let steps = try? SkyDipIntent.plan(goal)
+            #expect(steps == [.goal(goal)])
+        }
+        #expect(!SkyDipIntent.complexSearch("find lowest common denominator"))
+        #expect(!SkyDipIntent.complexSearch("find the word highest"))
+    }
+
     @Test func spokenMagnitudeAndDirectionStayBounded() {
         #expect(SkyDipCommand.parse("scroll up a little") == .scroll(-1))
         #expect(SkyDipCommand.parse("scroll a bit down") == .scroll(1))

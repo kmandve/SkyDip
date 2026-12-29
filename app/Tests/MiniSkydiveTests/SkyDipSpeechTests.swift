@@ -121,8 +121,8 @@ struct SkyDipSpeechTests {
             start(ptt: ptt)
         }
 
-        func start(ptt: Bool = false) {
-            speech.beginReplay(pushToTalk: ptt) { [weak self] report in
+        func start(ptt: Bool = false, engine: SkyDipSecondPass? = nil) {
+            speech.beginReplay(pushToTalk: ptt, engine: engine) { [weak self] report in
                 let decoder = Decoder(report)
                 self?.decoders.append(decoder)
                 return decoder
@@ -198,6 +198,32 @@ struct SkyDipSpeechTests {
         #expect(!SkyDipSpeechChoice(apple: "Open Chrome?", parakeet: "Open Chrome").agree)
         #expect(!SkyDipSpeechChoice(apple: "Type This", parakeet: "type this").agree)
         #expect(!SkyDipSpeechChoice(apple: "Next tab", parakeet: nil).agree)
+    }
+
+    @Test func quietTieBreakUsesCapturedAudioOnlyOnceAndIgnoresLateResults() throws {
+        for cancel in [false, true] {
+            let r = Replay(ptt: true), quiet = Verifier(), alternate = Verifier()
+            r.speech.checker = quiet
+            r.speech.navigationChecker = alternate
+            r.speech.compareHeld = true
+            var comparisons = [SkyDipSpeechChoice]()
+            r.speech.onComparison = { comparisons.append($0) }
+            r.start(ptt: true, engine: .qwen)
+            r.feed(ms: 400, amplitude: 1640)
+            let decoder = try #require(r.decoders.last)
+            r.speech.finish()
+            decoder.report(.finished("Next app"))
+            let second = try #require(quiet.requests.last)
+            second.1("Next tab.")
+            #expect(comparisons.isEmpty && alternate.requests.count == 1 && alternate.pcm == quiet.pcm)
+            let decide = try #require(alternate.requests.first)
+            if cancel { r.speech.stop() }
+            decide.1("Next tab")
+            decide.1("Next app")
+            #expect(comparisons.count == (cancel ? 0 : 1))
+            if !cancel { #expect(comparisons.first?.navigationWinner == "Next tab.") }
+            #expect(r.finals.isEmpty)
+        }
     }
 
     @Test func coldWhisperGetsStartupTimeWithoutHoldingOrdinarySpeech() {

@@ -106,6 +106,12 @@ extension SkyDipIntent {
     public static func complexSearch(_ text: String) -> Bool {
         guard text.hasPrefix("find ") || text.hasPrefix("find me ") else { return false }
         if SkyDipNavigation.parse(text, validate: false) != nil { return true }
+        if text.hasPrefix("find the ") {
+            let topic = text.dropFirst("find the ".count)
+            if ["highest ", "lowest ", "shortest ", "longest ", "nearest ", "fastest ",
+                "slowest ", "earliest ", "last available ", "best ", "largest ", "smallest ",
+                "oldest ", "most recent "].contains(where: topic.hasPrefix) { return true }
+        }
         if ["find me ", "find my ", "find our ", "find a ", "find an "].contains(where: text.hasPrefix) { return true }
         return [" and ", " email ", " message ", " newest ", " latest ", " most ", " cheapest ", " least ",
                 " among ", " first available ", " all ", " from "].contains(where: text.contains)

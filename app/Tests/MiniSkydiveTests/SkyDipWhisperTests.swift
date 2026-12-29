@@ -109,6 +109,10 @@ struct SkyDipWhisperTests {
         if compareThree { try #require(third != nil && pack.engine == .qwen) }
         defer { third?.retire(immediate: true) }
         let speech = SkyDipSpeech()
+        if personal, !compareThree, pack.engine == .qwen {
+            speech.navigationChecker = try SkyDipVoiceMatrix.voicePack()
+        }
+        defer { speech.unloadVoicePack() }
         speech.boostQuietSpeech = true
         speech.compareHeld = true
         var totals = [Int](repeating: 0, count: 2), exact = totals, absent = totals

@@ -22,6 +22,10 @@ enum WhisperRouting: Equatable {
         }
         let first = AppNickname.canonical(a, in: nicknames)
         let second = AppNickname.canonical(b, in: nicknames)
+        if let winner = pair.navigationWinner {
+            self = .route(winner)
+            return
+        }
         let lhs = SkyDipCommand.parse(first), rhs = SkyDipCommand.parse(second)
         // Never normalize quoted, literal or structured payloads. The writing
         // review keeps the original character sequence visible and editable.
@@ -45,6 +49,10 @@ enum WhisperRouting: Equatable {
         // Use that preference only inside a closed, reversible grammar.
         // Never change an arbitrary name, region, amount or literal payload.
         if pair.engine == .qwen {
+            if Self.sameSpokenGoal(first, second) {
+                self = .route(b)
+                return
+            }
             if Self.navigation(second, completes: first, as: rhs) {
                 self = .route(b)
                 return
@@ -70,13 +78,34 @@ enum WhisperRouting: Equatable {
             self = .route(a)
         } else if case .openApp(let id) = rhs, SkyDipApplications.resolve(first) == id {
             self = .route(b)
-        } else if let fixed = SkyDipSpeech.suggestedTab(for: first),
+        } else if !first.lowercased().hasSuffix(" time"),
+                  let fixed = SkyDipSpeech.suggestedTab(for: first),
                   Self.singleTab(rhs, matching: fixed) {
             self = .route(b)
-        } else if let fixed = SkyDipSpeech.suggestedTab(for: second),
+        } else if !second.lowercased().hasSuffix(" time"),
+                  let fixed = SkyDipSpeech.suggestedTab(for: second),
                   Self.singleTab(lhs, matching: fixed) {
             self = .route(a)
         } else { self = .repeatRequest }
+    }
+
+    /// Ignore speech punctuation between words, or an unstressed article
+    /// inside a spoken instruction. Never drop content words, amounts,
+    /// qualifiers, ordinals, or elements of a literal label.
+    private static func sameSpokenGoal(_ first: String, _ second: String) -> Bool {
+        func tokens(_ text: String) -> [Substring]? {
+            let plain = text.lowercased().replacingOccurrences(of: ", ", with: " ")
+            guard plain.count <= 180, plain.allSatisfy({ $0.isLetter || $0 == " " }) else { return nil }
+            let parts = plain.split(separator: " ")
+            guard parts.count >= 4, let verb = parts.first,
+                  ["find", "compare", "summarize", "read", "explain", "show", "locate", "describe", "highlight"].contains(verb),
+                  Set(parts).isDisjoint(with: ["if", "or", "unless", "then", "and", "actually", "not", "no", "never",
+                                               "instead", "dont", "click", "press", "open", "select", "save", "delete"])
+            else { return nil }
+            return parts.filter { $0 != "the" }
+        }
+        guard let a = tokens(first), let b = tokens(second) else { return false }
+        return a == b && a.count >= 3
     }
 
     /// Recognize disagreement about a clipped function word, not about
@@ -90,11 +119,16 @@ enum WhisperRouting: Equatable {
         case .nextTab, .previousTab, .windows(.recent):
             guard let end = whole.last, ["tab", "window"].contains(end),
                   whole.dropLast().last.map({ ["previous", "next", "last"].contains($0) }) == true else { return false }
+            if whole.count >= 4, whole.first == "switch",
+               whole.dropFirst().elementsEqual(part) ||
+                (whole.dropFirst().elementsEqual(part.dropFirst()) && part.first == "witch") { return true }
             return whole.dropLast().elementsEqual(part) ||
                 (whole.dropLast().elementsEqual(part.dropLast()) && part.last == end + "s")
         case .scroll(let n) where abs(n) == 1:
             guard whole.first == "scroll", whole.count >= 2 else { return false }
             if whole.dropFirst().elementsEqual(part) { return true }
+            if whole.count >= 3, part.first == "roll",
+               whole.dropFirst().elementsEqual(part.dropFirst()) { return true }
             guard whole.dropLast().elementsEqual(part.dropLast()), let suffix = part.last else { return false }
             // An unrecognized variant of a quantity is safe to disregard
             // only if it is a one-letter substitution in the diminutive.

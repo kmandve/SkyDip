@@ -53,6 +53,39 @@ public struct SkyDipSpeechChoice: Sendable, Identifiable {
     public let apple: String
     public let engine: SkyDipSecondPass
     public let second: String?
+    package private(set) var navigationWinner: String?
+
+    // A clipped final consonant can leave TWO valid commands. The third
+    // reading can only support an existing choice with the same direction.
+    // It cannot supply a command, target, number or text of its own.
+    private static func navigation(_ raw: String) -> (direction: String, noun: String)? {
+        let line = SkyDipIntent.canonical(raw).lowercased()
+        guard line.count <= 64, line.allSatisfy({ $0.isLetter || $0 == " " }) else { return nil }
+        let words = line.split(separator: " ")
+        guard let noun = words.last, let direction = words.dropLast().last,
+              direction == "next" || direction == "previous",
+              ["", "go to", "go to the", "switch to", "switch to the"].contains(words.dropLast(2).joined(separator: " "))
+        else { return nil }
+        switch (noun, SkyDipCommand.parse(line)) {
+        case ("tab", .nextTab), ("tab", .previousTab), ("app", .windows(.otherApp)),
+             ("window", .windows(.recent)): return (String(direction), String(noun))
+        default: return nil
+        }
+    }
+    package var needsNavigationVote: Bool {
+        guard engine == .qwen, let second, let a = Self.navigation(apple), let b = Self.navigation(second)
+        else { return false }
+        return a.direction == b.direction && a.noun != b.noun
+    }
+    package func voting(_ reading: String?) -> Self {
+        guard needsNavigationVote, let second, let reading, let vote = Self.navigation(reading),
+              let a = Self.navigation(apple), let b = Self.navigation(second),
+              vote.direction == a.direction else { return self }
+        var result = self
+        if vote.noun == a.noun { result.navigationWinner = apple }
+        if vote.noun == b.noun { result.navigationWinner = second }
+        return result
+    }
     public var parakeet: String? { engine == .parakeet ? second : nil }
     public init(apple: String, parakeet: String?) {
         self.init(apple: apple, second: parakeet, engine: .parakeet)
@@ -141,6 +174,8 @@ public final class SkyDipSpeech {
     }
     package static var quietPackInstalled: Bool { SkyDipVoicePack.validQuietPack(at: SkyDipVoicePack.quietRoot) }
     var checker: SkyDipVoiceChecking?
+    var navigationChecker: SkyDipVoiceChecking?
+    private var voting = false
     private var captured = Data()
     private var tooLong = false
     private var checkID: UInt64 = 0
@@ -151,11 +186,13 @@ public final class SkyDipSpeech {
     private var checkDeadline: Task<Void, Never>?
 
     public func unloadVoicePack() {
+        navigationChecker?.retire(immediate: true)
+        navigationChecker = nil
         checker?.retire(immediate: true)
         checker = nil
     }
 
-    /// One word check per utterance. Ordinary holds and hands-free commands
+    /// Ordinary holds and hands-free commands
     /// never initialize the large decoder. Privacy pause unloads both.
     func canUseQuietPack(hold: Bool, locale: Locale) -> Bool {
         hold && compareHeld && onComparison != nil && useQuietPack && !memoryConstrained &&
@@ -485,7 +522,10 @@ public final class SkyDipSpeech {
         boundary = nil
         lastBlockEnd = nil
         if memoryConstrained { unloadVoicePack() }
-        else { checker?.retire(immediate: false) }
+        else {
+            checker?.retire(immediate: false)
+            navigationChecker?.retire(immediate: false)
+        }
         monitor?.cancel()
         monitor = nil
         inputTask?.cancel()
@@ -631,9 +671,9 @@ public final class SkyDipSpeech {
     }
 
     // File replay and tests inject the decoder here, bypassing all device access.
-    func beginReplay(pushToTalk: Bool, factory: @escaping Factory) {
+    func beginReplay(pushToTalk: Bool, engine: SkyDipSecondPass? = nil, factory: @escaping Factory) {
         stop()
-        checkEngine = (checker as? SkyDipVoicePack)?.engine ?? .parakeet
+        checkEngine = engine ?? (checker as? SkyDipVoicePack)?.engine ?? .parakeet
         checker?.warm()
         self.pushToTalk = pushToTalk
         self.factory = factory
@@ -653,6 +693,7 @@ public final class SkyDipSpeech {
 
     private func discardCheck() {
         checkID &+= 1
+        voting = false
         attempted = false
         pending = false
         alternate = nil
@@ -856,12 +897,46 @@ public final class SkyDipSpeech {
         }
     }
 
+    private func deliver(_ choices: SkyDipSpeechChoice) {
+        let callback = onComparison
+        stop()
+        if choices.apple.isEmpty && choices.second == nil { onEmptyUtterance?() }
+        else { callback?(choices) }
+    }
+
+    /// The installed lightweight checker breaks a reversible navigation
+    /// tie only. It is cold until a conflict, never records more audio,
+    /// and cannot hold up an unrelated command or a stop.
+    private func decideNavigation(_ choices: SkyDipSpeechChoice) -> Bool {
+        guard useVoicePack, !memoryConstrained, !captured.isEmpty,
+              captured.count <= 4 * 32_000, choices.needsNavigationVote else { return false }
+        if navigationChecker == nil {
+            navigationChecker = SkyDipVoicePack(root: SkyDipVoicePack.root, script: SkyDipVoicePack.bundled)
+        }
+        guard let voter = navigationChecker else { return false }
+        let id = checkID
+        voting = true
+        pending = false
+        guard voter.decode(captured, reply: { [weak self] text in
+            guard let self, self.checkID == id, self.voting else { return }
+            self.deliver(choices.voting(text))
+        }) else { voting = false; return false }
+        guard checkID == id else { return true }
+        checkDeadline?.cancel()
+        deadline?.cancel()
+        checkDeadline = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
+            guard let self, self.checkID == id, self.voting else { return }
+            self.deliver(choices)
+        }
+        return true
+    }
+
     private func commit(_ primary: String) {
-        if comparing, let onComparison {
+        guard !voting else { return }
+        if comparing {
             let choices = SkyDipSpeechChoice(apple: primary, second: alternate, engine: checkEngine)
-            stop()
-            if choices.apple.isEmpty && choices.second == nil { onEmptyUtterance?() }
-            else { onComparison(choices) }
+            if !decideNavigation(choices) { deliver(choices) }
             return
         }
         let final = Self.verified(primary, by: alternate)
