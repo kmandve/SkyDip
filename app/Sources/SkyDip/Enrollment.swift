@@ -143,6 +143,7 @@ extension Desk {
 
     func restorePreferences(_ prefs: UserDefaults = .standard,
                             read: (Route) -> String? = { Credentials.get($0.id, CloudAccess.account) }) {
+        nicknames = AppNickname.saved(prefs)
         drive = prefs.object(forKey: "AllowControl") as? Bool ?? AXIsProcessTrusted()
         direct = drive && prefs.bool(forKey: "DirectControl")
         showsCursor = prefs.object(forKey: "ShowAgentCursor") as? Bool ?? true

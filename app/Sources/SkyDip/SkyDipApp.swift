@@ -250,7 +250,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         desk.restorePreferences()
         Task { [weak self] in
             guard let desk = self?.desk, !desk.paused else { return }
-            desk.voice.vocabulary = desk.vocabulary
+            desk.voice.vocabulary = desk.speechVocabulary
             await desk.voice.prepare(locale: desk.useSystemDictation ? .current : Locale(identifier: "en-US"),
                                      name: desk.displayName)
         }

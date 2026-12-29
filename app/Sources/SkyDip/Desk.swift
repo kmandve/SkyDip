@@ -65,11 +65,14 @@ final class Desk: ObservableObject {
             else { UserDefaults.standard.set(microphoneUID, forKey: "LocalInputDevice") }
         }
     }
+    @Published var nicknames: [AppNickname] = [] {
+        didSet { voice.vocabulary = speechVocabulary }
+    }
     @Published var vocabulary = UserDefaults.standard.string(forKey: "LocalSpeechVocabulary") ?? "" {
         didSet {
             if vocabulary.count > 2048 { vocabulary = String(vocabulary.prefix(2048)) }
             UserDefaults.standard.set(vocabulary, forKey: "LocalSpeechVocabulary")
-            voice.vocabulary = vocabulary
+            voice.vocabulary = speechVocabulary
         }
     }
     @Published var compareVoice = false
@@ -391,7 +394,7 @@ final class Desk: ObservableObject {
         }
         status = hold ? "Release to finish." : "Speak a command. Esc stops input."
         voice.preferredName = displayName
-        voice.vocabulary = vocabulary
+        voice.vocabulary = speechVocabulary
         voice.useVoicePack = useVoicePack
         voice.useQuietPack = useQuietPack
         voice.boostQuietSpeech = quietSpeech
@@ -633,7 +636,7 @@ final class Desk: ObservableObject {
                 onReceipt?(timing)
             }
         }
-        let text = SkyDipIntent.canonical(raw)
+        let text = AppNickname.canonical(raw, in: nicknames)
         guard !text.isEmpty, !paused else { return }
         if text.utf8.count > 4096 { status = "Shorten the request."; return }
         if !spoken && origin != nil { mute() }

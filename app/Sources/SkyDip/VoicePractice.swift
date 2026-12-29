@@ -10,8 +10,8 @@ struct VoiceReadback {
     let kind: Kind
     let title: String
 
-    @MainActor init(_ raw: String) {
-        let text = SkyDipIntent.canonical(raw)
+    @MainActor init(_ raw: String, nicknames: [AppNickname] = []) {
+        let text = AppNickname.canonical(raw, in: nicknames)
         let simple = SkyDipCommand.parse(text)
         let lower = text.lowercased()
         if let hint = SkyDipSpeech.suggestedTab(for: text) {
@@ -131,6 +131,7 @@ final class VoicePractice: ObservableObject {
     private var armedAt: TimeInterval?
     private var elapsed: TimeInterval = 0
     private var timer: Task<Void, Never>?
+    private var nicknames: [AppNickname] = []
     private let engine: SkyDipSpeech
     private var held = true
     private var usedPack = false
@@ -212,7 +213,8 @@ final class VoicePractice: ObservableObject {
         usedPack = (desk.useVoicePack && SkyDipSpeech.voicePackInstalled) ||
             (hold && desk.useQuietPack && SkyDipSpeech.quietPackInstalled)
         engine.preferredName = desk.displayName
-        engine.vocabulary = desk.vocabulary
+        nicknames = desk.nicknames
+        engine.vocabulary = desk.speechVocabulary
         engine.useVoicePack = desk.useVoicePack
         engine.useQuietPack = desk.useQuietPack
         engine.compareHeld = hold && usedPack
@@ -270,7 +272,7 @@ final class VoicePractice: ObservableObject {
                 return
             }
             guard final else { return }
-            let kind = VoiceReadback(text).kind
+            let kind = VoiceReadback(text, nicknames: nicknames).kind
             switch kind {
             case .command, .dictation, .plan: attempts += 1
             case .protectedAction: attempts += 1; protectedAttempts += 1
@@ -282,7 +284,7 @@ final class VoicePractice: ObservableObject {
         preview = String(text.prefix(2048))
         guard final else { return }
         ended = now
-        outcome = VoiceReadback(text)
+        outcome = VoiceReadback(text, nicknames: nicknames)
         stop()
         unrated = true
         note = "Did SkyDip understand?"
@@ -310,7 +312,7 @@ final class VoicePractice: ObservableObject {
         guard let pair, !active, unrated, !apple || !pair.apple.isEmpty,
               !other || pair.second != nil else { return }
         if apple || other {
-            outcome = VoiceReadback(apple ? pair.apple : pair.second ?? "")
+            outcome = VoiceReadback(apple ? pair.apple : pair.second ?? "", nicknames: nicknames)
         }
         record(apple || other ? .right : .wrong, apple: apple, other: other)
     }
@@ -434,7 +436,7 @@ extension Desk {
         stop(Desk.welcome, preserve: true)
         voice.microphoneUID = microphoneUID
         practice = VoicePractice(voice, device: SkyDipMicrophoneRoute.title(for: microphoneUID))
-        voice.vocabulary = vocabulary
+        voice.vocabulary = speechVocabulary
         Task { [weak self] in
             guard let self, self.practice != nil, !self.paused else { return }
             await self.voice.prepare(locale: self.useSystemDictation ? .current : Locale(identifier: "en-US"),

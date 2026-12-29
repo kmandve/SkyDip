@@ -182,6 +182,7 @@ struct OptionsView: View {
                 shortcut("Pause privately", "⌃ ⌥ ⌘ P")
                 shortcut("Stop immediately", "Esc")
             } header: { Text("From any app") }
+            NicknameSettings(desk: desk)
             Section {
                 example("Show windows")
                 example("Open Chrome and choose my profile")
