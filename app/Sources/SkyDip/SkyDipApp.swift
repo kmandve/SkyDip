@@ -44,6 +44,14 @@ enum SkyDipApp {
                     _ = try await CloudAccess.check(.sail, access.key) { method, packet in
                         try await desk.service.call(method, packet)
                     }
+                    if CloudEnrollment.approvedBackups().contains(.vultr) {
+                        guard let backup = desk.backups.first(where: { $0.route == .vultr })
+                        else { throw SkyDipBlock.invalid }
+                        _ = try await CloudAccess.check(.vultr, backup.key) { method, packet in
+                            try await desk.service.call(method, packet)
+                        }
+                        print("Vultr Free backup restored and zero rates verified. No inference.")
+                    }
                     print("Saved Sail profile restored. Promotional balance and model access verified without inference.")
                 } catch {
                     fputs("Couldn’t verify the saved Sail profile. Check Settings → Reasoning.\n", stderr)
@@ -54,28 +62,35 @@ enum SkyDipApp {
             app.run()
             return
         }
-        if CommandLine.arguments.contains("--connect-sail") || CommandLine.arguments.contains("--evaluate-sail") {
+        let options = Array(CommandLine.arguments.dropFirst())
+        if options.contains(where: { $0.hasPrefix("--connect-") || $0.hasPrefix("--check-saved-") || $0 == "--evaluate-sail" }) {
             app.setActivationPolicy(.prohibited)
-            guard CommandLine.arguments.count == 3,
-                  CommandLine.arguments.contains("--starter-only") else {
-                fputs("Use --connect-sail --starter-only with free Starter credit and billing disabled.\n", stderr)
+            let backup = options == ["--connect-vultr", "--free-backup"]
+            let evaluate = options == ["--evaluate-sail", "--starter-only"]
+            guard backup || evaluate || options == ["--connect-sail", "--starter-only"] else {
+                fputs("Choose --connect-sail --starter-only or --connect-vultr --free-backup.\n", stderr)
                 exit(2)
             }
             Task { @MainActor in
                 do {
-                    if CommandLine.arguments.contains("--evaluate-sail") {
-                        let access = try await CloudEnrollment.readSail()
+                    if backup && CloudEnrollment.selected() != .sail { throw SkyDipBlock.invalid }
+                    let access = try await CloudEnrollment.read(backup ? .vultr : .sail)
+                    if evaluate {
                         let evaluation = SyntheticEvaluation()
                         try await evaluation.run(fresh: false, access: access)
                         try await evaluation.run(fresh: true, access: access)
-                    } else { try await CloudEnrollment.enrollSail() }
+                    } else {
+                        try CloudEnrollment.enroll(access)
+                        print(backup ? "Verified Vultr Free and saved the text backup. No inference." :
+                            "Verified Sail promotional credit and saved the primary key. No inference.")
+                    }
                     exit(0)
                 }
                 catch let error as SkyError {
-                    fputs("Sail setup failed. \(error.message)\n", stderr)
+                    fputs("Provider setup failed. \(error.message)\n", stderr)
                     exit(1)
                 } catch {
-                    fputs("Couldn’t complete Sail setup. Check the key and Keychain access.\n", stderr)
+                    fputs("Couldn’t complete setup. Check the primary account and Keychain access.\n", stderr)
                     exit(1)
                 }
             }

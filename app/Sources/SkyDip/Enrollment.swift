@@ -43,9 +43,11 @@ enum CloudEnrollment {
 
     /// Never accept a key in argv, a URL, or the process environment. The
     /// input pipe must close before the Python child is launched.
-    @MainActor static func readSail() async throws -> CloudAccess {
+    @MainActor static func read(_ route: Route) async throws -> CloudAccess {
         guard !SkyDipPolicy.localOnly else { throw SkyError(SkyDipPolicy.blocked) }
-        guard isatty(STDIN_FILENO) == 0 else { throw SkyError("Provide the Sail key through a private pipe.") }
+        guard route == .sail || route == .vultr, isatty(STDIN_FILENO) == 0 else {
+            throw SkyError("Provide the key through a private pipe.")
+        }
         var input = Data()
         defer { input.resetBytes(in: 0..<input.count) }
         while let piece = try FileHandle.standardInput.read(upToCount: 1026), !piece.isEmpty {
@@ -55,22 +57,24 @@ enum CloudEnrollment {
         guard let raw = String(data: input, encoding: .utf8) else { throw SkyDipBlock.invalid }
         let service = Service()
         defer { service.stop() }
-        return try await CloudAccess.check(.sail, raw) { method, packet in
+        return try await CloudAccess.check(route, raw) { method, packet in
             try await service.call(method, packet)
         }
     }
 
-    @MainActor static func enrollSail() async throws {
-        let access = try await readSail()
-        if let existing = Credentials.get(Route.sail.id, CloudAccess.account), existing != access.key {
-            throw SkyError("A different Sail key is already saved. Use Settings to change it.")
+    static func enroll(_ access: CloudAccess, defaults: UserDefaults = .standard,
+                       store: (CloudAccess) throws -> Void = Credentials.insertOrVerify) throws {
+        switch access.route {
+        case .sail:
+            try store(access)
+            remember(access, approved: true, defaults: defaults)
+        case .vultr:
+            guard selected(defaults) == .sail, access.balance == "Free",
+                  access.route.model == "deepseek-v4.1-flash-1214:free" else { throw SkyDipBlock.invalid }
+            try store(access)
+            allowBackup(.vultr, enabled: true, defaults: defaults)
+        default: throw SkyDipBlock.invalid
         }
-        try Credentials.save(access.key, provider: access.route.id, account: CloudAccess.account)
-        guard Credentials.get(access.route.id, CloudAccess.account) == access.key else {
-            throw SkyError("The key could not be read back. Check Keychain access.")
-        }
-        remember(access, approved: true)
-        print("Verified Sail promotional credit, DeepSeek access and Keychain readback.")
     }
 }
 

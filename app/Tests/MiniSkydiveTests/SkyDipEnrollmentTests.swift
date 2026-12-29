@@ -5,6 +5,33 @@ import Testing
 
 @MainActor
 struct SkyDipEnrollmentTests {
+    @Test func backupEnrollmentCannotReplacePrimaryOrSurviveFailedStorage() throws {
+        let domain = "SkyDip-enrollment-\(UUID().uuidString)"
+        let prefs = try #require(UserDefaults(suiteName: domain))
+        defer { prefs.removePersistentDomain(forName: domain) }
+        let sail = CloudAccess(route: .sail, key: "fake-primary", balance: "2")
+        let backup = CloudAccess(route: .vultr, key: "fake-backup", balance: "Free")
+        let unknown = CloudAccess(route: .vultr, key: "fake-unknown", balance: "—")
+        var writes = [String]()
+        func store(_ item: CloudAccess) { writes.append(item.route.id) }
+        #expect(throws: SkyDipBlock.invalid) { try CloudEnrollment.enroll(backup, defaults: prefs, store: store) }
+        try CloudEnrollment.enroll(sail, defaults: prefs, store: store)
+        #expect(throws: SkyDipBlock.invalid) { try CloudEnrollment.enroll(unknown, defaults: prefs, store: store) }
+        #expect(throws: SkyDipBlock.changed) {
+            try CloudEnrollment.enroll(backup, defaults: prefs) { _ in throw SkyDipBlock.changed }
+        }
+        #expect(writes == ["sail"] && CloudEnrollment.approvedBackups(prefs).isEmpty)
+        try CloudEnrollment.enroll(backup, defaults: prefs, store: store)
+        #expect(writes == ["sail", "vultr"])
+        #expect(CloudEnrollment.selected(prefs) == .sail)
+        #expect(CloudEnrollment.approvedBackups(prefs) == [.vultr])
+        let desk = Desk(service: Service(localOnly: false))
+        try desk.restoreCloud(prefs) { $0 == .sail ? sail.key : backup.key }
+        #expect(desk.route == .sail && desk.backups.map(\.route) == [.vultr])
+        #expect(!desk.shareWindow && !desk.listening)
+        #expect(!String(describing: prefs.persistentDomain(forName: domain)).contains("fake-"))
+    }
+
     @Test func lockAndResumeNeverSilentlyRevokeOrRegrantConsent() throws {
         let domain = "SkyDip-test-\(UUID().uuidString)"
         let prefs = try #require(UserDefaults(suiteName: domain))

@@ -39,6 +39,21 @@ enum Credentials {
         }
         if status != errSecSuccess { throw SkyError("Keychain unavailable. You can keep the key in memory.") }
     }
+
+    /// Provisioning is add-only. Never convert a failed read (locked keychain,
+    /// missing permission, transient error) into an update of an existing key.
+    static func insertOrVerify(_ access: CloudAccess) throws {
+        guard !SkyDipPolicy.localOnly else { throw SkyError(SkyDipPolicy.blocked) }
+        let name = access.route.id
+        var insert = query(name, CloudAccess.account)
+        insert[kSecValueData as String] = Data(access.key.utf8)
+        insert[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let status = SecItemAdd(insert as CFDictionary, nil)
+        guard status == errSecSuccess || status == errSecDuplicateItem,
+              get(name, CloudAccess.account) == access.key else {
+            throw SkyError("Couldn’t verify the \(access.route.rawValue) key. Check Keychain or replace it in Settings.")
+        }
+    }
     static func remove(_ provider: String, _ account: String) throws {
         guard !SkyDipPolicy.localOnly else { throw SkyError(SkyDipPolicy.blocked) }
         let status = SecItemDelete(query(provider, account) as CFDictionary)
