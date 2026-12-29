@@ -127,7 +127,7 @@ extension Desk {
         return CGPoint(x: box.midX, y: box.midY)
     }
 
-    private func snapshot(_ job: SkyDipProgress, scope: UUID, pixels: Bool,
+    private func snapshot(_ job: SkyDipProgress, scope: UUID, pixels: Bool, question: String? = nil,
                           reusing recent: SkyDipView? = nil, targetOnly: Bool = false) async throws -> TaskPage {
         try guardCurrent(scope)
         guard drive, let current = await input.target(), current.sameIdentity(as: job.start),
@@ -152,10 +152,10 @@ extension Desk {
         try guardCurrent(scope)
         var lines = view.visibleText
         var image: Captured?
-        if pixels && images {
+        if pixels && canReadImages && (shareWindow || question.map({ ScreenPolicy.needsPixels($0, view: view) }) ?? true) {
             lines += try await awareness.record(view, images: true, force: true)
             image = awareness.latest(for: current, age: 0.9)
-        } else if !images {
+        } else if !images || pixels {
             _ = try await awareness.record(view, images: false)
         }
         guard await input.target() == current else { throw SkyDipBlock.changed }
@@ -178,7 +178,7 @@ extension Desk {
             if let evidence {
                 if evidence.isSatisfied(by: page.view) { return page }
             } else if assertion ? page.contains(text) : !page.match(text, field: field).isEmpty { return page }
-            if evidence == nil && images && !field && allowOCR && uptime >= nextOCR {
+            if evidence == nil && !field && allowOCR && uptime >= nextOCR && canReadImages {
                 page = try await snapshot(job, scope: scope, pixels: true, reusing: page.view)
                 nextOCR = uptime + 0.55
                 if assertion && page.contains(text) { return page }
@@ -578,7 +578,9 @@ extension Desk {
                         summary = action == .nextTab ? "Next tab" : "Previous tab"
                         break
                     }
-                    page = try await snapshot(job, scope: scope, pixels: true)
+                    let question: String?
+                    if case .consult = step { question = goal } else { question = nil }
+                    page = try await snapshot(job, scope: scope, pixels: true, question: question)
                     if case .goal = step, page.view.complete, job.adjustments.isEmpty {
                         if let label = GoalEvidence.duplicate(page.view.candidates, goal: goal) {
                             answer = "Which “\(label)” do you mean? Focus the intended one or specify a unique label."
@@ -602,7 +604,7 @@ extension Desk {
                     status = "Choosing the next step · \(job.history.count) verified"
                     let proposed: SkyDipChoice
                     do {
-                        let watch = monitorWhileThinking(page.view.target, scope: scope)
+                        let watch = page.image == nil ? nil : monitorWhileThinking(page.view.target, scope: scope)
                         defer {
                             watch?.cancel()
                             if watch != nil && interaction == scope {

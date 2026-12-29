@@ -2,6 +2,8 @@ import AppKit
 import ApplicationServices
 
 extension SkyDipInput {
+    public static func allowsObservation(in bundle: String) -> Bool { SkyDipControls.allows(bundle) }
+
     /// A conservative veto for labels, including alternative names on the live
     /// element. Passing this check alone does not grant permission to act.
     public static func safeLabel(_ label: String) -> Bool {

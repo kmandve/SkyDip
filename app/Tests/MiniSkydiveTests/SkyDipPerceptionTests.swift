@@ -5,6 +5,32 @@ import Testing
 
 @Suite("SkyDip speech and foreground images")
 struct SkyDipPerceptionTests {
+    @Test func textIsEnoughForOrdinaryQuestionsButNotVisualTargets() {
+        let target = SkyDipTarget(pid: 44, bundleID: "com.apple.Safari", windowTitle: "Trips", bounds: .zero)
+        let rows = ["North Trail | open | 14 kilometers", "Bay Loop | restricted | 10 kilometers",
+                    "Skyline | open | 24 kilometers", "Select a trail and look over its route before leaving."]
+        let text = SkyDipView(target: target, candidates: [], pointer: .zero, visibleText: rows)
+        let partial = SkyDipView(target: target, candidates: [], pointer: .zero, visibleText: rows, complete: false)
+        #expect(!ScreenPolicy.needsPixels("Which trail is shorter?", view: text))
+        #expect(ScreenPolicy.needsPixels("Which trail is shorter?", view: partial))
+        #expect(ScreenPolicy.needsPixels("Which trail is marked in blue?", view: text))
+        #expect(ScreenPolicy.needsPixels("What changed on the chart?", view: text))
+        #expect(ScreenPolicy.needsPixels("Find the icon beside this", view: text))
+        #expect(ScreenPolicy.needsPixels("How many logos?", view: text))
+        #expect(!ScreenPolicy.needsWindow("How do I open Chrome?"))
+        #expect(ScreenPolicy.needsWindow("How do I open this?"))
+        #expect(ScreenPolicy.needsWindow("Which trail is shorter?"))
+    }
+
+    @Test func observationUsesTheSameProtectedAppListAsInput() {
+        for bundle in ["com.apple.Terminal", "com.apple.ScriptEditor2", "com.apple.shortcuts",
+                       "com.mitchellh.ghostty", "com.agilebits.onepassword7", "com.apple.securityagent"] {
+            #expect(SkyVision.isExcluded(bundle, exclusions: ""))
+        }
+        #expect(!SkyVision.isExcluded("com.google.Chrome", exclusions: ""))
+        #expect(SkyVision.isExcluded("com.google.Chrome", exclusions: "a.b, COM.GOOGLE.CHROME"))
+    }
+
     @Test func localeMatchingPrefersTheRequestedRegionAndNeverCrossesScripts() {
         let available = ["en-US", "en-GB", "fr_FR", "zh-Hans"]
         #expect(SkyDipLanguages.match(Locale(identifier: "en_GB"), among: available) == "en-GB")

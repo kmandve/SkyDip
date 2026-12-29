@@ -48,10 +48,7 @@ struct Captured: @unchecked Sendable {
 enum SkyVision {
     static func isExcluded(_ id: String, exclusions: String) -> Bool {
         let extra = exclusions.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        let blocked = ["password", "keychain", "authenticator", "terminal", "iterm", "warp", "bitwarden",
-                       "systempreferences", "strongbox", "chrome.remote", "wallet", "keepass"]
-        return id.isEmpty || id == Bundle.main.bundleIdentifier ||
-            extra.contains(id.lowercased()) || blocked.contains(where: id.lowercased().contains)
+        return !SkyDipInput.allowsObservation(in: id) || extra.contains(id.lowercased())
     }
 
     private static func read(_ node: AXUIElement, _ name: String) -> CFTypeRef? {

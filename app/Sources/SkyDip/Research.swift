@@ -8,7 +8,7 @@ extension Desk {
         guard await input.target() == target else { throw SkyDipBlock.changed }
         try guardCurrent(scope)
         var labels = view.visibleText + view.candidates.filter { $0.role == "AXRow" }.map(\.label)
-        if images && (!view.complete || labels.count < 3 || labels.joined().utf8.count < 128) {
+        if canReadImages && (!view.complete || labels.count < 3 || labels.joined().utf8.count < 128) {
             screen = true
             defer { screen = false }
             let frame = try await SkyVision.capture(target)

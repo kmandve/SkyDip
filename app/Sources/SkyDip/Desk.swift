@@ -673,16 +673,29 @@ final class Desk: ObservableObject {
         observeTask = Task { [weak self] in
             guard let self else { return }
             // Pro-style bounded sampling only while someone is speaking.
-            let until = ProcessInfo.processInfo.systemUptime + 30
+            let began = ProcessInfo.processInfo.systemUptime
+            let until = began + 30
             while self.listening && self.drive && !self.paused && !Task.isCancelled &&
                     ProcessInfo.processInfo.systemUptime < until {
+                // Once a local shortcut is recognized, keep the microphone
+                // running for corrections without polling the UI it doesn't use.
+                if !self.caption.isEmpty, let shortcut = SkyDipCommand.parse(SkyDipIntent.canonical(self.caption)) {
+                    switch shortcut {
+                    case .openApp, .closeWindow, .closeTab, .nextTab, .previousTab, .selectTab, .newTab,
+                         .browserBack, .browserForward, .scroll, .stop, .pause, .quitApp:
+                        try? await Task.sleep(for: .milliseconds(100))
+                        continue
+                    default: break
+                    }
+                }
                 if let target = await self.input.target(), target.pid == self.origin,
                    !SkyVision.isExcluded(target.bundleID, exclusions: self.exclusions),
                    let snapshot = try? await self.observe(target), !Task.isCancelled {
                     guard target.pid == self.origin else { self.awareness.reset(); return }
                     self.timeline.add(snapshot)
                     self.screen = true
-                    self.awareness.preview(snapshot, images: self.images)
+                    let sampleImage = self.uptime - began >= 0.24 && self.canReadImages
+                    self.awareness.preview(snapshot, images: sampleImage)
                 } else if !Task.isCancelled { self.awareness.reset(); self.screen = false }
                 try? await Task.sleep(nanoseconds: 140_000_000)
             }
@@ -721,7 +734,8 @@ final class Desk: ObservableObject {
             inProgress = job
             guard ProcessInfo.processInfo.systemUptime - started < 120 else { throw SkyDipBlock.limit }
             let target: SkyDipTarget?
-            if drive && (testSurface != nil || AXIsProcessTrusted()) {
+            if drive && (testSurface != nil || AXIsProcessTrusted()) &&
+                (!readOnly || job.instructions.contains(where: ScreenPolicy.needsWindow)) {
                 target = await input.target()
             } else { target = nil }
             try guardCurrent(scope)
@@ -769,10 +783,12 @@ final class Desk: ObservableObject {
             if testSurface == nil, let target, let view = observation {
                 try guardCurrent(scope)
                 screen = true
-                labels = try await awareness.record(view, images: images, force: images)
+                let pixels = canReadImages && (!readOnly || shareWindow ||
+                    ScreenPolicy.needsPixels(job.instructions.last ?? original, view: view))
+                labels = try await awareness.record(view, images: pixels, force: pixels)
                 try guardCurrent(scope)
                 screen = false
-                capture = awareness.latest(for: target, age: 0.8)
+                capture = pixels ? awareness.latest(for: target, age: 0.8) : nil
                 guard await input.target() == target else { throw SkyDipBlock.changed }
                 if job.instructions.count == 1 && selecting && !readOnly && !marking && images,
                    let frame = capture {
