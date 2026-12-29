@@ -115,7 +115,7 @@ public final class GlobalHotkeyMonitor {
                 DispatchQueue.main.async { monitor.dispatchHotkey(id, down: down) }
                 return noErr
             },
-            UInt32(events.count),
+            events.count,
             &events,
             selfPtr,
             &eventHandlerRef
