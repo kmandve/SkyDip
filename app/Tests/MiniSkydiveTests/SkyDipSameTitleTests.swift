@@ -95,16 +95,32 @@ struct SkyDipSameTitleTests {
         if mode != "typed", factory == nil { throw Stop.missingPack }
         child.executableURL = URL(fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         child.arguments = ["--user-data-dir=" + profile.path, "--no-first-run", "--no-default-browser-check",
+                           "--use-mock-keychain", "--password-store=basic",
                            "--disable-sync", "--disable-extensions", "--disable-background-networking",
                            "--disable-component-update", "--disable-default-apps", "--disable-breakpad",
                            "--no-pings", "--proxy-server=127.0.0.1:9", "--host-resolver-rules=MAP * ~NOTFOUND",
                            "--new-window", page.absoluteString + "#one", page.absoluteString + "#two"]
         child.standardOutput = FileHandle.nullDevice
         child.standardError = FileHandle.nullDevice
+        let gate = UserTakeover()
+        var activeInput: SkyDipInput?
+        let pointer = NSEvent.mouseLocation
+        var taken: Bool { !gate.allowed }
+        let monitor = try #require(NSEvent.addGlobalMonitorForEvents(matching:
+            [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]) { event in
+            guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != MiniSkydiveConstants.syntheticEventTag else { return }
+            if event.type == .mouseMoved && hypot(NSEvent.mouseLocation.x - pointer.x, NSEvent.mouseLocation.y - pointer.y) < 10 { return }
+            gate.stop()
+            activeInput?.cancel()
+        })
+        defer { NSEvent.removeMonitor(monitor) }
+        try await Task.sleep(for: .milliseconds(350))
+        guard gate.allowed else { throw Stop.takeover }
+        let started = ContinuousClock.now
         try child.run()
         let pid = child.processIdentifier
-        let gate = UserTakeover()
         let input = SkyDipInput(scopedPID: pid, only: .nextTab, stillAllowed: { gate.allowed })
+        activeInput = input
         let desk = Desk(input: input)
         desk.drive = true
         desk.direct = false
@@ -114,17 +130,6 @@ struct SkyDipSameTitleTests {
         func focused() -> Bool {
             child.isRunning && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
         }
-        let started = ContinuousClock.now
-        let pointer = NSEvent.mouseLocation
-        var taken: Bool { !gate.allowed }
-        let monitor = try #require(NSEvent.addGlobalMonitorForEvents(matching:
-            [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]) { event in
-            guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != MiniSkydiveConstants.syntheticEventTag else { return }
-            if event.type == .mouseMoved && hypot(NSEvent.mouseLocation.x - pointer.x, NSEvent.mouseLocation.y - pointer.y) < 10 { return }
-            gate.stop()
-            input.cancel()
-        })
-        defer { NSEvent.removeMonitor(monitor) }
         var initial: Int?
         while ContinuousClock.now < started.advanced(by: .seconds(10)) {
             guard child.isRunning, !taken else { throw Stop.takeover }
