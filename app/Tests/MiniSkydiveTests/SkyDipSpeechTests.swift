@@ -69,14 +69,37 @@ struct SkyDipSpeechTests {
 
     @MainActor private final class Verifier: SkyDipVoiceChecking {
         var requests = [(Int, (String?) -> Void)]()
+        var pcm = Data()
         var warmed = false
         var retired = false
         func warm() { warmed = true }
         func retire(immediate: Bool) { retired = immediate }
         func decode(_ pcm: Data, reply: @escaping @MainActor (String?) -> Void) -> Bool {
+            self.pcm = pcm
             requests.append((pcm.count, reply))
             return true
         }
+    }
+
+    @Test func whisperCheckKeepsQuietOnsetAndOriginalWaveformOnce() throws {
+        let r = Replay(ptt: true), verifier = Verifier()
+        r.speech.checker = verifier
+        r.speech.compareHeld = true
+        r.speech.boostQuietSpeech = true
+        r.speech.onComparison = { _ in }
+        r.feed(ms: 500)
+        for _ in 0..<32 { r.feed(ms: 10, amplitude: 930) }
+        r.speech.finish()
+        let raw = verifier.pcm.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        #expect(raw.count == 820 * 16)
+        #expect(raw.prefix(500 * 16).allSatisfy { $0 == 0 })
+        #expect(raw.suffix(320 * 16).allSatisfy { $0 == 930 })
+        r.speech.stop()
+        r.start(ptt: true)
+        r.feed(ms: 8020)
+        r.feed(ms: 500, amplitude: 1900)
+        r.speech.finish()
+        #expect(verifier.requests.count == 1) // no truncated second opinion
     }
 
     @Test func compareKeepsBothFinalsApartAndDoesNotCommitEither() throws {

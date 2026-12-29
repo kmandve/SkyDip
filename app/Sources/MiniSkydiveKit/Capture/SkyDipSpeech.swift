@@ -368,11 +368,13 @@ public final class SkyDipSpeech {
         finalize()
     }
 
-    private func resetUtterance() {
+    private func resetUtterance(keepHeldAudio: Bool = false) {
         utterance &+= 1
         discardCheck()
-        captured = Data()
-        tooLong = false
+        if !keepHeldAudio {
+            captured = Data()
+            tooLong = false
+        }
         deadline?.cancel()
         deadline = nil
         recognition?.cancel()
@@ -456,6 +458,10 @@ public final class SkyDipSpeech {
         guard let factory, let samples = buffer.int16ChannelData?[0] else { return }
         let session = generation
         let count = Int(buffer.frameLength)
+        // Keep the verifier independent of Apple's energy gate and gain
+        // envelope. The first whispered consonant can precede that gate.
+        // Only explicit paired holds retain this bounded, unmodified PCM.
+        if comparing { collect(buffer) }
         if boostQuietSpeech && pushToTalk { softInput.process(samples, count: count) }
         let wasActive = gate.active
         let previousQuiet = gate.quietFrames
@@ -478,7 +484,7 @@ public final class SkyDipSpeech {
             }
             guard gate.active else { return }
             // A barge-in invalidates a previous, still pending command.
-            resetUtterance()
+            resetUtterance(keepHeldAudio: comparing)
             let id = utterance
             streamOrigin = blockEnd - Double(preRollFrames) / 16_000
             onActivity?()
@@ -489,7 +495,7 @@ public final class SkyDipSpeech {
             }
             recognition = decoder
             for block in preRoll {
-                collect(block)
+                if !comparing { collect(block) }
                 guard decoder.append(block) else { return fail("Speech input fell behind. Please try again.") }
             }
             preRoll.removeAll(keepingCapacity: true)
@@ -499,7 +505,7 @@ public final class SkyDipSpeech {
                 discardCheck()
                 if !pushToTalk { endpoint = Self.pauseFrames(for: preview) }
             }
-            collect(buffer)
+            if !comparing { collect(buffer) }
             guard recognition?.append(buffer) == true else { return fail("Speech input fell behind. Please try again.") }
         }
 
