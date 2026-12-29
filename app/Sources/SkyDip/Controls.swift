@@ -248,7 +248,7 @@ struct Companion: View {
             else if let choice = desk.transcriptChoice {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("Check what I heard").font(.headline)
+                        Text("I heard two different requests").font(.headline)
                         Spacer()
                         CompanionTool("xmark", help: "Discard transcripts") {
                             desk.transcriptChoice = nil

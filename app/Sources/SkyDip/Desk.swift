@@ -303,22 +303,21 @@ final class Desk: ObservableObject {
             guard let self, !self.paused else { return }
             if let practice = self.practice { practice.compare(choice); return }
             guard self.listening, self.pushing else { return }
-            if choice.agree {
-                // Reuse the full interrupt, foreground and consent checks.
-                self.voice.onText?(choice.apple, true)
+            switch WhisperRouting(choice, nicknames: self.nicknames) {
+            case .privacy: self.privacyPause(); return
+            case .stop: self.mute(); self.stop("Stopped."); return
+            case .route(let words):
+                self.voice.onText?(words, true)
                 return
+            case .repeatRequest: break
             }
-            let safety = [choice.apple, choice.second ?? ""].map { VoiceInterruption.detect($0, final: true) }
-            if safety.contains(.privacy) { self.privacyPause(); return }
-            if safety.contains(.stop) { self.mute(); self.stop("Stopped."); return }
             self.mute()
             guard !self.working, self.review == nil else { return }
             self.interaction = UUID()
             self.transcriptChoice = choice
             self.answer = ""
             self.caption = ""
-            self.status = choice.second == nil ? "One transcript available. Check it before running." :
-                "Pick the words you meant, then press Return."
+            self.status = "Hold to say it again, or edit either version."
             self.showBar()
         }
         voice.onText = { [weak self] text, final in

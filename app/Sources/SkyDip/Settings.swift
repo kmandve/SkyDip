@@ -234,8 +234,8 @@ struct OptionsView: View {
                 if desk.compareVoice {
                     let checked = hasQuietPack && desk.useQuietPack || hasVoicePack && desk.useVoicePack
                     note(checked ?
-                         "Hold to talk. Two local recognizers check short English requests. If they disagree, pick or edit the words before running." :
-                         "Check the transcript before running. Enable a local voice pack for a second opinion.")
+                         "Hold to talk. SkyDip checks short English requests locally and runs clear commands. If the intent is unclear, just say it again." :
+                         "Apple handles your request. Add a local voice pack for a second opinion on short English holds.")
                 }
                 Button(action: desk.beginPractice) { Label("Check my voice", systemImage: "waveform") }
                 note("Try a request in your own words. Nothing runs and replies stay silent.")

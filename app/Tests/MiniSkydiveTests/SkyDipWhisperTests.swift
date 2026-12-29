@@ -95,6 +95,7 @@ struct SkyDipWhisperTests {
         speech.compareHeld = true
         var totals = [Int](repeating: 0, count: 2), exact = totals, absent = totals
         var words = 0, joint = 0, agreed = 0, wrongAgreement = 0, settled = 0
+        var routed = 0, literal = 0, equivalent = 0, review = 0, conflicting = 0
         var delay = [Int](), initial = [0, 0], terminal = [0, 0], bothExact = 0
         let realTime = env["SKYDIP_WHISPERS_REALTIME"] == "1"
         for clip in input {
@@ -131,6 +132,7 @@ struct SkyDipWhisperTests {
             let elapsed = Int(latency.seconds) * 1000 + Int(latency.attoseconds / 1_000_000_000_000_000)
             delay.append(elapsed)
             speech.stop()
+            let selected = personal ? heard.map { WhisperRouting($0) } : nil
             let reference = Self.words(clip.reference)
             var missed = [Int]()
             for (index, text) in [heard?.apple, heard?.second].enumerated() {
@@ -149,6 +151,21 @@ struct SkyDipWhisperTests {
                 agreed += 1
                 if !missed.contains(0) { wrongAgreement += 1 }
             }
+            if let decision = selected {
+                // Neither the decision nor a recognizer sees a reference.
+                switch decision {
+                case .route(let text):
+                    routed += 1
+                    if Self.words(text) == reference {
+                        literal += 1
+                    } else if Self.matchingAction(clip.reference, text) {
+                        equivalent += 1
+                    } else {
+                        conflicting += 1
+                    }
+                default: review += 1
+                }
+            }
             if heard?.engine == pack.engine { settled += 1 }
             words += reference.count
             if !personal {
@@ -160,6 +177,10 @@ struct SkyDipWhisperTests {
         }
         print("whisper_result n=\(input.count) realtime=\(realTime) words=\(words) errors=\(totals) exact=\(exact) missing=\(absent) eitherExact=\(joint) agreed=\(agreed) wrongAgreement=\(wrongAgreement)")
         let warm = delay.dropFirst().sorted()
+        if personal {
+            print("whisper_routing n=\(input.count) routed=\(routed) exactWords=\(literal) sameAction=\(equivalent) clarifyOrStop=\(review) unmatched=\(conflicting)")
+            #expect(routed + review == input.count)
+        }
         func percentile(_ p: Double) -> Int {
             warm.isEmpty ? -1 : warm[Int(ceil(Double(warm.count) * p)) - 1]
         }
@@ -167,5 +188,16 @@ struct SkyDipWhisperTests {
         // A complete replay says nothing about accuracy. Preserve raw scores,
         // but fail the check if even one recognizer missed an entire hold.
         #expect(Self.complete(expected: input.count, comparisons: settled, missing: absent))
+    }
+
+    static func matchingAction(_ expected: String, _ heard: String) -> Bool {
+        let reference = SkyDipIntent.canonical(expected)
+        let request = SkyDipIntent.canonical(heard)
+        if let command = SkyDipCommand.parse(reference) {
+            if case .blocked = command { return false }
+            return command == SkyDipCommand.parse(request)
+        }
+        guard let plan = try? SkyDipIntent.plan(reference), !plan.isEmpty else { return false }
+        return plan == (try? SkyDipIntent.plan(request))
     }
 }
