@@ -195,10 +195,8 @@ struct Companion: View {
                 Label(activity ? "Hide activity" : "Current task", systemImage: "list.bullet.rectangle")
             }
             Divider()
-            Toggle("Whisper mode", isOn: Binding(get: { desk.compareVoice }, set: {
-                desk.compareVoice = $0
-                desk.rememberPreferences()
-            })).disabled(desk.listening)
+            Toggle("Whisper mode", isOn: Binding(get: { desk.compareVoice }, set: desk.setWhisper))
+                .disabled(desk.listening || desk.paused || desk.practice != nil || desk.checkingAccess)
             Toggle("Speak replies", isOn: Binding(get: { desk.aloud }, set: {
                 desk.aloud = $0
                 if !$0 { desk.output.stop() }

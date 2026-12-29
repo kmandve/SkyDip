@@ -21,6 +21,8 @@ protocol SkyDipVoiceChecking: AnyObject {
     let vocabulary: String?
     private let worker: VoiceWorker
     private var busy = false
+    private(set) var hasDecoded = false
+    private var session: UInt64 = 0
     private var idle: Task<Void, Never>?
 
     init?(root: URL, script: URL?) {
@@ -81,6 +83,8 @@ protocol SkyDipVoiceChecking: AnyObject {
     func retire(immediate: Bool) {
         idle?.cancel()
         if immediate {
+            session &+= 1
+            hasDecoded = false
             worker.queue.async { [worker] in worker.shutdown() }
         } else {
             idle = Task { [weak self] in
@@ -93,10 +97,12 @@ protocol SkyDipVoiceChecking: AnyObject {
     func decode(_ pcm: Data, reply: @escaping @MainActor (String?) -> Void) -> Bool {
         guard !busy, !pcm.isEmpty, pcm.count <= Self.maxBytes else { return false }
         busy = true
+        let active = session
         worker.queue.async { [self, worker] in
             let text = worker.transcribe(pcm)
             DispatchQueue.main.async { [self] in
                 self.busy = false
+                if self.session == active { self.hasDecoded = text != nil }
                 reply(text)
             }
         }

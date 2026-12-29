@@ -200,6 +200,13 @@ struct SkyDipSpeechTests {
         #expect(!SkyDipSpeechChoice(apple: "Next tab", parakeet: nil).agree)
     }
 
+    @Test func coldWhisperGetsStartupTimeWithoutHoldingOrdinarySpeech() {
+        #expect(SkyDipSpeech.checkWait(engine: .qwen, comparing: true, warm: false) == 3500)
+        #expect(SkyDipSpeech.checkWait(engine: .qwen, comparing: true, warm: true) == 2200)
+        #expect(SkyDipSpeech.checkWait(engine: .parakeet, comparing: true, warm: false) == 950)
+        #expect(SkyDipSpeech.checkWait(engine: .parakeet, comparing: false, warm: false) == 125)
+    }
+
     @Test func onlySimpleEquivalentActionsCanSkipAWhisperChoice() {
         for (first, other) in [("Switch to the next tab.", "Next tab"),
                                ("Previous tab", "Go to the previous tab"),

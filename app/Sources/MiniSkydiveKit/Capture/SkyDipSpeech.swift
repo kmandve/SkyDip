@@ -194,6 +194,17 @@ public final class SkyDipSpeech {
         } else { unloadVoicePack() }
     }
 
+    /// Start model preparation on a deliberate switch to Whisper. No device
+    /// is opened. Retire even if the user never presses the shortcut.
+    package func prepareWhisper(locale: Locale) {
+        guard inputTask == nil, capture == nil, !pushToTalk, !finalizing,
+              canUseQuietPack(hold: true, locale: locale) else { return }
+        chooseVerifier(hold: true, locale: locale)
+        guard let pack = checker as? SkyDipVoicePack, pack.engine == .qwen else { return }
+        pack.warm()
+        pack.retire(immediate: false)
+    }
+
     private func watchMemory() {
         guard memoryWatch == nil else { return }
         let watch = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
@@ -788,9 +799,19 @@ public final class SkyDipSpeech {
         deadline = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled, self?.utterance == id else { return }
-            self?.fail("On-device speech recognition timed out. Please try again.")
+            if self?.comparing == true, let final = self?.waitingForCheck {
+                self?.commit(final)
+            } else {
+                self?.fail("On-device speech recognition timed out. Please try again.")
+            }
         }
         recognition.finish()
+    }
+
+    static func checkWait(engine: SkyDipSecondPass, comparing: Bool, warm: Bool) -> Int {
+        guard comparing else { return 125 }
+        guard engine == .qwen else { return 950 }
+        return warm ? 2200 : 3500
     }
 
     private func receive(_ event: SkyDipSpeechEvent) {
@@ -819,7 +840,8 @@ public final class SkyDipSpeech {
                 if pending {
                     waitingForCheck = final
                     let id = checkID
-                    let limit = comparing ? (checkEngine == .qwen ? 2200 : 950) : 125
+                    let limit = Self.checkWait(engine: checkEngine, comparing: comparing,
+                                               warm: (checker as? SkyDipVoicePack)?.hasDecoded == true)
                     checkDeadline = Task { [weak self] in
                         do { try await Task.sleep(for: .milliseconds(limit)) } catch { return }
                         guard let self, self.checkID == id else { return }

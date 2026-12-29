@@ -403,6 +403,20 @@ final class Desk: ObservableObject {
         voice.start(pushToTalk: hold, locale: useSystemDictation ? .current : Locale(identifier: "en-US"))
     }
 
+    func setWhisper(_ enabled: Bool) {
+        guard !paused, !listening, practice == nil, !checkingAccess, compareVoice != enabled else { return }
+        compareVoice = enabled
+        rememberPreferences()
+        if !enabled { voice.unloadVoicePack(); return }
+        guard useQuietPack, !working else { return }
+        voice.preferredName = displayName
+        voice.vocabulary = speechVocabulary
+        voice.useQuietPack = useQuietPack
+        voice.useVoicePack = useVoicePack
+        voice.compareHeld = true
+        voice.prepareWhisper(locale: useSystemDictation ? .current : Locale(identifier: "en-US"))
+    }
+
     func editTranscript(id: UUID, secondary: Bool) {
         guard !paused, !listening, !working, review == nil, !checkingAccess, prompt.isEmpty,
               let pair = transcriptChoice, pair.id == id,

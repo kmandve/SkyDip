@@ -229,9 +229,8 @@ struct OptionsView: View {
                 note("Use the built-in mic with AirPods for listening. This changes only SkyDip’s input.")
                 Toggle("Boost quiet speech when holding to talk", isOn: $desk.quietSpeech)
                     .onChange(of: desk.quietSpeech) { _ in desk.rememberPreferences() }
-                Toggle("Whisper mode", isOn: $desk.compareVoice)
-                    .disabled(desk.listening)
-                    .onChange(of: desk.compareVoice) { _ in desk.rememberPreferences() }
+                Toggle("Whisper mode", isOn: Binding(get: { desk.compareVoice }, set: desk.setWhisper))
+                    .disabled(desk.listening || desk.paused || desk.practice != nil || desk.checkingAccess)
                 if desk.compareVoice {
                     let checked = hasQuietPack && desk.useQuietPack || hasVoicePack && desk.useVoicePack
                     note(checked ?
