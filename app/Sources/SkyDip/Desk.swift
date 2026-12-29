@@ -126,6 +126,11 @@ final class Desk: ObservableObject {
     var showBar: () -> Void = {}
     var editRequest: () -> Void = {}
     var hideMarks: () -> Void = {}
+    var showCursor: (CGPoint, SkyDipDispatch.Kind) -> Void = { _, _ in }
+    var hideCursor: () -> Void = {}
+    @Published var showsCursor = true {
+        didSet { if !showsCursor { hideCursor() } }
+    }
     var mark: (CGRect) -> Void = { _ in }
     var number: ([CGRect]) -> Void = { _ in }
     private var pending: SkyDipNumbers?
@@ -353,6 +358,7 @@ final class Desk: ObservableObject {
 
     func stop(_ message: String = "Stopped.", preserve: Bool = false) {
         input.cancel()
+        hideCursor()
         if let trace = measuring { finishTrace(trace.id, as: preserve ? .paused : .stopped) }
         clearWindows()
         output.stop()

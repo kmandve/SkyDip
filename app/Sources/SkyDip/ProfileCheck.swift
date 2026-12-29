@@ -42,7 +42,10 @@ extension Desk {
 
     // Cancel at the user review before any credential lookup or network operation.
     static func checkSampleIsolation() async throws {
-        let desk = Desk(input: SkyDipInput(observe: { nil }) { _, _, _ in .init(.denied, "Unavailable") })
+        // Exercise the preview in isolation. Environment policy still
+        // prevents any Keychain access and all service traffic.
+        let desk = Desk(input: SkyDipInput(observe: { nil }) { _, _, _ in .init(.denied, "Unavailable") },
+                        service: Service(localOnly: false))
         defer { desk.privacyPause() }
         desk.route = .sail
         desk.checkCloudProfile()

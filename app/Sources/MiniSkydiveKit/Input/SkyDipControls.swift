@@ -266,7 +266,7 @@ enum SkyDipControls {
         // WebKit can accept an AXValue write without applying it to a blurred editor.
         if inWebPage(field, target), AX.value(field, "AXFocused") as? Bool != true {
             guard let fresh = locate(item.point, target, candidate: item), CFEqual(field, fresh) else { return .stale }
-            guard AX.set(field, "AXFocused", kCFBooleanTrue, permit: permit) else { return .unconfirmed }
+            guard AX.set(field, "AXFocused", kCFBooleanTrue, permit: permit, at: item.point, kind: .focus) else { return .unconfirmed }
             let focused = SkyDipDesktop.verify(permit, message: "") {
                 AX.value(field, "AXFocused") as? Bool == true
             }
@@ -278,7 +278,7 @@ enum SkyDipControls {
               let existing = AX.value(fresh, "AXValue") as? String,
               current.utf8.elementsEqual(existing.utf8) else { return .stale }
         if let snapshot, !snapshot.matches(fresh, existing) { return .stale }
-        guard AX.set(field, "AXValue", text as CFString, permit: permit) else { return .unconfirmed }
+        guard AX.set(field, "AXValue", text as CFString, permit: permit, at: item.point) else { return .unconfirmed }
         return SkyDipDesktop.verify(permit, message: "Field text verified.") {
             guard let now = locate(item.point, target, candidate: item), CFEqual(field, now),
                   let value = AX.value(now, "AXValue") as? String else { return false }
@@ -295,7 +295,7 @@ enum SkyDipControls {
                 guard AX.value(node, "AXSelected") as? Bool == false,
                       let fresh = locate(item.point, target, candidate: item), CFEqual(node, fresh)
                 else { return .stale }
-                guard AX.set(node, "AXSelected", kCFBooleanTrue, permit: permit) else { return .unconfirmed }
+                guard AX.set(node, "AXSelected", kCFBooleanTrue, permit: permit, at: item.point, kind: .select) else { return .unconfirmed }
                 return SkyDipDesktop.verify(permit, message: "Selection verified.") {
                     SkyDipDesktop.target(matching: target.pid)?.sameWindow(as: target) == true &&
                         AX.inWindow(node, target) && AX.value(node, "AXSelected") as? Bool == true
@@ -308,7 +308,7 @@ enum SkyDipControls {
         let before = Evidence(node, destination: item.destination, target: target)
         guard let fresh = locate(item.point, target, candidate: item), CFEqual(node, fresh) else { return .stale }
         var status = AXError.failure
-        guard permit.issue({ status = AXUIElementPerformAction(node, "AXPress" as CFString) }) else { return .stopped }
+        guard permit.issue(at: item.point, kind: .press, { status = AXUIElementPerformAction(node, "AXPress" as CFString) }) else { return .stopped }
         // A timed-out AX request may already have taken effect. Only observe.
         guard status == .success || status == .cannotComplete else { return .unconfirmed }
         return before.verify(node, target, permit)
@@ -330,7 +330,7 @@ enum SkyDipControls {
         if exactFocus() { return .init(.verified, "Focused \(item.label).") }
         guard let current = locate(item.point, target, candidate: item), CFEqual(current, field),
               SkyDipDesktop.target(matching: target.pid) == target else { return .stale }
-        _ = AX.set(field, "AXFocused", kCFBooleanTrue, permit: permit)
+        _ = AX.set(field, "AXFocused", kCFBooleanTrue, permit: permit, at: item.point, kind: .focus)
         return SkyDipDesktop.verify(permit, seconds: 0.35, message: "Focused \(item.label).", matches: exactFocus)
     }
 
@@ -363,7 +363,7 @@ enum SkyDipControls {
         guard let fresh = locate(point, target), CFEqual(node, fresh),
               NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == number else { return .stale }
         // Cancellation cannot strand a button down or redirect the up event.
-        guard permit.issue({
+        guard permit.issue(at: point, kind: .press, {
             down.postToPid(target.pid)
             up.postToPid(target.pid)
         }) else { return .stopped }

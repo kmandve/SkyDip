@@ -43,13 +43,15 @@ public final class SkyDipReviewedControl: @unchecked Sendable, Equatable, Custom
     }
 
     func press(_ target: SkyDipTarget, permit: SkyDipPermit) -> SkyDipResult {
+        let point: CGPoint?
+        if case .button(let candidate) = choice { point = candidate.point } else { point = nil }
         guard matches(target, permit), let bound = Self.locate(choice, in: target),
               CFEqual(bound.0, node), bound.1 == fingerprint,
               SkyDipDesktop.target(matching: target.pid) == target, matches(target, permit) else { return .stale }
         spent = true
         var status = AXError.failure
         AXUIElementSetMessagingTimeout(node, 0.05)
-        guard permit.issue({ status = AXUIElementPerformAction(node, kAXPressAction as CFString) }) else { return .stopped }
+        guard permit.issue(at: point, kind: .press, { status = AXUIElementPerformAction(node, kAXPressAction as CFString) }) else { return .stopped }
         // A disappearing control does not prove a transaction succeeded. The
         // app may also open its own confirmation sheet. Never retry this press.
         if status == .success {

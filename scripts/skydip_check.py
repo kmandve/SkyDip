@@ -24,7 +24,7 @@ GROUPS = {
 CLARIFY = {"ambiguous", "fresh03", "trial10", "daily09"}
 CASES = set().union(*GROUPS.values())
 PHASES = {"onset", "partial", "release", "commit", "routed", "accessibility", "vision", "model",
-          "decision", "review", "approved", "queued", "nativeResult", "receipt", "feedback", "effect", "wall"}
+          "decision", "review", "approved", "queued", "dispatch", "nativeResult", "receipt", "feedback", "effect", "wall"}
 TIMES = {p + "_ms" for p in PHASES}
 FLAGS = {"SKYDIP_GOAL_EVALUATION", "SKYDIP_FRESH_GOALS", "SKYDIP_CHALLENGE_GOALS", "SKYDIP_EVERYDAY_GOALS"}
 

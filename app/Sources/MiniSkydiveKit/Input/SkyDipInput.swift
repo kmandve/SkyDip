@@ -149,12 +149,12 @@ public final class SkyDipInput: @unchecked Sendable {
     }
 
     public func execute(_ command: SkyDipCommand, target: SkyDipTarget?, generation: UInt64,
-                        id: UUID = UUID()) async -> SkyDipResult {
+                        id: UUID = UUID(), observeDispatch: ((SkyDipDispatch) -> Void)? = nil) async -> SkyDipResult {
         let expires = ProcessInfo.processInfo.systemUptime + 1
         return await withTaskCancellationHandler(operation: {
             await withCheckedContinuation { continuation in
                 queue.async {
-                    let permit = SkyDipPermit(owner: self, generation: generation)
+                    let permit = SkyDipPermit(owner: self, generation: generation, observe: observeDispatch)
                     guard permit.active else { return continuation.resume(returning: .stopped) }
                     if self.receiptEpoch != generation {
                         self.receiptEpoch = generation
@@ -284,9 +284,34 @@ public final class SkyDipInput: @unchecked Sendable {
     }
 }
 
+/// Transient feedback after an input passed the final cancellation gate.
+/// The indicator is not evidence of success. Nothing here contains user text.
+public struct SkyDipDispatch: Sendable {
+    public enum Kind: Sendable {
+        case key, press, rightClick, doubleClick, focus, edit, hover, drag, scroll, select
+    }
+    public let instant: ContinuousClock.Instant
+    public let point: CGPoint?
+    public let kind: Kind
+}
+
 struct SkyDipPermit {
     let owner: SkyDipInput
     let generation: UInt64
+    var observe: ((SkyDipDispatch) -> Void)? = nil
     var active: Bool { owner.generation == generation }
-    func issue(_ send: () -> Void) -> Bool { owner.issue(generation, send) }
+
+    func issue(at point: CGPoint? = nil, kind: SkyDipDispatch.Kind = .key, _ send: () -> Void) -> Bool {
+        guard let observe else { return owner.issue(generation, send) }
+        var timestamp: ContinuousClock.Instant?
+        let sent = owner.issue(generation) {
+            timestamp = .now
+            send()
+        }
+        // Never wait for the overlay or call the observer under the input lock.
+        if let timestamp {
+            observe(SkyDipDispatch(instant: timestamp, point: point, kind: kind))
+        }
+        return sent
+    }
 }

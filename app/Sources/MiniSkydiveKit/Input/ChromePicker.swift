@@ -98,6 +98,7 @@ enum ChromePicker {
             selected = cards[index]
         } catch { return .init(.denied, "More than one profile matches that name.") }
         let button = selected.button
+        let point = AX.center(button, in: expected.bounds)
         guard let before = AX.value(application, "AXWindows") as? [AnyObject],
               before.contains(where: { CFEqual($0, window) }),
               isPicker(webURL(AX.value(root, "AXURL"))),
@@ -108,7 +109,8 @@ enum ChromePicker {
               AX.inWindow(button, expected),
               SkyDipDesktop.target(matching: expected.pid)?.sameIdentity(as: expected) == true else { return .stale }
         var result = AXError.failure
-        guard permit.issue({ result = AXUIElementPerformAction(button, kAXPressAction as CFString) }) else { return .stopped }
+        guard permit.issue(at: point, kind: .press, { result = AXUIElementPerformAction(button, kAXPressAction as CFString) })
+        else { return .stopped }
         guard result == .success || result == .cannotComplete else { return .unconfirmed }
         return SkyDipDesktop.verify(permit, seconds: 5, message: "Opened \(selected.title).") {
             guard let current = SkyDipDesktop.target(matching: expected.pid), let active = current.window,

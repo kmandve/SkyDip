@@ -159,6 +159,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var monitors: [Any] = []
     let hotkeys = GlobalHotkeyMonitor()
     var lastPointer = CGPoint.zero
+    private var cursor: AgentCursor?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         desk.showBar = { [weak self] in self?.openBar() }
@@ -174,6 +175,12 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             for (i, box) in boxes.enumerated() { self?.highlight(box, number: i + 1) }
         }
         desk.mark = { [weak self] rect in self?.highlight(rect) }
+        desk.showCursor = { [weak self] point, kind in
+            guard let self else { return }
+            if self.cursor == nil { self.cursor = AgentCursor() }
+            self.cursor?.show(point, kind: kind)
+        }
+        desk.hideCursor = { [weak self] in self?.cursor?.hide() }
         desk.connect()
         bar.isOpaque = false
         bar.backgroundColor = .clear
@@ -295,6 +302,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func place() {
+        cursor?.hide()
         guard let frame = NSScreen.main?.visibleFrame else { return }
         if let saved = UserDefaults.standard.string(forKey: "CompanionOrigin") {
             let origin = NSPointFromString(saved)

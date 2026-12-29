@@ -124,6 +124,9 @@ struct OptionsView: View {
                 Toggle("Direct control", isOn: $desk.direct).disabled(!desk.drive)
                     .onChange(of: desk.direct) { _ in desk.stop("Control mode changed."); desk.rememberPreferences() }
                 note("Skip review for ordinary clicks, tab and window closes, and empty fields. Sensitive actions still need a click. Esc stops the task.")
+                Toggle("Show SkyDip’s cursor", isOn: $desk.showsCursor)
+                    .onChange(of: desk.showsCursor) { _ in desk.rememberPreferences() }
+                    .help("See where SkyDip clicks, types, drags or scrolls. Your pointer stays free.")
             } header: { Text("Desktop control") }
             Section {
                 TextField("My profile name", text: $desk.displayName, prompt: Text("Name on the profile"))

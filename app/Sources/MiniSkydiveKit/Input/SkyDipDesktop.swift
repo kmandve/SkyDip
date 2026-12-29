@@ -59,10 +59,22 @@ enum AX {
         return field
     }
 
-    static func set(_ node: AXUIElement, _ name: String, _ data: CFTypeRef, permit: SkyDipPermit) -> Bool {
+    static func center(_ node: AXUIElement, in bounds: CGRect) -> CGPoint? {
+        let values = attributes(node, ["AXPosition", "AXSize"])
+        var origin = CGPoint.zero, size = CGSize.zero
+        guard read(values["AXPosition"], type: .cgPoint, into: &origin),
+              read(values["AXSize"], type: .cgSize, into: &size),
+              size.width > 0, size.height > 0 else { return nil }
+        let point = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+        return bounds.contains(point) ? point : nil
+    }
+
+    static func set(_ node: AXUIElement, _ name: String, _ data: CFTypeRef, permit: SkyDipPermit,
+                    at point: CGPoint? = nil, kind: SkyDipDispatch.Kind = .edit) -> Bool {
         AXUIElementSetMessagingTimeout(node, 0.030)
         var status = AXError.failure
-        guard permit.issue({ status = AXUIElementSetAttributeValue(node, name as CFString, data) }) else { return false }
+        guard permit.issue(at: point, kind: kind, { status = AXUIElementSetAttributeValue(node, name as CFString, data) })
+        else { return false }
         return status == .success
     }
 
@@ -185,7 +197,7 @@ enum SkyDipDesktop {
     /// Target the captured process. No modifier key is held across an await.
     /// Even a takeover between down and up must deliver the matching release.
     static func key(_ code: Int, _ flags: CGEventFlags, _ expected: SkyDipTarget,
-                            _ permit: SkyDipPermit) -> Bool {
+                    _ permit: SkyDipPermit, at point: CGPoint? = nil) -> Bool {
         guard permit.active, stillFocused(expected),
               let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: false) else { return false }
@@ -193,7 +205,7 @@ enum SkyDipDesktop {
             event.flags = flags
             event.setIntegerValueField(.eventSourceUserData, value: MiniSkydiveConstants.syntheticEventTag)
         }
-        return permit.issue {
+        return permit.issue(at: point, kind: point == nil ? .key : .select) {
             down.postToPid(expected.pid)
             up.postToPid(expected.pid)
         }
@@ -254,7 +266,9 @@ enum SkyDipDesktop {
                   AX.inWindow(button, expected), AX.value(button, "AXEnabled") as? Bool == true,
                   target(matching: expected.pid) == expected else { return .unavailable }
             var status: AXError = .failure
-            guard permit.issue({ status = AXUIElementPerformAction(button, kAXPressAction as CFString) }) else { return .stopped }
+            guard permit.issue(at: AX.center(button, in: expected.bounds), kind: .press, {
+                status = AXUIElementPerformAction(button, kAXPressAction as CFString)
+            }) else { return .stopped }
             guard status == .success || status == .cannotComplete else { return .unconfirmed }
             return verify(permit, seconds: 1.6, message: "Closed the window.", matches: vanished)
         case .closeTab:
@@ -262,7 +276,8 @@ enum SkyDipDesktop {
                 return .init(.denied, "I can’t identify the active tab in this window.")
             }
             let selected = before.tabs[before.selected]
-            guard key(kVK_ANSI_W, .maskCommand, expected, permit) else { return .stale }
+            guard key(kVK_ANSI_W, .maskCommand, expected, permit, at: AX.center(selected, in: expected.bounds))
+            else { return .stale }
             return verify(permit, seconds: 1.4, message: "Closed the tab.") {
                 if before.tabs.count == 1 { return vanished() }
                 guard let after = tabs(before.group), after.tabs.count == before.tabs.count - 1 else { return false }
@@ -385,7 +400,9 @@ enum SkyDipDesktop {
               target(matching: expected.pid) == expected else { return .stale }
         if index == current.selected { return .init(.verified, "Already on tab \(index + 1).") }
         var status = AXError.failure
-        guard permit.issue({ status = AXUIElementPerformAction(selected, kAXPressAction as CFString) }) else {
+        guard permit.issue(at: AX.center(selected, in: expected.bounds), kind: .select, {
+            status = AXUIElementPerformAction(selected, kAXPressAction as CFString)
+        }) else {
             return .stopped
         }
         // A timed-out AX press can still have reached the browser. Inspect
@@ -542,7 +559,7 @@ enum SkyDipDesktop {
               target() == expected, AX.hit(point, expected) != nil else { return .stale }
         wheel.location = point
         wheel.setIntegerValueField(.eventSourceUserData, value: MiniSkydiveConstants.syntheticEventTag)
-        guard permit.issue({ wheel.postToPid(expected.pid) }) else { return .stopped }
+        guard permit.issue(at: point, kind: .scroll, { wheel.postToPid(expected.pid) }) else { return .stopped }
         guard let bar, let before else { return .unconfirmed }
         return verify(permit, message: count > 0 ? "Scrolled down." : "Scrolled up.") {
             guard stillFocused(expected), let current = AX.value(bar, "AXValue") as? NSNumber else { return false }
@@ -570,10 +587,10 @@ enum SkyDipDesktop {
                       target() == expected, let now = AX.hit(point, expected),
                       CFEqual(hit, now) else { return .stale }
                 if row {
-                    guard AX.set(item, attr, kCFBooleanTrue, permit: permit) else { return .unconfirmed }
+                    guard AX.set(item, attr, kCFBooleanTrue, permit: permit, at: point, kind: .select) else { return .unconfirmed }
                 } else {
                     var status = AXError.failure
-                    guard permit.issue({ status = AXUIElementPerformAction(item, "AXPress" as CFString) }) else {
+                    guard permit.issue(at: point, kind: .press, { status = AXUIElementPerformAction(item, "AXPress" as CFString) }) else {
                         return .stopped
                     }
                     guard status == .success else { return .unconfirmed }

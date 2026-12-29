@@ -102,6 +102,11 @@ struct SkyDipBackupTests {
         let desk = Desk(service: Service(localOnly: true))
         try desk.restoreCloud(prefs) { _ in Issue.record("No read"); return nil }
         #expect(!desk.consent && desk.route == .local && desk.backups.isEmpty)
+        desk.route = .sail
+        desk.consent = true
+        desk.cloudAccess = primary
+        desk.checkCloudProfile()
+        #expect(desk.review == nil && !desk.working)
         for method in ["reason", "sail.check", "vercel.check", "vultr.check"] {
             do {
                 _ = try await desk.service.call(method, [:])

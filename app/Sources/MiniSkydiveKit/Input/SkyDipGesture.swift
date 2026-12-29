@@ -87,7 +87,7 @@ public enum SkyDipGesture: Equatable, Sendable {
             switch binding.kind {
             case .hover:
                 guard let move = mouse.event(.mouseMoved, mouse.start, count: 0),
-                      permit.issue({ move.postToPid(target.pid) }) else { return .stopped }
+                      permit.issue(at: mouse.start, kind: .hover, { move.postToPid(target.pid) }) else { return .stopped }
             case .right: return mouse.click(right: true, twice: false)
             case .double: return mouse.click(right: false, twice: true)
             case .drag:
@@ -109,7 +109,7 @@ public enum SkyDipGesture: Equatable, Sendable {
             case .hover:
                 guard let move = mouse.event(.mouseMoved, mouse.start, count: 0),
                       mouse.matches(mouse.start, mouse.initial) else { return .stale }
-                guard permit.issue({ move.postToPid(target.pid) }) else { return .stopped }
+                guard permit.issue(at: mouse.start, kind: .hover, { move.postToPid(target.pid) }) else { return .stopped }
             case .rightClick: return mouse.click(right: true, twice: false)
             case .doubleClick: return mouse.click(right: false, twice: true)
             default: return .unavailable
@@ -221,7 +221,7 @@ private struct Pointer {
             guard let down = event(right ? .rightMouseDown : .leftMouseDown, start, count: count),
                   let up = event(right ? .rightMouseUp : .leftMouseUp, start, count: count),
                   matches(start, initial) else { return count == 1 ? .stale : .unconfirmed }
-            guard permit.issue({
+            guard permit.issue(at: start, kind: right ? .rightClick : (twice ? .doubleClick : .press), {
                 down.postToPid(target.pid)
                 up.postToPid(target.pid)
             }) else { return .stopped }
@@ -233,7 +233,7 @@ private struct Pointer {
         guard let destination = SkyDipControls.locate(end, target, candidate: candidate), matches(end, destination),
               let down = event(.leftMouseDown, start), var release = event(.leftMouseUp, start),
               matches(start, initial) else { return .stale }
-        guard permit.issue({ down.postToPid(target.pid) }) else { return .stopped }
+        guard permit.issue(at: start, kind: .drag, { down.postToPid(target.pid) }) else { return .stopped }
         // Always release at the last point actually posted, even after
         // cancellation, an occluded window, a moving target, or event failure.
         defer { release.postToPid(target.pid) }
@@ -245,7 +245,7 @@ private struct Pointer {
             Thread.sleep(forTimeInterval: 0.006)
             guard matches(p, i == steps ? destination : nil),
                   let move = event(.leftMouseDragged, p), let up = event(.leftMouseUp, p) else { return .unconfirmed }
-            guard permit.issue({ move.postToPid(target.pid) }) else { return .stopped }
+            guard permit.issue(at: p, kind: .drag, { move.postToPid(target.pid) }) else { return .stopped }
             release = up
         }
         return .unconfirmed

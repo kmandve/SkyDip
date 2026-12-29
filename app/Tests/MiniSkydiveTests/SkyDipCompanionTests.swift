@@ -151,6 +151,14 @@ struct SkyDipCompanionTests {
             print("render \(name) \(Int(size.width)) × \(Int(size.height)) pts")
             panel.contentView = nil
         }
+        let cursor = AgentCursor()
+        let mark = cursor.mark
+        mark.layoutInfo = CursorLayout(quartz: CGPoint(x: 320, y: 320), screens: [CGRect(x: 0, y: 0, width: 800, height: 800)])
+        mark.frame = CGRect(x: 0, y: 0, width: 216, height: 112)
+        let rep = try #require(mark.bitmapImageRepForCachingDisplay(in: mark.bounds))
+        mark.cacheDisplay(in: mark.bounds, to: rep)
+        let image = try #require(rep.representation(using: .png, properties: [:]))
+        try image.write(to: folder.appendingPathComponent("cursor.png"), options: .withoutOverwriting)
         for scheme in [ColorScheme.light, .dark] {
             desk.caption = ""
             desk.answer = ""

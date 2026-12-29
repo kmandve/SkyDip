@@ -7,12 +7,14 @@ import MiniSkydiveKit
 struct RequestTrace: Sendable {
     enum Phase: String, Sendable {
         case onset, partial, release, commit, routed, accessibility, vision, model, decision
-        case review, approved, queued, nativeResult, receipt, feedback
+        case review, approved, queued, dispatch, nativeResult, receipt, feedback
     }
     enum Outcome: String, Sendable { case finished, rejected, stopped, uncertain, error, paused }
     struct Step: Sendable {
         let id: UUID
         let requested: ContinuousClock.Instant
+        var dispatched: ContinuousClock.Instant?
+        var posts = 0
         var returned: ContinuousClock.Instant?
         var result: SkyDipResult.Status?
     }
@@ -37,6 +39,14 @@ struct RequestTrace: Sendable {
         guard outcome == nil, steps.count < 128 else { return }
         record(.queued)
         steps.append(Step(id: step, requested: .now))
+    }
+
+    mutating func dispatched(_ step: UUID, at time: ContinuousClock.Instant) {
+        guard outcome == nil, let index = steps.lastIndex(where: { $0.id == step }),
+              steps[index].returned == nil else { return }
+        if steps[index].dispatched == nil { steps[index].dispatched = time }
+        steps[index].posts += 1
+        record(.dispatch, at: time)
     }
 
     mutating func returned(_ step: UUID, _ result: SkyDipResult.Status) {
@@ -74,7 +84,15 @@ extension Desk {
         let request = measuring?.id
         let step = UUID()
         measuring?.enqueue(step)
-        let result = await input.execute(command, target: target, generation: generation, id: step)
+        let scope = interaction
+        let result = await input.execute(command, target: target, generation: generation, id: step) { [weak self] event in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.interaction == scope, self.input.generation == generation,
+                      self.measuring?.id == request, !self.paused else { return }
+                self.measuring?.dispatched(step, at: event.instant)
+                if self.showsCursor, let point = event.point { self.showCursor(point, event.kind) }
+            }
+        }
         if measuring?.id == request { measuring?.returned(step, result.status) }
         return result
     }

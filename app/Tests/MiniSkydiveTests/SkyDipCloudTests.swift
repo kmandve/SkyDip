@@ -59,7 +59,8 @@ struct SkyDipCloudTests {
     }
 
     @Test func sampleReviewIsIsolatedAndPauseDropsSession() async throws {
-        let desk = Desk(input: SkyDipInput(observe: { nil }) { _, _, _ in .init(.denied, "Unavailable") })
+        let desk = Desk(input: SkyDipInput(observe: { nil }) { _, _, _ in .init(.denied, "Unavailable") },
+                        service: Service(localOnly: false))
         desk.route = .vercel
         desk.cloudAccess = .init(route: .vercel, key: "vck_private_fixture", balance: "4.99")
         desk.caption = "private fixture"

@@ -10,6 +10,27 @@ private final class UnconstrainedOverlayPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// MiniSkydive's virtual arrow, also used by the lightweight SkyDip
+/// observation panel without installing the ink canvas or its render loop.
+package enum CompanionPointer {
+    @MainActor package static func panel() -> NSPanel {
+        UnconstrainedOverlayPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless],
+                                  backing: .buffered, defer: true)
+    }
+    package static func path() -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 0, y: 34))
+        p.addLine(to: CGPoint(x: 0, y: 15))
+        p.addLine(to: CGPoint(x: 5, y: 20))
+        p.addLine(to: CGPoint(x: 10, y: 12))
+        p.addLine(to: CGPoint(x: 13, y: 14))
+        p.addLine(to: CGPoint(x: 8, y: 22))
+        p.addLine(to: CGPoint(x: 14, y: 22))
+        p.closeSubpath()
+        return p
+    }
+}
+
 /// Observable state for on-screen Metal ink, draw toolbar, and bottom captions.
 public final class OverlayModel: ObservableObject {
     @Published public var drawModeActive: Bool = false
@@ -251,16 +272,7 @@ public final class OverlayController {
             container.position = targetPt
 
             let arrow = CAShapeLayer()
-            let p = CGMutablePath()
-            p.move(to: CGPoint(x: 0, y: 34))
-            p.addLine(to: CGPoint(x: 0, y: 15))
-            p.addLine(to: CGPoint(x: 5, y: 20))
-            p.addLine(to: CGPoint(x: 10, y: 12))
-            p.addLine(to: CGPoint(x: 13, y: 14))
-            p.addLine(to: CGPoint(x: 8, y: 22))
-            p.addLine(to: CGPoint(x: 14, y: 22))
-            p.closeSubpath()
-            arrow.path = p
+            arrow.path = CompanionPointer.path()
             arrow.fillColor = NSColor(hex: 0x0EA5E9).cgColor
             arrow.strokeColor = NSColor.white.cgColor
             arrow.lineWidth = 1.4
