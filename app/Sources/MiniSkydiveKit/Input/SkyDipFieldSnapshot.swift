@@ -52,9 +52,16 @@ public struct SkyDipFieldSnapshot: @unchecked Sendable, Equatable, CustomStringC
     static func inserting(_ text: String, into current: String, selection: NSRange) -> String? {
         guard SkyDipCommand.validDraft(text), current.isEmpty || SkyDipCommand.validDraft(current),
               selection.location >= 0, selection.location <= current.utf16.count,
-              selection.length >= 0, selection.length <= current.utf16.count - selection.location,
-              let range = Range(selection, in: current) else { return nil }
-        let changed = current.replacingCharacters(in: range, with: text)
+              selection.length >= 0, selection.length <= current.utf16.count - selection.location else { return nil }
+        // Foundation can round a zero-length range inside a surrogate pair.
+        // Resolve both ends at exact extended grapheme boundaries ourselves.
+        func boundary(_ offset: Int) -> String.Index? {
+            if offset == current.utf16.count { return current.endIndex }
+            return current.indices.first { $0.utf16Offset(in: current) == offset }
+        }
+        guard let start = boundary(selection.location), let end = boundary(selection.location + selection.length)
+        else { return nil }
+        let changed = current.replacingCharacters(in: start..<end, with: text)
         return SkyDipCommand.validDraft(changed) ? changed : nil
     }
 }
