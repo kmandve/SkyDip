@@ -88,10 +88,16 @@ enum GoalEvidence {
 
     static func value(for label: String, lines: [String]) -> String? {
         let expected = tokens(label)
+        let short = expected.count > 1 && expected.last == "number" ? Array(expected.dropLast()) : []
         var matches = [String]()
         for line in lines {
             let parts = line.split(whereSeparator: { $0.isWhitespace || $0 == ":" })
-            guard let last = parts.last, tokens(parts.dropLast().joined(separator: " ")) == expected else { continue }
+            guard let last = parts.last else { continue }
+            let key = tokens(parts.dropLast().joined(separator: " "))
+            if key != expected {
+                guard !short.isEmpty, key == short else { continue }
+                guard last.allSatisfy({ $0.isNumber && $0.isASCII }) else { return nil }
+            }
             guard (1...48).contains(last.count),
                   last.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
             matches.append(String(last))
@@ -103,7 +109,8 @@ enum GoalEvidence {
         let words = Set(tokens(goal))
         return !words.isDisjoint(with: ["cheapest", "smallest", "largest", "least", "lowest", "highest",
                                          "minimum", "maximum", "best", "compare", "fastest", "earliest", "latest"])
-            || goal.localizedCaseInsensitiveContains("most expensive")
+            || ["most expensive", "most recent", "least recent", "newest", "oldest"]
+                .contains(where: goal.localizedCaseInsensitiveContains)
     }
 
     /// Add arithmetic to the evidence for price comparisons. Limit this to

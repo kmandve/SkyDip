@@ -587,22 +587,25 @@ extension Desk {
                     let question: String?
                     if case .consult = step { question = goal } else { question = nil }
                     page = try await snapshot(job, scope: scope, pixels: true, question: question)
-                    if case .goal = step, page.view.complete, job.adjustments.isEmpty {
-                        if let label = GoalEvidence.duplicate(page.view.candidates, goal: goal) {
+                    if page.view.complete, job.adjustments.isEmpty {
+                        if question == nil, let label = GoalEvidence.duplicate(page.view.candidates, goal: goal) {
                             answer = "Which “\(label)” do you mean? Focus the intended one or specify a unique label."
                             suspend(job)
                             return "Multiple matches. No input sent."
                         }
-                        if !job.history.isEmpty, page.view.candidates.isEmpty,
-                           let exact = GoalEvidence.exactAnswer(goal, lines: page.view.visibleText)
-                                ?? GoalEvidence.measuredAnswer(goal, lines: page.view.visibleText) {
+                        let settled = !job.history.isEmpty && page.view.candidates.isEmpty
+                        let literal = settled && question == nil ?
+                            GoalEvidence.exactAnswer(goal, lines: page.view.visibleText) : nil
+                        if (question != nil || settled),
+                           let exact = literal ?? GoalEvidence.measuredAnswer(goal, lines: page.view.visibleText) {
                             answer = exact
                             if job.index + 1 < job.steps.count {
                                 try job.finishStage(exact)
                                 stepsDone = job.history
                                 continue
                             }
-                            return "Read from the window · \(job.history.count) verified steps"
+                            return job.history.isEmpty ? "Read from the window." :
+                                "Read from the window · \(job.history.count) verified steps"
                         }
                     }
                     try job.decision()

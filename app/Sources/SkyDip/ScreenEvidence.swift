@@ -24,7 +24,16 @@ extension GoalEvidence {
     /// missing or additional criteria for the model. Ties have no winner.
     static func orderedFacts(_ lines: [String], for request: String) -> [String] {
         let goal = request.lowercased()
-        guard comparison(goal), lines.count <= 160 else { return [] }
+        guard lines.count <= 160 else { return [] }
+        let newest = ["most recent", "latest", "newest"].contains(where: goal.contains)
+        let oldest = ["least recent", "oldest", "earliest"].contains(where: goal.contains)
+        if newest != oldest {
+            let rows = lines.compactMap { line in minute(line).map { ($0, line) } }
+                .sorted { newest ? $0.0 > $1.0 : $0.0 < $1.0 }
+            guard rows.count > 1, rows[0].0 != rows[1].0 else { return [] }
+            return rows.prefix(5).map(\.1)
+        }
+        guard comparison(goal) else { return [] }
         let low = ["least", "lowest", "cheapest", "smallest", "minimum"].contains(where: goal.contains)
         let high = ["highest", "most expensive", "largest", "maximum"].contains(where: goal.contains)
         guard low != high else { return [] }
@@ -129,6 +138,9 @@ extension GoalEvidence {
     static func annotated(_ lines: [String], for goal: String) -> [String] {
         let request = goal.lowercased()
         var output = comparison(goal) ? sums(lines) : lines
+        if let notes = timeTable(lines, request: request) {
+            for (index, note) in notes { output[index] += note }
+        }
         if ["recent", "newest", "latest", "earliest", "oldest", "chronological"].contains(where: request.contains) {
             let stamps = lines.map(minute)
             let times = stamps.compactMap { $0 }
@@ -148,5 +160,45 @@ extension GoalEvidence {
             }
         }
         return output
+    }
+
+    /// Compare 24-hour times on the same row as the transfer count. These
+    /// are advisory facts, never a choice or authorization to act.
+    private static func timeTable(_ lines: [String], request: String) -> [Int: String]? {
+        guard (2...100).contains(lines.count), request.utf8.count < 1000,
+              request.contains("before ") || request.contains("after ") || request.contains("by ") else { return nil }
+        func minutes(_ value: String) -> Int? {
+            let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count == 2, (1...2).contains(parts[0].count), parts[1].count == 2,
+                  parts.allSatisfy({ $0.allSatisfy(\.isNumber) }),
+                  let h = Int(parts[0]), let m = Int(parts[1]), h < 24, m < 60 else { return nil }
+            return h * 60 + m
+        }
+        let terms = request.split { !$0.isLetter && !$0.isNumber && $0 != ":" }.map(String.init)
+        let dates = terms.indices.filter { terms[$0].contains(":") }
+        guard dates.count == 1, let index = dates.first, index > 0,
+              ["before", "after", "by"].contains(terms[index - 1]),
+              !terms.contains("am"), !terms.contains("pm"), let limit = minutes(terms[index]) else { return nil }
+        func columns(_ line: String) -> [String] {
+            line.lowercased().components(separatedBy: CharacterSet(charactersIn: "·|\t"))
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        let names = columns(lines[0])
+        let times = names.indices.filter { ["time", "arrival", "arrives", "departs", "departure"].contains(names[$0]) }
+        let counts = names.indices.filter { ["transfers", "connections", "changes", "stops"].contains(names[$0]) }
+        guard times.count == 1, let time = times.first, counts.count <= 1 else { return nil }
+        var result = [Int: String]()
+        for i in lines.indices.dropFirst() {
+            let row = columns(lines[i])
+            guard row.count == names.count, let value = minutes(row[time]) else { return nil }
+            var note = value == limit ? "at cutoff" : (value < limit ? "before cutoff" : "after cutoff")
+            if let count = counts.first {
+                guard let n = Int(row[count]), (0...99).contains(n) else { return nil }
+                if names[count] == "stops" { note += n == 0 ? ", nonstop" : ", makes stops" }
+                else { note += n == 0 ? ", direct" : ", requires transfer" }
+            }
+            result[i] = " [\(note)]"
+        }
+        return result
     }
 }

@@ -9,11 +9,48 @@ extension GoalEvidence {
         guard (1...100).contains(lines.count), goal.utf8.count <= 1000,
               lines.allSatisfy({ $0.utf8.count <= 240 }) else { return nil }
         let query = goal.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.contains("percent") || query.contains("%") { return percentage(query, lines) }
         if query.contains("time") || query.contains("when") {
             if let time = businessHours(query, lines) { return time }
         }
         guard query.hasPrefix("which ") else { return nil }
         return deliveredPrice(query, lines)
+    }
+
+    private static let shareQuestion = regex(#"^what (?:percentage|percent|%)(?: of (?:the |these )?[a-z]+)? (?:is|are) ([a-z]+(?: [a-z]+)?)\??(?: (?:give|return|reply|answer|report)(?: with)? (?:just|only) (?:the )?number)?[.!]?$"#)
+    private static let countRow = regex(#"^([a-z]+(?: [a-z]+)?)\s*:\s*([0-9]{1,9})$"#)
+
+    /// A sum of arbitrary counts is not a denominator. Restrict exact
+    /// calculation to a stated total or a known, complete status partition.
+    private static func percentage(_ query: String, _ lines: [String]) -> String? {
+        guard let request = groups(shareQuestion, query)?.first, (2...6).contains(lines.count) else { return nil }
+        func key(_ text: String) -> String {
+            switch text {
+            case "completed", "finished", "done": return "complete"
+            default: return text
+            }
+        }
+        var counts = [String: Int]()
+        for (i, line) in lines.enumerated() {
+            let row = line.lowercased().trimmingCharacters(in: .whitespaces)
+            if i == 0, let last = row.split(separator: " ").last, ["summary", "status", "progress", "overview", "breakdown"].contains(last),
+               row.count < 60, row.allSatisfy({ $0.isLetter || $0 == " " }) { continue }
+            guard let match = groups(countRow, row), let n = Int(match[1]),
+                  counts.updateValue(n, forKey: key(match[0])) == nil else { return nil }
+        }
+        let total = counts.removeValue(forKey: "total")
+        guard let n = counts[key(request)] else { return nil }
+        let partitions: [Set<String>] = [["complete", "in progress", "not started"], ["complete", "incomplete"],
+            ["complete", "remaining"], ["open", "closed"], ["passed", "failed"], ["yes", "no"], ["present", "absent"]]
+        let sum = counts.values.reduce(0, +)
+        guard (total != nil && counts.count == 1) ||
+                (partitions.contains(Set(counts.keys)) && (total == nil || sum == total)) else { return nil }
+        let denominator = total ?? sum
+        // Keep rounding decisions with the user/model when the exact result
+        // needs more than two decimal places.
+        guard denominator > 0, n <= denominator, n * 10_000 % denominator == 0 else { return nil }
+        let value = Decimal(n) * 100 / Decimal(denominator)
+        return NSDecimalNumber(decimal: value).stringValue + (query.contains("number") ? "" : "%")
     }
 
     private static let week = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]

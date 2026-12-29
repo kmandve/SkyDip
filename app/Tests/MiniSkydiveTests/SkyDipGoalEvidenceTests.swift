@@ -4,6 +4,48 @@ import Testing
 import MiniSkydiveKit
 
 struct SkyDipGoalEvidenceTests {
+    @Test func labelledNumberRequiresUnambiguousUnqualifiedDigits() {
+        let question = "Find the correct stream. Report just the channel number."
+        #expect(GoalEvidence.exactAnswer(question, lines: ["Live", "Channel 104"]) == "104")
+        #expect(GoalEvidence.exactAnswer(question, lines: ["Channel number: 46"]) == "46")
+        for rows in [["Subchannel 101"], ["Channel B15"], ["Channel 05", "Channel 99"],
+                     ["Channel 8", "Channel number 10"], ["Channel 99 or 104"]] {
+            #expect(GoalEvidence.exactAnswer(question, lines: rows) == nil)
+        }
+    }
+
+    @Test func countsOnlyFromOneCoherentBreakdown() {
+        let query = "What percent of the lessons are completed?"
+        let data = ["Progress", "Not started: 6", "In progress: 1", "Completed: 13"]
+        #expect(GoalEvidence.measuredAnswer(query, lines: data) == "65%")
+        #expect(GoalEvidence.measuredAnswer("What percentage of tasks are in progress? Give just the number.",
+                                           lines: data) == "5")
+        #expect(GoalEvidence.measuredAnswer("What percent are closed?", lines: ["Closed: 15", "Open: 5"]) == "75%")
+        #expect(GoalEvidence.measuredAnswer("What percent are open?", lines: ["Open: 3", "Total: 8"]) == "37.5%")
+        for extra in ["Finished: 15", "Total: 30", "Other: 2", "Completed: 3", "Done: 6",
+                      "More categories…", "Errors: 3", "Completed: -2"] {
+            #expect(GoalEvidence.measuredAnswer(query, lines: data + [extra]) == nil)
+        }
+        #expect(GoalEvidence.measuredAnswer(query, lines: ["Completed: 0", "Not started: 0"]) == nil)
+        #expect(GoalEvidence.measuredAnswer("What percent of lessons are complete and why?", lines: data) == nil)
+        #expect(GoalEvidence.measuredAnswer("What percentage increased?", lines: data) == nil)
+    }
+
+    @Test func includeTimeAndTransferConstraintsInTheSameRow() {
+        let query = "Find a direct bus arriving before 17:20"
+        let rows = ["Bus | Arrival | Transfers", "J2 | 17:20 | 0", "J3 | 17:18 | 0", "J4 | 16:30 | 1"]
+        let result = GoalEvidence.annotated(rows, for: query)
+        #expect(result[1].contains("at cutoff") && result[1].contains("direct"))
+        #expect(result[2].contains("before cutoff") && result[2].contains("direct"))
+        #expect(result[3].contains("before cutoff") && result[3].contains("requires transfer"))
+        for unrelated in ["Find a direct bus", "Find a train before 8:00 pm", "Which is red?",
+                          "Between 10:30 and 18:00", "before 24:21"] {
+            #expect(GoalEvidence.annotated(rows, for: unrelated) == rows)
+        }
+        let bad = ["Bus | Arrival | Transfers", "A | 08:30 | 2", "Data missing"]
+        #expect(GoalEvidence.annotated(bad, for: query) == bad)
+    }
+
     @Test func exactReadingOnlyForOneUnambiguousTime() {
         let question = "What time does it close on Thursday?"
         let rows = ["Opening hours", "Monday 09:15–17:30", "Thu: 9:00 - 16:45", "Fri 09:00 to 18:00"]
@@ -89,6 +131,11 @@ struct SkyDipGoalEvidenceTests {
     }
 
     @Test func timeRankingHandlesCrossingMidnightAndTies() {
+        let items = ["Conversation", "Today 00:01 Beetle", "Yesterday 23:57 Rose", "Today 11:39 Amber"]
+        #expect(GoalEvidence.orderedFacts(items, for: "what is the most recent message?").first == items[3])
+        #expect(GoalEvidence.orderedFacts(items, for: "show oldest first").first == items[2])
+        #expect(GoalEvidence.orderedFacts(items + ["Today 11:39 Navy"], for: "latest").isEmpty)
+        #expect(GoalEvidence.orderedFacts(items, for: "compare oldest and newest").isEmpty)
         let rows = ["Today 01:04 A", "Yesterday 23:59 B", "Today 13:33 C", "Header"]
         let output = GoalEvidence.annotated(rows, for: "Who posted most recently?")
         #expect(output[1].contains("earliest shown") && output[2].contains("latest shown"))
