@@ -196,7 +196,7 @@ extension Desk {
     private func readiness(_ text: String, job: SkyDipProgress, scope: UUID, field: Bool = false,
                            assertion: Bool = false, allowOCR: Bool = true, timeout: Int? = nil,
                            evidence: StepEvidence? = nil) async throws -> TaskPage? {
-        let end = uptime + Double(timeout ?? (assertion ? 15 : 4))
+        let end = min(job.deadline, uptime + Double(timeout ?? (assertion ? 15 : 4)))
         var nextOCR: TimeInterval = 0
         var delay = 55
         repeat {
@@ -629,6 +629,8 @@ extension Desk {
                     let matches = page.match(label, field: field)
                     if matches.count > 1 { throw SkyDipBlock.ambiguous }
                     if let item = matches.first {
+                        guard page.view.complete, try page.view.unique(item) == item else { throw SkyDipBlock.changed }
+                        selected = item
                         if case .fill(_, let value) = step { next = .fill(item, value) }
                         else { next = try control(item) }
                     } else if !field, let image = page.image, let point = try ocrHit(label, image) {
@@ -637,6 +639,15 @@ extension Desk {
                     } else { throw SkyDipBlock.changed }
                     summary = field ? "Filled \(label)" : "Activated \(label)"
                 case .consult(let goal), .goal(let goal):
+                    if case .consult = step, job.index > 0, job.adjustments.isEmpty,
+                       let route = SkyDipNavigation.parse(goal) {
+                        let fresh = try await snapshot(job, scope: scope, pixels: false)
+                        if fresh.view.complete,
+                           let value = GoalEvidence.value(for: route.field, lines: fresh.view.visibleText) {
+                            answer = value
+                            return "Read \(route.field) · \(job.history.count) verified steps"
+                        }
+                    }
                     if job.history.isEmpty, job.adjustments.isEmpty, case .goal = step,
                        let action = GoalEvidence.firstTab(goal) {
                         // A request can reference material on both sides of a
@@ -792,7 +803,7 @@ extension Desk {
                 let fresh: TaskPage
                 if case .namedGesture = step {
                     fresh = try await snapshot(job, scope: scope, pixels: false)
-                } else if explicit != nil || (model && !plannedNavigation) || checkPixels || uptime - page.view.time > 0.25 {
+                } else if explicit != nil || selected != nil || (model && !plannedNavigation) || checkPixels || uptime - page.view.time > 0.25 {
                     fresh = try await snapshot(job, scope: scope, pixels: false)
                 } else { fresh = page }
                 guard fresh.view.target == target else { throw SkyDipBlock.changed }
@@ -804,6 +815,17 @@ extension Desk {
                 }
                 if let explicit {
                     guard try step.visibleMatch(in: fresh.view) == explicit else { throw SkyDipBlock.changed }
+                }
+                if !model, let selected {
+                    let name: String
+                    let field: Bool
+                    switch step {
+                    case .press(let label): name = label; field = false
+                    case .fill(let label, _): name = label; field = true
+                    default: throw SkyDipBlock.invalid
+                    }
+                    guard fresh.view.complete, fresh.match(name, field: field) == [selected],
+                          try fresh.view.unique(selected) == selected else { throw SkyDipBlock.changed }
                 }
                 if (model && !plannedNavigation) || checkPixels {
                     var same: Bool

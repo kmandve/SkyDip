@@ -89,6 +89,7 @@ enum GoalEvidence {
     /// A request for one exact labeled value can bypass another inference.
     /// Reject multiple matches, explanatory prose, URLs and sensitive labels.
     static func requestedLabel(_ goal: String) -> String? {
+        if let navigation = SkyDipNavigation.parse(goal) { return navigation.field }
         let request = tokens(goal)
         guard let verb = request.lastIndex(where: { ["reply", "answer", "return", "report", "give"].contains($0) })
         else { return nil }

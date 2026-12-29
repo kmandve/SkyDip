@@ -316,6 +316,12 @@ public struct SkyDipProgress: Sendable {
     public init(start: SkyDipTarget, steps: [SkyDipStep], started: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         self.start = start
         self.steps = steps
+        // The same executor, proof, cancellation and approval checks apply
+        // whether the speaker says each verb or gives a breadcrumb path.
+        if steps.count == 1, case .goal(let request) = steps[0],
+           let route = SkyDipNavigation.parse(request) {
+            self.steps = route.labels.map(SkyDipStep.press) + [.consult(request)]
+        }
         deadline = started + Self.timeLimit
     }
     public var current: SkyDipStep? { steps.indices.contains(index) ? steps[index] : nil }

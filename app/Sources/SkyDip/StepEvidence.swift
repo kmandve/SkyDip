@@ -26,6 +26,8 @@ enum StepEvidence: Equatable {
             switch next {
             case .fill(let name, _), .replace(let name, _): return .control(name, field: true)
             case .press(let name): return .control(name, field: false)
+            case .consult(let request):
+                return SkyDipNavigation.parse(request).map { .labeledValue($0.field) }
             default: return nil
             }
         case .goal(let goal) where job.adjustments.isEmpty: return result(for: goal)

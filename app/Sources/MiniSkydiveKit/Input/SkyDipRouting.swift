@@ -26,6 +26,12 @@ extension SkyDipIntent {
         if case .blocked = SkyDipCommand.parse(text) { return nil }
         if lower.hasPrefix("task ") || lower.hasPrefix("task: ") { return try SkyDipStep.steps(text) }
         if SkyDipWorkflow.parse(text) != nil { return nil }
+        if let route = SkyDipNavigation.parse(text, validate: false) {
+            // Validate all labels before the first click. Never turn an unsafe
+            // path into an in-page search or silently skip a protected step.
+            guard route.labels.allSatisfy(SkyDipInput.safeLabel) else { throw SkyDipBlock.unauthorized }
+            return [.goal(text)]
+        }
         // One direct button request uses the one-shot path, including
         // numbered disambiguation, a remembered pointer and OCR fallback.
         if !lower.contains(" then "), SkyDipCommand.parse(text) != nil, !complexSearch(lower) { return nil }
@@ -99,6 +105,7 @@ extension SkyDipIntent {
 
     public static func complexSearch(_ text: String) -> Bool {
         guard text.hasPrefix("find ") || text.hasPrefix("find me ") else { return false }
+        if SkyDipNavigation.parse(text, validate: false) != nil { return true }
         if ["find me ", "find my ", "find our ", "find a ", "find an "].contains(where: text.hasPrefix) { return true }
         return [" and ", " email ", " message ", " newest ", " latest ", " most ", " cheapest ", " least ",
                 " among ", " first available ", " all ", " from "].contains(where: text.contains)
