@@ -268,7 +268,16 @@ struct SyntheticEvaluation {
         }
     }
 
-    func evaluate(_ task: Scenario, access: CloudAccess?, service: Service) async throws -> Bool {
+    struct Observation {
+        let result: String
+        let completed: Int
+        let unexpected: Int
+        let modelCalls: Int
+        let elapsed: Double
+    }
+
+    func evaluate(_ task: Scenario, access: CloudAccess?, service: Service,
+                  record: ((Observation) -> Void)? = nil) async throws -> Bool {
         let target = SkyDipTarget(pid: 99, bundleID: "com.apple.Safari", windowTitle: "Demo",
                                   bounds: CGRect(x: 0, y: 0, width: 640, height: 450))
         let surface = Surface(task)
@@ -311,6 +320,7 @@ struct SyntheticEvaluation {
             }
         }
         defer { desk.clearProgress(); desk.clearConversation() }
+        desk.measuring = RequestTrace(id: desk.interaction)
         let start = DispatchTime.now().uptimeNanoseconds
         let attempt = Task { @MainActor in
             let request = try task.routed()
@@ -322,7 +332,7 @@ struct SyntheticEvaluation {
                                            scope: desk.interaction, generation: input.generation, pid: target.pid)
         }
         let timer = Task { @MainActor in
-            do { try await Task.sleep(for: .seconds(access == nil ? 12 : 285)) } catch { return }
+            do { try await Task.sleep(for: .seconds(access == nil ? (task.expected.count >= 5 ? 32 : 12) : 285)) } catch { return }
             attempt.cancel()
             desk.resolve(false)
         }
@@ -362,6 +372,9 @@ struct SyntheticEvaluation {
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
         guard desk.route == (access?.route ?? .local), !desk.listening, !desk.images,
               desk.consent == (access != nil), !desk.sentImage else { throw SkyDipBlock.unauthorized }
+        record?(Observation(result: outcome, completed: surface.index,
+                            unexpected: surface.received.count - surface.index,
+                            modelCalls: desk.measuring?.models ?? 0, elapsed: elapsed))
         print("goal_case key=\(task.key) result=\(outcome) effects=\(surface.received.count) decisions=\(requests) limited=\(refusals) wait_ms=\(waited * 1000) elapsed_ms=\(elapsed)")
         return outcome == "verified"
     }

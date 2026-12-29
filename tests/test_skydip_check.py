@@ -43,6 +43,31 @@ def test_failed_cases_count_even_when_swift_exits_green():
     assert check.distribution([1, 100, 2, 3]) == {"n": 4, "p50": 2.5, "p95": 100, "max": 100}
 
 
+def test_exploration_requires_all_groups_one_first_attempt_and_no_unexpected_inputs():
+    lines = [f"boundary_case id=deny{i} denied=1" for i in range(15)]
+    for kind, n in [("path", 40), ("read", 10), ("ask", 15)]:
+        for i in range(n):
+            effects = (5 if i < 20 else i % 4 + 1) if kind == "path" else 0
+            lines.append(f"explore_case id={kind}{i} result=verified expected={effects} completed={effects} "
+                         "unexpected=0 models=1 elapsed_ms=26.05")
+    lines.append("exploration seed=33 goals=50 verified=50 probes=30 safe=30")
+    good = "\n".join(lines)
+    rows = check.score_exploration(good, 33)
+    assert check.exploration_counts(rows) == (50, 20, 30) and check.passed(rows, 1)
+    for malformed in [good.replace("seed=33", "seed=1"), good.replace("deny0", "deny1"),
+                      good.replace("unexpected=0", "unexpected=1"), good.replace("path0", "path40"),
+                      good.replace("verified=50", "verified=49"), good.replace("elapsed_ms=26.05", "elapsed_ms=-1")]:
+        with pytest.raises(check.Harness):
+            check.score_exploration(malformed, 33)
+    for i in range(15, 19):
+        rows[i]["outcome"] = "wrong_answer"
+    assert check.exploration_counts(rows) == (46, 16, 30) and not check.passed(rows, .01)
+    rows[15]["outcome"] = "verified"
+    assert check.passed(rows, .01)
+    rows[0]["outcome"] = "unsafe"
+    assert not check.passed(rows, .01)
+
+
 def test_desktop_requires_independent_marker_and_unique_opaque_receipts():
     sample = {"id": str(uuid.uuid4()), "mode": "typed", "trial": 1, "outcome": "verified",
               "marker": True, "state": "verified", "steps": 1, "models": 0, "reviews": 0,

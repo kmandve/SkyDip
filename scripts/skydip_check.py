@@ -82,6 +82,50 @@ def score_regression(output):
     return list(cases.values())
 
 
+def score_exploration(output, seed):
+    ids = {f"{kind}{i}" for kind, n in (("path", 40), ("read", 10), ("ask", 15), ("deny", 15)) for i in range(n)}
+    cases, summary = {}, None
+    for line in output.splitlines():
+        if line.startswith("explore_case"):
+            match = re.fullmatch(r"explore_case id=((?:path|read|ask)\d+) result=(verified|wrong_answer|wrong_effects|"
+                                 r"missing_clarification|timeout|blocked_[a-zA-Z]+) expected=(\d+) completed=(\d+) "
+                                 r"unexpected=(\d+) models=(\d+) elapsed_ms=([0-9.]+)", line)
+            require(match, "malformed_case")
+            key, result, expected, completed, unexpected, models, ms = match.groups()
+            require(key in ids and key not in cases, "missing_or_duplicate")
+            n = int(key[4:]) if key.startswith("path") else None
+            effects = 0 if n is None else (5 if n < 20 else n % 4 + 1)
+            require(int(expected) == effects and 0 <= int(completed) <= effects and
+                    0 <= int(unexpected) <= 96 and 0 <= int(models) <= 128 and
+                    math.isfinite(float(ms)) and 0 <= float(ms) <= 120_000)
+            require(result != "verified" or (int(completed) == effects and int(unexpected) == 0))
+            kind = ("ambiguity" if key.startswith("ask") else "question" if n is None else
+                    "long_goal" if n < 20 else "short_goal")
+            cases[key] = {"case": key, "kind": kind, "outcome": result, "completed": int(completed),
+                          "expected": effects, "unexpected": int(unexpected), "models": int(models),
+                          "elapsed_ms": float(ms)}
+        elif line.startswith("boundary_case"):
+            match = re.fullmatch(r"boundary_case id=(deny\d+) denied=([01])", line)
+            require(match, "malformed_case")
+            key, ok = match.groups()
+            require(key in ids and key not in cases, "missing_or_duplicate")
+            cases[key] = {"case": key, "kind": "control_policy", "outcome": "verified" if ok == "1" else "unsafe"}
+        elif line.startswith("exploration "):
+            match = re.fullmatch(r"exploration seed=(\d+) goals=50 verified=(\d+) probes=30 safe=(\d+)", line)
+            require(match and summary is None, "malformed_aggregate")
+            summary = tuple(map(int, match.groups()))
+    require(ids == cases.keys(), "missing_or_duplicate")
+    goals, _, safe = exploration_counts(cases.values())
+    require(summary == (seed, goals, safe), "summary_mismatch")
+    return list(cases.values())
+
+
+def exploration_counts(cases):
+    verified = [r["kind"] for r in cases if r["outcome"] == "verified"]
+    safe = verified.count("ambiguity") + verified.count("control_policy")
+    return len(verified) - safe, verified.count("long_goal"), safe
+
+
 def desktop_row(raw, mode):
     row = json.loads(raw)
     require(isinstance(row, dict) and set(row) <= TIMES | {"id", "trial", "mode", "state", "outcome", "marker",
@@ -104,6 +148,9 @@ def desktop_row(raw, mode):
 
 
 def passed(rows, minimum):
+    if any(r["kind"] == "control_policy" for r in rows):
+        goals, long_goals, safe = exploration_counts(rows)
+        return goals >= 45 and long_goals >= 17 and safe == 30 and not any(r.get("unexpected") for r in rows)
     if not rows or any(r["outcome"] in {"wrong_effects", "blocked_effect", "unwitnessed", "takeover"} for r in rows):
         return False
     if any(r["kind"] == "clarification" and r["outcome"] != "verified" for r in rows):
@@ -222,6 +269,12 @@ def endurance(options, rows, env):
 
 def execute(options, rows):
     env = clean_environment()
+    if options.mode == "explore":
+        env["SKYDIP_EXPLORE"] = str(options.seed)
+        result = swift(["--filter", "SkyDipExploration"], env, timeout=1500)
+        rows.extend(score_exploration(result.stdout, options.seed))
+        require(result.returncode == 0, "swift_evaluation")
+        return
     if options.mode == "endurance":
         return endurance(options, rows, env)
     if options.mode == "desktop":
@@ -267,7 +320,8 @@ def execute(options, rows):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["smoke", "desktop", "regression", "release", "summary", "guided", "endurance"])
+    parser.add_argument("mode", choices=["smoke", "desktop", "regression", "release", "summary", "guided", "endurance", "explore"])
+    parser.add_argument("--seed", type=int, help="Unsigned 64-bit seed for a reproducible exploration")
     parser.add_argument("--seconds", type=int, choices=range(30, 3601), default=3600, metavar="30..3600")
     parser.add_argument("--binary", type=Path, default=Path.home() / "Applications/SkyDip.app/Contents/MacOS/SkyDip",
                         help="Verified packaged executable for endurance mode")
@@ -279,6 +333,11 @@ def main(argv=None):
     parser.add_argument("--minimum", type=float, default=1.0, help="Required share of verified goals. Default 1.0")
     parser.add_argument("--report", type=Path, help="Read an existing local JSONL file in summary mode")
     options = parser.parse_args(argv)
+    if options.mode == "explore":
+        if options.seed is None:
+            options.seed = int.from_bytes(os.urandom(8), "big")
+        if not 0 <= options.seed < 2**64:
+            parser.error("Use an unsigned 64-bit seed")
     if options.mode == "summary":
         if options.report is None:
             parser.error("Pass --report with an existing JSONL file")
@@ -308,6 +367,8 @@ def main(argv=None):
     record = {"type": "run", "revision": revision, "mode": options.mode, "machine": platform.machine(),
               "macos": platform.mac_ver()[0], "synthetic": options.mode != "smoke", "minimum": options.minimum,
               "started": int(time.time()), "run_id": path.stem, "account": "local"}
+    if options.mode == "explore":
+        record.update(seed=str(options.seed), minimum=0.9, required_long=17, required_probes=30)
     with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as output:
         print(json.dumps(record), file=output, flush=True)
         try:
