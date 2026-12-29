@@ -24,4 +24,9 @@ struct SkyDipGoalEvaluation {
     func freshAttempts() async throws {
         try await SyntheticEvaluation().run(fresh: true)
     }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SKYDIP_CHALLENGE_GOALS"] == "1"))
+    func challengeAttempts() async throws {
+        try await SyntheticEvaluation().run(fresh: false, challenge: true)
+    }
 }

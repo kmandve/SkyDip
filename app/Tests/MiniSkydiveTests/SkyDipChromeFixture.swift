@@ -58,7 +58,8 @@ struct SkyDipChromeFixture {
             let finished = try #require(desk.lastRequestFinished)
             let d = replay.lastSample.duration(to: finished).components
             let elapsed = Int(Double(d.seconds) * 1000 + Double(d.attoseconds) / 1e15)
-            print("CHROME voice=\(replay.transcripts[0]) final_ms=\(replay.ms) result_ms=\(elapsed) total_with_synthesis=\(start.duration(to: .now)) status=\(desk.status)")
+            let result = "CHROME voice=\(replay.transcripts[0]) final_ms=\(replay.ms) result_ms=\(elapsed) total_with_synthesis=\(start.duration(to: .now)) status=\(desk.status)\n"
+            FileHandle.standardOutput.write(Data(result.utf8))
             return desk.status
         }
         let front = try await speak("Open Chrome")
