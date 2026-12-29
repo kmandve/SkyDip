@@ -462,7 +462,10 @@ extension Desk {
                 case .key(let command):
                     page = try await snapshot(job, scope: scope, pixels: false, targetOnly: expected == nil)
                     if case .gesture = command, page.view.target.bounds != job.start.bounds { throw SkyDipBlock.changed }
-                    next = command
+                    guard let bound = await input.prepared(command, in: page.view.target, generation: generation) else {
+                        throw SkyError("Focus an editable field or name the destination field.")
+                    }
+                    next = bound
                 case .atPointer, .at:
                     page = try await snapshot(job, scope: scope, pixels: false, targetOnly: expected == nil)
                     guard page.view.target.bounds == job.start.bounds else { throw SkyDipBlock.changed }

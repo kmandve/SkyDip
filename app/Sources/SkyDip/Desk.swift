@@ -528,6 +528,8 @@ final class Desk: ObservableObject {
     func perform(_ command: SkyDipCommand, expected: SkyDipTarget?, scope: UUID,
                          generation: UInt64, pid: pid_t?, confirmed: Bool = false) async throws -> String {
         try guardCurrent(scope)
+        var prepared = command
+        var needsReview = !confirmed
         guard drive else { throw SkyError("Control is off. Enable it in SkyDip settings.") }
         var target = expected
         switch command {
@@ -541,15 +543,20 @@ final class Desk: ObservableObject {
             guard let current = target, current.pid == pid,
                   !SkyVision.isExcluded(current.bundleID, exclusions: exclusions)
             else { throw SkyDipBlock.changed }
+            guard let bound = await input.prepared(command, in: current, generation: generation) else {
+                throw SkyError("Focus a named, editable field on the page or use “fill field name with text”.")
+            }
+            prepared = bound
+            if prepared != command { needsReview = true }
         }
         try guardCurrent(scope)
-        if !confirmed, let current = target {
-            try await authorize(command, in: current, scope: scope)
+        if needsReview, let current = target {
+            try await authorize(prepared, in: current, scope: scope)
         }
         try guardCurrent(scope)
         guard drive, generation == input.generation else { throw CancellationError() }
         let span = signposts.beginInterval("Native dispatch and verification")
-        let result = await input.execute(command, target: target, generation: generation)
+        let result = await input.execute(prepared, target: target, generation: generation)
         signposts.endInterval("Native dispatch and verification", span)
         try guardCurrent(scope)
         guard result.verified else { throw SkyError(result.message) }
@@ -730,7 +737,8 @@ final class Desk: ObservableObject {
                 answer = value
                 if !drive { return "Draft ready to copy." }
                 action = .draft(value)
-                description = "Insert the draft"
+                guard let target else { return "Draft ready to copy." }
+                return try await perform(action, expected: target, scope: scope, generation: generation, pid: pid)
             case .choose:
                 guard selecting, !readOnly, let view = observation, let id = choice.id,
                       view.candidates.indices.contains(id - 1) else { throw SkyDipBlock.unauthorized }

@@ -8,10 +8,11 @@ public struct SkyDipFieldSnapshot: @unchecked Sendable, Equatable, CustomStringC
     public let value: String
     private let target: SkyDipTarget
     private let element: AXUIElement
+    private let reviewedSelection: NSRange?
 
     public var description: String { "Field snapshot (private)" }
 
-    init?(item: SkyDipCandidate, value: String, target: SkyDipTarget, element: AXUIElement) {
+    init?(item: SkyDipCandidate, value: String, target: SkyDipTarget, element: AXUIElement, selection: NSRange? = nil) {
         guard SkyDipControls.allows(target.bundleID),
               SkyDipControls.accepts(item, in: target, roles: SkyDipControls.fields),
               value.isEmpty || SkyDipCommand.validDraft(value) else { return nil }
@@ -19,10 +20,12 @@ public struct SkyDipFieldSnapshot: @unchecked Sendable, Equatable, CustomStringC
         self.value = value
         self.target = target
         self.element = element
+        self.reviewedSelection = selection
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.item == rhs.item && lhs.target == rhs.target && lhs.matches(rhs.element, rhs.value)
+        lhs.item == rhs.item && lhs.target == rhs.target && lhs.reviewedSelection == rhs.reviewedSelection &&
+            CFEqual(lhs.element, rhs.element) && lhs.value.utf8.elementsEqual(rhs.value.utf8)
     }
 
     func accepts(_ text: String, in current: SkyDipTarget?) -> Bool {
@@ -33,11 +36,59 @@ public struct SkyDipFieldSnapshot: @unchecked Sendable, Equatable, CustomStringC
     /// Swift string equality considers some different byte sequences
     /// equivalent. Keep even a normalization-only change made during review.
     func matches(_ field: AXUIElement, _ existing: String) -> Bool {
-        CFEqual(element, field) && value.utf8.elementsEqual(existing.utf8)
+        guard CFEqual(element, field), value.utf8.elementsEqual(existing.utf8) else { return false }
+        guard let reviewedSelection else { return true }
+        return Self.selection(in: field, target: target) == reviewedSelection
+    }
+
+    static func selection(in field: AXUIElement, target: SkyDipTarget) -> NSRange? {
+        var r = CFRange(location: 0, length: 0)
+        guard let current = AX.focused(target), CFEqual(current, field),
+              AX.read(AX.value(field, "AXSelectedTextRange"), type: .cfRange, into: &r),
+              r.location >= 0, r.length >= 0 else { return nil }
+        return NSRange(location: r.location, length: r.length)
+    }
+
+    static func inserting(_ text: String, into current: String, selection: NSRange) -> String? {
+        guard SkyDipCommand.validDraft(text), current.isEmpty || SkyDipCommand.validDraft(current),
+              selection.location >= 0, selection.location <= current.utf16.count,
+              selection.length >= 0, selection.length <= current.utf16.count - selection.location,
+              let range = Range(selection, in: current) else { return nil }
+        let changed = current.replacingCharacters(in: range, with: text)
+        return SkyDipCommand.validDraft(changed) ? changed : nil
     }
 }
 
 extension SkyDipInput {
+    /// Bind a focused editor in another app to the reviewed value and caret.
+    /// A generic key sequence or a paste could instead reach a browser toolbar.
+    public func prepared(_ command: SkyDipCommand, in target: SkyDipTarget,
+                         generation: UInt64) async -> SkyDipCommand? {
+        guard case .draft(let text) = command, !Self.allowedApp(target.bundleID, for: command) else { return command }
+        guard !Task.isCancelled, generation == self.generation, target.window != nil,
+              SkyDipCommand.validDraft(text), SkyDipControls.allows(target.bundleID) else { return nil }
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                guard generation == self.generation, self.observe(target.pid) == target,
+                      let field = AX.focused(target), let info = SkyDipControls.metadata(field),
+                      SkyDipControls.fields.contains(info.role), let label = info.label else {
+                    return continuation.resume(returning: nil)
+                }
+                let item = SkyDipCandidate(label: label, role: info.role, bounds: info.bounds)
+                guard let hit = SkyDipControls.locate(item.point, target, candidate: item), CFEqual(hit, field),
+                      let selection = SkyDipFieldSnapshot.selection(in: field, target: target),
+                      let value = AX.value(field, "AXValue") as? String,
+                      let changed = SkyDipFieldSnapshot.inserting(text, into: value, selection: selection),
+                      let snapshot = SkyDipFieldSnapshot(item: item, value: value, target: target,
+                                                         element: field, selection: selection),
+                      self.observe(target.pid) == target, generation == self.generation else {
+                    return continuation.resume(returning: nil)
+                }
+                continuation.resume(returning: .replace(snapshot, changed))
+            }
+        }
+    }
+
     /// Read only the approved candidate, after rechecking its metadata.
     /// No focus change, selection, clipboard access or keyboard input.
     public func fieldSnapshot(_ item: SkyDipCandidate, target: SkyDipTarget,

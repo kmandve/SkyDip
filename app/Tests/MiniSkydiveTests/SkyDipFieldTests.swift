@@ -5,6 +5,29 @@ import Testing
 
 @Suite("SkyDip field editing and control readback")
 struct SkyDipFieldTests {
+    @Test func insertionUsesVisibleUTF16SelectionAndKeepsSurroundingContent() {
+        let value = "Tea 🍵 and coffee"
+        func edit(_ start: Int, _ length: Int, _ text: String) -> String? {
+            SkyDipFieldSnapshot.inserting(text, into: value, selection: NSRange(location: start, length: length))
+        }
+        #expect(edit(4, 2, "hot") == "Tea hot and coffee")
+        #expect(edit(6, 0, " today") == "Tea 🍵 today and coffee")
+        #expect(edit(5, 0, "broken") == nil)
+        #expect(edit(-1, 0, "missing") == nil)
+        #expect(edit(2, Int.max, "overflow") == nil)
+        #expect(edit(4, 2, "draft\nreturn") == nil)
+        #expect(edit(4, 0, String(repeating: "a", count: 2048)) == nil)
+    }
+
+    @Test func unboundWebDraftNeverTouchesARealWindow() async {
+        let test = SkyDipTarget(pid: 74, bundleID: "com.google.Chrome", windowTitle: "Test", bounds: bounds)
+        let input = SkyDipInput(observe: { Issue.record("No desktop reads"); return nil }) { _, _, _ in
+            Issue.record("No input")
+            return .unconfirmed
+        }
+        #expect(await input.prepared(.draft("Text"), in: test, generation: 0) == nil)
+        #expect(await input.prepared(.nextTab, in: test, generation: 0) == .nextTab)
+    }
     private let bounds = CGRect(x: 10, y: 20, width: 420, height: 300)
     private let field = SkyDipCandidate(label: "Destination", role: "AXTextField",
                                         bounds: CGRect(x: 60, y: 80, width: 200, height: 25))

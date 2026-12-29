@@ -226,7 +226,12 @@ enum SkyDipControls {
             guard ProcessInfo.processInfo.systemUptime < until,
                   let parent = AX.element(AX.value(current, "AXParent")), AX.inWindow(parent, target),
                   let role = AX.value(parent, "AXRole") as? String else { return false }
-            if role == "AXWebArea" { return true }
+            if role == "AXWebArea" {
+                guard SkyDipCommand.browsers.contains(target.bundleID) else { return true }
+                let raw = AX.value(parent, "AXURL")
+                let url = (raw as? URL) ?? (raw as? String).flatMap(URL.init(string:))
+                return ["https", "http"].contains(url?.scheme?.lowercased() ?? "")
+            }
             if role == "AXWindow" || role == "AXToolbar" { return false }
             current = parent
         }
@@ -269,6 +274,7 @@ enum SkyDipControls {
         guard let fresh = locate(item.point, target, candidate: item), CFEqual(field, fresh),
               let existing = AX.value(fresh, "AXValue") as? String,
               current.utf8.elementsEqual(existing.utf8) else { return .stale }
+        if let snapshot, !snapshot.matches(fresh, existing) { return .stale }
         guard AX.set(field, "AXValue", text as CFString, permit: permit) else { return .unconfirmed }
         return SkyDipDesktop.verify(permit, message: "Field text verified.") {
             guard let now = locate(item.point, target, candidate: item), CFEqual(field, now),
