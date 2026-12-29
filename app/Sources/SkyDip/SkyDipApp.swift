@@ -262,7 +262,9 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkeys.onEscapePressed = { [weak self] _ in self?.halt() }
         hotkeys.onToggleFloatingBar = { [weak self] in
             guard let self else { return }
-            if self.bar.isVisible { self.hideBar() } else { self.editRequest() }
+            if self.bar.isVisible && (self.bar.isKeyWindow || self.desk.listening || self.desk.working) {
+                self.hideBar()
+            } else { self.editRequest() }
         }
         hotkeys.onToggleVoiceMute = { [weak self] in
             guard let self, self.desk.practice == nil else { return }

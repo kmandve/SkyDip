@@ -31,7 +31,7 @@ struct VoicePracticeView: View {
                         Button("Start over", role: .destructive) { restart() }
                         Button("Keep going", role: .cancel) {}
                     } message: { Text("This clears the current practice ratings. Saved reports stay on your Mac.") }
-                Button("Done") {
+                Button(standalone ? "Done" : "End check") {
                     if standalone { NSApp.keyWindow?.close() } else { desk.endPractice() }
                 }
             }.buttonStyle(.plain).font(.callout.weight(.medium))

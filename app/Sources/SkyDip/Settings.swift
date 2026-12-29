@@ -14,9 +14,11 @@ struct OptionsView: View {
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var engine = "Checking on-device speech…"
     private let hasVoicePack = SkyDipSpeech.voicePackInstalled
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Namespace private var selection
 
     private let sections: [(id: Int, title: String, symbol: String)] = [
-        (0, "General", "switch.2"), (2, "Voice", "waveform"), (1, "Reasoning", "brain"),
+        (0, "General", "slider.horizontal.3"), (2, "Voice", "waveform"), (1, "Reasoning", "brain"),
         (3, "Privacy", "hand.raised"), (4, "Mail", "envelope"), (5, "Shortcuts", "keyboard")
     ]
 
@@ -26,16 +28,16 @@ struct OptionsView: View {
             Divider()
             VStack(spacing: 0) {
                 HStack {
-                    Text(sections.first(where: { $0.id == tab })?.title ?? "General")
-                        .font(.system(size: 18, weight: .semibold))
+                    Text(desk.practice != nil ? "Voice check" : sections.first(where: { $0.id == tab })?.title ?? "General")
+                        .font(.system(size: 21, weight: .semibold, design: .rounded))
                     Spacer()
                     if desk.paused {
                         Button("Resume", action: desk.resume).buttonStyle(.borderedProminent)
                     } else {
-                        Button("Back to SkyDip") { leaveSettings() }.keyboardShortcut(.escape, modifiers: [])
+                        Button("Done") { leaveSettings() }.keyboardShortcut(.escape, modifiers: [])
+                            .buttonStyle(SkyButton())
                     }
-                }.padding(.horizontal, 22).frame(height: 56)
-                Divider()
+                }.padding(.horizontal, 22).frame(height: 57)
                 Group {
                     if desk.paused {
                         VStack(spacing: 12) {
@@ -55,47 +57,53 @@ struct OptionsView: View {
                         default: general
                         }
                     }
-                }
+                }.transition(still ? .identity : .opacity)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: Self.width, height: Self.height)
         .background(Color(nsColor: .windowBackgroundColor))
-        .tint(MSDesign.indigo)
+        .tint(SkyColor.solidBlue)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refreshPermissions() }
         .onDisappear { desk.endPractice(); desk.rememberPreferences() }
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 9) {
-                SkyDipMark().frame(width: 36, height: 36)
+            HStack(spacing: 11) {
+                SkyDipMark().frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("SkyDip").font(.system(size: 16, weight: .semibold))
+                    Text("SkyDip").font(.system(size: 17, weight: .semibold, design: .rounded))
                     Text(desk.paused ? "Paused" : (desk.route == .local || !desk.consent ? "On this Mac" : "DeepSeek · " + desk.route.rawValue))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-            }.padding(.horizontal, 4).padding(.top, 10)
+            }.padding(.horizontal, 8).padding(.top, 11).padding(.bottom, 9)
             VStack(spacing: 4) {
                 ForEach(sections, id: \.id) { item in
                     Button {
                         desk.endPractice()
                         if tab == 4 { desk.closeMailbox() }
-                        tab = item.id
+                        withAnimation(still ? nil : .spring(response: 0.32, dampingFraction: 0.92)) {
+                            tab = item.id
+                        }
                     } label: {
                         HStack(spacing: 9) {
                             Image(systemName: item.symbol)
-                                .foregroundStyle(tab == item.id ? Color.white : MSDesign.indigoHi)
+                                .foregroundStyle(tab == item.id ? SkyColor.blue : Color.secondary)
                                 .frame(width: 20)
                             Text(item.title).fontWeight(tab == item.id ? .medium : .regular)
                             Spacer()
                             if item.id == 0 && !access || item.id == 2 && microphone == .denied {
                                 Image(systemName: "exclamationmark.circle.fill")
-                                    .foregroundStyle(tab == item.id ? Color.white : MSDesign.amber)
+                                    .foregroundStyle(SkyColor.warning)
                             }
-                        }.padding(.horizontal, 9).frame(height: 32)
-                            .foregroundStyle(tab == item.id ? Color.white : .primary)
-                            .background(tab == item.id ? MSDesign.indigo : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }.padding(.horizontal, 12).frame(height: 36)
+                            .foregroundStyle(tab == item.id ? SkyColor.blue : Color.primary)
+                            .background {
+                                if tab == item.id {
+                                    Capsule().fill(SkyColor.blue.opacity(0.11))
+                                        .matchedGeometryEffect(id: "selection", in: selection)
+                                }
+                            }
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(tab == item.id ? .isSelected : [])
                 }
@@ -127,15 +135,19 @@ struct OptionsView: View {
                     }
                 Toggle("Direct control", isOn: $desk.direct).disabled(!desk.drive)
                     .onChange(of: desk.direct) { _ in desk.stop("Control mode changed."); desk.rememberPreferences() }
-                note("Skip review for ordinary clicks, tab and window closes, and empty fields. Sensitive actions still need a click. Esc stops the task.")
                 Toggle("Show SkyDip’s cursor", isOn: $desk.showsCursor)
                     .onChange(of: desk.showsCursor) { _ in desk.rememberPreferences() }
                     .help("See where SkyDip clicks, types, drags or scrolls. Your pointer stays free.")
-            } header: { Text("Desktop control") }
+            } header: { Text("Desktop control") } footer: {
+                Text(desk.direct ?
+                     "Routine clicks, closing tabs or windows and filling blank fields run directly. Sensitive actions still need a click. Esc stops work." :
+                     "Review changes before SkyDip makes them. Press Esc to stop.")
+            }
             Section {
                 TextField("My profile name", text: $desk.displayName, prompt: Text("Name on the profile"))
-                note("Use the name shown on your Chrome profile. Say “choose my profile” when the picker is open.")
-            } header: { Text("Personalization") }
+            } header: { Text("Personalization") } footer: {
+                Text("Say “choose my profile” to select the matching name in Chrome.")
+            }
             Section {
                 Button { tab = 2 } label: {
                     HStack {
@@ -162,7 +174,7 @@ struct OptionsView: View {
     private var shortcuts: some View {
         Form {
             Section {
-                shortcut("Show or hide SkyDip", "⌃ ⌥ ⌘ S")
+                shortcut("Focus the bar or hide it", "⌃ ⌥ ⌘ S")
                 HoldShortcutPicker(desk: desk)
                 shortcut("Toggle listening", "⌃ ⌥ ⌘ V")
                 shortcut("Pause privately", "⌃ ⌥ ⌘ P")

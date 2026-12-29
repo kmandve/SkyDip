@@ -25,7 +25,7 @@ enum CompanionPosition {
 }
 
 struct Companion: View {
-    static let width: CGFloat = 560
+    static let width: CGFloat = 500
     @ObservedObject var desk: Desk
     var close: () -> Void
     var resize: (CGFloat) -> Void
@@ -37,7 +37,6 @@ struct Companion: View {
     @State private var details = false
     @State private var copied = false
     @State private var hover = false
-    @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var hasText: Bool { !desk.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -50,14 +49,20 @@ struct Companion: View {
     }
 
     var body: some View {
-        VStack(alignment: .center, spacing: 9) {
+        VStack(spacing: 0) {
             if shouldShow {
-                panel
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                VStack(spacing: 0) {
+                    panel
+                    Divider().opacity(0.63).padding(.horizontal, 18)
+                }
+                .transition(reduceMotion ? .identity : .asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: 7)).combined(with: .scale(scale: 0.98, anchor: .bottom)),
+                    removal: .opacity))
             }
             bar
         }
-        .padding(.horizontal, 12).padding(.vertical, 12)
+        .modifier(CompanionSurface(active: desk.listening, reviewing: desk.review != nil, focused: typing))
+        .padding(12)
         .frame(width: Self.width).fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { proxy in
             Color.clear.onAppear { resize(proxy.size.height) }
@@ -83,112 +88,147 @@ struct Companion: View {
             do { try await Task.sleep(for: .milliseconds(1900)) } catch { return }
             if desk.interaction == scope && desk.mayCollapse { dismissed = true }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shouldShow)
-        .tint(MSDesign.indigo)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.93), value: shouldShow)
+        .tint(SkyColor.solidBlue)
+    }
+
+    private var placeholder: String {
+        if desk.review != nil { return "Waiting for you" }
+        if desk.working { return "Correct or pause…" }
+        if desk.startingVoice { return "Starting microphone…" }
+        if desk.listening { return "Listening…" }
+        if desk.compareVoice { return "Ask SkyDip quietly" }
+        return "Ask SkyDip"
     }
 
     private var bar: some View {
-        let phase = CompanionPhase(desk)
-        return HStack(spacing: 8) {
-            FloatingBarDragHandle(onMove: move).frame(width: 19, height: 40)
-            Button {
-                if desk.paused { desk.resume() }
-                else if desk.listening { desk.mute(); desk.status = Desk.welcome }
-                else { desk.listen() }
-            } label: {
-                CompanionVoicePill(active: desk.listening, speaking: desk.level > 0.06,
-                    label: phase.label, level: Double(desk.level), color: phase.color)
-            }.buttonStyle(.plain)
-                .help(desk.paused ? "Resume SkyDip" : "Toggle continuous voice (⌃⌥⌘V)")
-                .accessibilityLabel(desk.listening ? "Mute microphone" : (desk.paused ? "Resume" : "Start listening"))
-                .disabled(desk.review != nil || desk.checkingAccess)
+        HStack(spacing: 10) {
+            microphone
             if desk.paused {
-                Text("Microphone and vision paused").font(.callout).foregroundStyle(.secondary)
-                Spacer(minLength: 1)
-                Button("Resume", action: desk.resume).buttonStyle(.borderedProminent).controlSize(.small)
+                Text("Paused").font(.system(size: 14, weight: .medium))
+                Spacer()
+                Button("Resume", action: desk.resume).buttonStyle(SkyButton(fill: SkyColor.solidBlue))
             } else {
-                TextField(desk.review != nil ? "Waiting for you…" : (desk.working ? "Correct or pause…" : "Ask SkyDip…"), text: $desk.prompt)
-                    .font(.system(size: 13.5)).textFieldStyle(.plain).focused($typing)
-                    .accessibilityLabel("Ask SkyDip")
-                    .onSubmit { if hasText { submit() } }
-                    .onChange(of: desk.prompt) { value in
-                        if desk.working && !value.isEmpty { desk.stop("Editing request.", preserve: true) }
-                        desk.prepareReasoning(value)
-                    }
-                    .disabled(desk.review != nil || desk.checkingAccess)
-                if desk.working {
-                    Button { desk.stop("Stopped.", preserve: true) } label: {
-                        Label("Stop", systemImage: "stop.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.white).padding(.horizontal, 11).frame(height: 30)
-                            .background(MSDesign.rose, in: Capsule())
-                    }.buttonStyle(.plain).help("Stop now (Esc)")
-                } else if hasText {
-                    Button(action: submit) {
-                        Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white).frame(width: 30, height: 30)
-                            .background(MSDesign.indigo, in: Circle())
-                    }.buttonStyle(.plain).accessibilityLabel("Run request").help("Run request (Return)")
-                } else if !desk.listening || held {
-                    holdButton
-                } else {
-                    Text(desk.route == .local || !desk.consent ? "On device" : desk.route.rawValue)
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                }
+                field
+                trailing
             }
-            Rectangle().fill(.primary.opacity(0.14)).frame(width: 1, height: 18)
-            HStack(spacing: 1) {
-                if !desk.paused {
-                    CompanionTool(desk.aloud ? "speaker.wave.2.fill" : "speaker.slash", active: desk.aloud,
-                                  help: desk.aloud ? "Mute spoken replies" : "Read replies aloud") {
-                        desk.aloud.toggle()
-                        if !desk.aloud { desk.output.stop() }
-                        desk.rememberPreferences()
-                    }
-                    if desk.drive && !desk.working && desk.review == nil {
-                        CompanionTool("macwindow.on.rectangle", active: desk.windowOffer != nil, help: "Switch windows") {
-                            if desk.windowOffer != nil { desk.clearWindows(); desk.caption = ""; desk.status = Desk.welcome }
-                            else { typing = false; desk.run("Show windows") }
-                        }.disabled(hasText)
-                    }
-                    CompanionTool("list.bullet.rectangle", active: activity, help: "Current task") { activity.toggle() }
-                }
-                CompanionTool("gearshape", help: "Settings (⌘,)", action: desk.showSettings)
-                CompanionTool("minus", help: "Hide and mute (⌃⌥⌘S)", action: close)
-            }
+            Menu { menuItems } label: {
+                Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.secondary).frame(width: 27, height: 34).contentShape(Rectangle())
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("SkyDip options").help("Windows, voice and settings")
+            FloatingBarDragHandle(onMove: move).frame(width: 17, height: 39).padding(.leading, -7)
         }
-        .companionCapsule(width: Self.width - 24, highlighted: desk.listening || typing || desk.working)
-        .contextMenu {
-            if desk.drive && !desk.paused && !desk.working {
-                Button("Show windows") { desk.run("Show windows") }
+        .padding(.leading, 10).padding(.trailing, 12).frame(width: Self.width - 24, height: 56)
+        .contextMenu { menuItems }
+    }
+
+    private var microphone: some View {
+        Button {
+            if desk.paused { desk.resume() }
+            else if desk.listening { desk.mute(); desk.status = Desk.welcome }
+            else { typing = false; desk.listen() }
+        } label: {
+            VoiceDisc(listening: desk.listening, starting: desk.startingVoice, paused: desk.paused, level: desk.level)
+        }.buttonStyle(.plain)
+            .help(desk.paused ? "Resume SkyDip" : "Toggle continuous voice (⌃⌥⌘V)")
+            .accessibilityLabel(desk.listening ? "Mute microphone" : (desk.paused ? "Resume" : "Start hands-free listening"))
+            .accessibilityValue(CompanionPhase(desk).label)
+            .disabled((desk.review != nil || desk.checkingAccess) && !desk.listening)
+    }
+
+    private var field: some View {
+        TextField("", text: $desk.prompt, prompt: Text(placeholder).foregroundColor(.secondary))
+            .font(.system(size: 14.5)).textFieldStyle(.plain).focused($typing)
+            .padding(.leading, 2)
+            .frame(height: 36).contentShape(Rectangle())
+            .accessibilityLabel("Ask SkyDip")
+            .onSubmit { if hasText { submit() } }
+            .onChange(of: desk.prompt) { value in
+                if desk.working && !value.isEmpty { desk.stop("Editing request.", preserve: true) }
+                desk.prepareReasoning(value)
             }
-            Button("Settings…", action: desk.showSettings)
-            Button(desk.paused ? "Resume" : "Pause microphone and vision") {
-                if desk.paused { desk.resume() } else { desk.privacyPause() }
-            }
-            Divider()
-            Button("Hide SkyDip", action: close)
-            Button("Quit SkyDip") { NSApp.terminate(nil) }
+            .disabled(desk.review != nil || desk.checkingAccess)
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if desk.working && desk.review == nil {
+            Button { desk.stop("Stopped.", preserve: true) } label: {
+                Label("Stop", systemImage: "stop.fill")
+            }.buttonStyle(SkyButton(fill: Color(red: 0.78, green: 0.15, blue: 0.24))).help("Stop now (Esc)")
+        } else if desk.review != nil {
+            Image(systemName: "hand.raised").foregroundStyle(SkyColor.warning).accessibilityLabel("Review required")
+        } else if hasText {
+            Button(action: submit) {
+                Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white).frame(width: 32, height: 32)
+                    .background(SkyColor.solidBlue, in: Circle())
+            }.buttonStyle(.plain).accessibilityLabel("Run request").help("Run request (Return)")
+        } else if !desk.listening || held {
+            holdButton
+        } else {
+            Button("Mute") { desk.mute(); desk.status = Desk.welcome }.buttonStyle(SkyButton())
         }
     }
 
+    @ViewBuilder private var menuItems: some View {
+        if !desk.paused {
+            Button {
+                if desk.windowOffer != nil { desk.clearWindows(); desk.caption = ""; desk.status = Desk.welcome }
+                else { typing = false; desk.run("Show windows") }
+            } label: {
+                Label(desk.windowOffer == nil ? "Show windows" : "Dismiss windows", systemImage: "macwindow.on.rectangle")
+            }.disabled(hasText || !desk.drive || desk.working || desk.review != nil)
+            Button { activity.toggle() } label: {
+                Label(activity ? "Hide activity" : "Current task", systemImage: "list.bullet.rectangle")
+            }
+            Divider()
+            Toggle("Whisper mode", isOn: Binding(get: { desk.compareVoice }, set: {
+                desk.compareVoice = $0
+                desk.rememberPreferences()
+            })).disabled(desk.listening)
+            Toggle("Speak replies", isOn: Binding(get: { desk.aloud }, set: {
+                desk.aloud = $0
+                if !$0 { desk.output.stop() }
+                desk.rememberPreferences()
+            }))
+            Button("Voice settings…", action: desk.showVoiceSettings).disabled(desk.review != nil)
+            Divider()
+        }
+        Button("Settings…", action: desk.showSettings).disabled(desk.review != nil)
+        Button(desk.paused ? "Resume" : "Pause privately") {
+            if desk.paused { desk.resume() } else { desk.privacyPause() }
+        }
+        Button("Hide and mute", action: close)
+        Divider()
+        Button("Quit SkyDip") { NSApp.terminate(nil) }
+    }
+
     private var holdButton: some View {
-        Text(held ? "Release" : "Hold to talk")
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(held ? Color.white : MSDesign.adaptive(0x2441C7, 0xB0BCFF))
-            .padding(.horizontal, 10).frame(height: 30)
-            .background(held ? MSDesign.indigo : MSDesign.indigo.opacity(0.12), in: Capsule())
-            .contentShape(Capsule()).fixedSize()
-            .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
-                if !held { held = true; typing = false; desk.listen(hold: true) }
-            }.onEnded { _ in
-                held = false
-                desk.finishHold()
-            })
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { desk.listen() }
-            .help(desk.holdShortcutAvailable ? "Hold here or press \(desk.holdShortcut.name). Release to run." :
-                  "Hold while speaking. Release to run the command.")
+        HStack(spacing: 6) {
+            Image(systemName: desk.compareVoice ? "ear" : "waveform")
+                .font(.system(size: 12, weight: .medium))
+            Text(held ? "Release" : desk.compareVoice ? "Hold to whisper" : "Hold to talk")
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(held ? Color.white : Color.primary)
+        .padding(.horizontal, 13).frame(height: 33)
+        .background(held ? SkyColor.solidBlue : SkyColor.inset, in: Capsule())
+        .contentShape(Capsule()).fixedSize()
+        .scaleEffect(held && !reduceMotion ? 0.97 : 1)
+        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.86), value: held)
+        .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
+            if !held { held = true; typing = false; desk.listen(hold: true) }
+        }.onEnded { _ in
+            held = false
+            desk.finishHold()
+        })
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            if desk.pushing { desk.finishHold() } else { desk.listen(hold: true) }
+        }
+        .help(desk.holdShortcutAvailable ? "Hold here or press \(desk.holdShortcut.name). Release to finish." :
+              "Hold while speaking. Release to finish.")
     }
 
     private var panel: some View {
@@ -302,11 +342,9 @@ struct Companion: View {
         }
         .onHover { hover = $0 }
         .onDisappear { hover = false }
-        .padding(.horizontal, 18).padding(.vertical, desk.mayCollapse && !activity ? 7 : 14)
-        .frame(width: Self.width - 42, alignment: .leading)
-        .background(solid ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.regularMaterial),
-                    in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.primary.opacity(0.12), lineWidth: 0.7))
+        .padding(.horizontal, 20).padding(.top, desk.mayCollapse && !activity ? 9 : 17)
+        .padding(.bottom, desk.mayCollapse && !activity ? 7 : 15)
+        .frame(width: Self.width - 24, alignment: .leading)
     }
 
     private var showStatus: Bool {
@@ -343,7 +381,7 @@ struct Companion: View {
             Label(review.title, systemImage: review.impact != nil ? "exclamationmark.triangle.fill" :
                   (review.note == nil ? "hand.raised" : "lock.shield"))
                 .font(.headline)
-                .foregroundStyle(review.impact == nil ? Color.primary : MSDesign.amber)
+                .foregroundStyle(review.impact == nil ? Color.primary : SkyColor.warning)
             if let note = review.note { Text(note).font(.callout).fixedSize(horizontal: false, vertical: true) }
             if let selection = review.reading {
                 ReadingPicker(desk: desk, id: review.id, selection: selection)
@@ -366,13 +404,12 @@ struct Companion: View {
                        isOn: $desk.includeCrop).font(.callout)
             }
             HStack {
-                Button("Cancel") { desk.stop("Cancelled.") }
+                Button("Cancel") { desk.stop("Cancelled.") }.buttonStyle(SkyButton())
                 Spacer()
                 if let impact = review.impact {
                     Button(review.accept) {
                         desk.clickToConfirm(id: review.id, event: NSApp.currentEvent)
-                    }.buttonStyle(.borderedProminent)
-                        .tint(impact == .destructive ? Color.red : MSDesign.indigo)
+                    }.buttonStyle(SkyButton(fill: impact == .destructive ? Color(red: 0.77, green: 0.16, blue: 0.21) : SkyColor.solidBlue))
                         .help("Click once to confirm. Voice and keyboard shortcuts cannot approve this.")
                 } else {
                     Button(review.accept) {
@@ -381,7 +418,7 @@ struct Companion: View {
                               event.cgEvent?.getIntegerValueField(.eventSourceUserData) != MiniSkydiveConstants.syntheticEventTag
                         else { return }
                         desk.resolve(true)
-                    }.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: [.command])
+                    }.buttonStyle(SkyButton(fill: SkyColor.solidBlue)).keyboardShortcut(.return, modifiers: [.command])
                         .disabled(!review.canAccept)
                 }
             }

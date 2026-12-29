@@ -54,3 +54,77 @@ struct TranscriptRow: View {
             .accessibilityElement(children: .combine)
     }
 }
+
+/// The level is driven by incoming audio. No display link runs at rest.
+struct VoiceDisc: View {
+    let listening: Bool
+    let starting: Bool
+    let paused: Bool
+    let level: Float
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var hovering = false
+
+    var body: some View {
+        let live = listening && !starting
+        ZStack {
+            Circle().fill((live ? SkyColor.green : SkyColor.blue).opacity(hovering || live ? 0.15 : 0.085))
+            if live {
+                HStack(spacing: 2.2) {
+                    ForEach(0..<5, id: \.self) { i in
+                        Capsule().frame(width: 2.25, height: height(i))
+                    }
+                }.foregroundStyle(SkyColor.green)
+                    .animation(still ? nil : .easeOut(duration: 0.11), value: level)
+                    .transition(.opacity)
+            } else {
+                Image(systemName: paused ? "pause.fill" : starting ? "ellipsis" : "mic.fill")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(SkyColor.blue)
+                    .transition(.opacity)
+            }
+        }.frame(width: 36, height: 36)
+            .contentShape(Circle())
+            .onHover { hovering = $0 }
+            .scaleEffect(still ? 1 : (hovering ? 1.045 : 1))
+            .animation(still ? nil : .spring(response: 0.26, dampingFraction: 0.87), value: hovering)
+            .animation(still ? nil : .easeInOut(duration: 0.22), value: live)
+    }
+
+    private func height(_ index: Int) -> CGFloat {
+        let rest: [CGFloat] = [4, 9, 14, 8, 4]
+        let peak: [CGFloat] = [12, 21, 17, 20, 11]
+        let energy = min(1, sqrt(CGFloat(max(0, level))) * 1.65)
+        return still ? rest[index] : rest[index] + (peak[index] - rest[index]) * energy
+    }
+}
+
+struct CompanionSurface: ViewModifier {
+    let active: Bool
+    let reviewing: Bool
+    let focused: Bool
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 29, style: .continuous)
+        let accent = reviewing ? SkyColor.warning : active ? SkyColor.green : SkyColor.blue
+        let bright = focused || active || reviewing
+        let high = contrast == .increased
+        let ink = Color.primary.opacity(high ? 0.57 : (scheme == .dark ? 0.15 : 0.12))
+        return content
+            .background {
+                ZStack {
+                    if !solid && !high { shape.fill(.ultraThickMaterial) }
+                    shape.fill(SkyColor.surface.opacity(solid || high ? 1 : 0.8))
+                    shape.fill(LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.035 : 0.38), .clear],
+                                              startPoint: .top, endPoint: .bottom))
+                    shape.strokeBorder(bright ? accent.opacity(high ? 1 : 0.48) : ink,
+                                       lineWidth: high ? 1.4 : bright ? 1.1 : 0.65)
+                        .animation(still ? nil : .easeOut(duration: 0.21), value: bright)
+                }
+                .shadow(color: .black.opacity(scheme == .dark ? 0.15 : 0.075), radius: 7, y: 3)
+            }
+    }
+}
