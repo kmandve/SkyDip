@@ -200,6 +200,24 @@ struct SkyDipSpeechTests {
         #expect(!SkyDipSpeechChoice(apple: "Next tab", parakeet: nil).agree)
     }
 
+    @Test func onlySimpleEquivalentActionsCanSkipAWhisperChoice() {
+        for (first, other) in [("Switch to the next tab.", "Next tab"),
+                               ("Previous tab", "Go to the previous tab"),
+                               ("Open Google Chrome", "open Chrome."),
+                               ("Launch Safari", "Open Safari")] {
+            #expect(SkyDipSpeechChoice(apple: first, second: other, engine: .qwen).agree)
+        }
+        for (first, other) in [("Open Safari actually Chrome", "Open Chrome"),
+                               ("Open Chrome?", "Open Chrome"), ("Next tab", "Next time"),
+                               ("Don't open Chrome", "Open Chrome"), ("Open Chrome then focus", "Open Chrome"),
+                               ("Close Chrome", "close Chrome."), ("Type Hello", "type hello"),
+                               ("Scroll down 2", "scroll down two"), ("Go back", "Go forward"),
+                               ("Open an app", "Open Chrome"), ("Next tab", "Previous tab"),
+                               ("Click OK", "click OK."), ("Select Pat", "Select Pam")] {
+            #expect(!SkyDipSpeechChoice(apple: first, second: other, engine: .qwen).agree)
+        }
+    }
+
     @Test func comparingEmptyAppleSpeechCanRecoverWithoutActingAndCancelLateReplies() throws {
         let r = Replay(ptt: true), verifier = Verifier()
         r.speech.checker = verifier

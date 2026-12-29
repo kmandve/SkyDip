@@ -69,8 +69,21 @@ public struct SkyDipSpeechChoice: Sendable, Identifiable {
         func normal(_ s: String) -> String {
             String(s.lowercased().dropLast(s.last == "." ? 1 : 0))
         }
-        guard normal(apple) == normal(second), let first = SkyDipCommand.parse(apple),
-              first == SkyDipCommand.parse(second) else { return false }
+        // Only a narrow set of model-free, payload-free instructions can
+        // agree by effect. Require both unedited phrases to resolve, without
+        // correction, chaining, quotes or missing digits.
+        guard let first = SkyDipCommand.parse(apple), first == SkyDipCommand.parse(second) else { return false }
+        if normal(apple) != normal(second) {
+            for value in [normal(apple), normal(second)] {
+                guard value.count <= 72, value.allSatisfy({ $0.isLetter || $0 == " " }),
+                      Set(value.split(separator: " ")).isDisjoint(with: ["actually", "instead", "and",
+                          "then", "no", "not", "unless", "except", "or", "never", "if", "wait"]) else { return false }
+            }
+            switch first {
+            case .nextTab, .previousTab, .openApp: return true
+            default: return false
+            }
+        }
         switch first {
         case .nextTab, .previousTab, .newTab, .scroll, .openApp, .windows,
              .stop, .pause, .clearMarks, .browserBack, .browserForward: return true
