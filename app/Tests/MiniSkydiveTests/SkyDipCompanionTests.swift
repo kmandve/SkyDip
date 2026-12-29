@@ -6,6 +6,22 @@ import Testing
 
 @MainActor
 struct SkyDipCompanionTests {
+    @Test func requestReceiptsNeverFinishTwiceOrReplayLateWork() async {
+        let desk = Desk()
+        var traces = [RequestTrace]()
+        desk.onReceipt = { traces.append($0) }
+        desk.run("")
+        #expect(traces.count == 1 && traces[0].outcome == .rejected)
+        let trace = RequestTrace()
+        desk.run("Next tab", timing: trace)
+        desk.stop()
+        await Task.yield()
+        desk.finishTrace(trace.id, as: .finished)
+        #expect(traces.count == 2 && traces.last?.id == trace.id && traces.last?.outcome == .stopped)
+        #expect(traces.last?.phases[.receipt] != nil && traces.last?.phases[.commit] != nil)
+        desk.privacyPause()
+        #expect(desk.mostRecentReceipt == nil)
+    }
     @Test func exampleOnlyPrefillsAnEmptyIdleBar() {
         let desk = Desk()
         desk.drive = true

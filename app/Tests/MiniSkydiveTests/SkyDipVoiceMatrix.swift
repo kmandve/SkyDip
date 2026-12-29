@@ -173,7 +173,11 @@ struct SkyDipVoiceMatrix {
             }
             try await Task.sleep(until: start.advanced(by: .seconds(0.28 + Double(i+step) / hz)), clock: .continuous)
             if !released, let audio = try converter.convert(block) { speech.consume(audio) }
-            if hold, !released, i >= end { released = true; speech.finish() }
+            if hold, !released, i >= end {
+                released = true
+                if let desk { desk.finishHold() }
+                else { speech.finish() }
+            }
             if !errors.isEmpty || (!finals.isEmpty && i > end + Int(0.52 * hz)) { break }
         }
         #expect(errors.isEmpty)

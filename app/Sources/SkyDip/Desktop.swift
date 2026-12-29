@@ -159,7 +159,7 @@ extension Desk {
         try guardCurrent(scope)
         taskSharing = nil
         awareness.reset()
-        let moved = await input.execute(.raiseWindow(row.target), target: source, generation: generation)
+        let moved = await dispatchEffect(.raiseWindow(row.target), target: source, generation: generation)
         try guardCurrent(scope)
         guard moved.verified else { throw SkyError(moved.message) }
         guard let live = await input.target(), live.sameIdentity(as: row.target),

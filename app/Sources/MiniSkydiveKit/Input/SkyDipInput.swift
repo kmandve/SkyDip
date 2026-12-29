@@ -85,11 +85,12 @@ public final class SkyDipInput: @unchecked Sendable {
 
     /// Native test runs may affect only the disposable instance, even if a
     /// second copy of the same app is running under the same bundle ID.
-    init(scopedPID: pid_t) {
+    init(scopedPID: pid_t, only: SkyDipCommand? = nil, stillAllowed: @escaping () -> Bool = { true }) {
         fixtureApps = []
         enumerateWindows = { app, valid in SkyDipDesktop.windows(bundle: app, scopedPID: scopedPID, valid: valid) }
         observe = { _ in SkyDipDesktop.target(matching: scopedPID) }
         perform = { command, target, permit in
+            guard stillAllowed(), only == nil || only == command else { return .unavailable }
             if case .openApp(let bundle) = command, target == nil {
                 return SkyDipDesktop.activate(bundle, permit, existingPID: scopedPID)
             }

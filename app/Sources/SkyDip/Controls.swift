@@ -63,7 +63,10 @@ struct Companion: View {
             Color.clear.onAppear { resize(proxy.size.height) }
                 .onChange(of: proxy.size.height) { resize($0) }
         })
-        .onChange(of: desk.interaction) { _ in dismissed = false; details = false; activity = false }
+        .onChange(of: desk.interaction) { id in
+            if desk.measuring?.id == id { desk.measuring?.record(.feedback) }
+            dismissed = false; details = false; activity = false
+        }
         .onChange(of: desk.answer) { _ in copied = false }
         .onChange(of: desk.focusRequest) { _ in
             if !desk.paused && desk.review == nil && !desk.checkingAccess { typing = true }

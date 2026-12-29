@@ -65,6 +65,8 @@ extension Desk {
                          scope: UUID, frame: Captured?, actions: Set<SkyDipChoice.Action>? = nil,
                          answerOnly: AnswerRequest? = nil) async throws -> String {
         try guardCurrent(scope)
+        let request = measuring?.id
+        measuring?.record(.model)
         if route != .local, consent, cloudAccess?.route == route {
             let image = frame
             let jpeg: Data?
@@ -79,6 +81,7 @@ extension Desk {
                 if let choice = try? SkyDipChoice.decode(response), choice.action == .point && !sentImage {
                     throw SkyError("To point at that item, allow a window image or describe the control.")
                 }
+                if request == measuring?.id { measuring?.record(.decision) }
                 return response
             } catch let error as SkyError {
                 try guardCurrent(scope)
@@ -107,6 +110,7 @@ extension Desk {
         if !SkyVision.supportsVision, let choice = try? SkyDipChoice.decode(raw), choice.action == .point {
             throw SkyDipBlock.unauthorized
         }
+        if request == measuring?.id { measuring?.record(.decision) }
         return raw
     }
 

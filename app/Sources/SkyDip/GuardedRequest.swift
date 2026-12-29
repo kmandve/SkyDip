@@ -117,7 +117,7 @@ extension Desk {
             guard now.identicalPixels(to: frame) else { throw SkyError("The window changed. No button was pressed.") }
         }
         try guardCurrent(scope)
-        let result = await input.execute(.reviewed(binding), target: target, generation: generation)
+        let result = await dispatchEffect(.reviewed(binding), target: target, generation: generation)
         try guardCurrent(scope)
         issue = !result.verified
         return result.message

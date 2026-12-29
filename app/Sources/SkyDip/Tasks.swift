@@ -412,7 +412,7 @@ extension Desk {
         try guardCurrent(scope)
         awareness.reset()
         taskSharing = nil
-        let result = await input.execute(.openApp(bundle), target: source, generation: generation)
+        let result = await dispatchEffect(.openApp(bundle), target: source, generation: generation)
         try guardCurrent(scope)
         guard result.verified else { throw SkyError(result.message) }
         // NSWorkspace can report activation before the first window exists.
@@ -851,7 +851,7 @@ extension Desk {
                 activeProgress = job
                 try guardCurrent(scope)
                 guard uptime < deadline else { throw SkyDipBlock.limit }
-                let result = await input.execute(next, target: target, generation: generation)
+                let result = await dispatchEffect(next, target: target, generation: generation)
                 try guardCurrent(scope)
                 if result.verified {
                     didVerifyInput = true

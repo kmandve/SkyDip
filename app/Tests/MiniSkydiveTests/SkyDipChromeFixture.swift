@@ -55,7 +55,10 @@ struct SkyDipChromeFixture {
                 try await Task.sleep(for: .milliseconds(10))
             }
             try #require(desk.review == nil && !desk.working)
-            let finished = try #require(desk.lastRequestFinished)
+            let receipt = try #require(desk.mostRecentReceipt)
+            try #require(receipt.id == desk.interaction)
+            let finished = try #require(receipt.phases[.receipt])
+            try #require(finished >= start)
             let d = replay.lastSample.duration(to: finished).components
             let elapsed = Int(Double(d.seconds) * 1000 + Double(d.attoseconds) / 1e15)
             let result = "CHROME voice=\(replay.transcripts[0]) final_ms=\(replay.ms) result_ms=\(elapsed) total_with_synthesis=\(start.duration(to: .now)) status=\(desk.status)\n"

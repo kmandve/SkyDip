@@ -65,7 +65,10 @@ final class Desk: ObservableObject {
     }
     let output = SpeechOutputEngine()
     let signposts = OSSignposter(subsystem: "io.github.kmandve.SkyDip", category: "interaction")
-    private(set) var lastRequestFinished: ContinuousClock.Instant?
+    var voiceTiming: RequestTrace?
+    var measuring: RequestTrace?
+    var mostRecentReceipt: RequestTrace?
+    var onReceipt: ((RequestTrace) -> Void)?
     @Published var prompt = ""
     @Published var focusRequest = UUID()
     @Published var caption = ""
@@ -211,6 +214,8 @@ final class Desk: ObservableObject {
         voice.onLevel = { [weak self] value in self?.level = value }
         voice.onActivity = { [weak self] in
             guard let self, self.listening, !self.paused else { return }
+            self.voiceTiming = RequestTrace()
+            self.voiceTiming?.record(.onset)
             self.interrupting = self.working || self.review != nil || self.output.isSpeaking
             // Preserve the original request while deciding if the speaker
             // is addressing us. Background speech must never become a task.
@@ -227,6 +232,7 @@ final class Desk: ObservableObject {
         }
         voice.onEmptyUtterance = { [weak self] in
             guard let self, self.listening else { return }
+            self.voiceTiming = nil
             self.observeTask?.cancel()
             let overlap = self.interrupting
             self.interrupting = false
@@ -248,6 +254,7 @@ final class Desk: ObservableObject {
         }
         voice.onText = { [weak self] text, final in
             guard let self, self.listening, !self.paused else { return }
+            if !final { self.voiceTiming?.record(.partial) }
             let intent = VoiceInterruption.detect(text, final: final)
             if intent == .stop { self.stop("Stopped."); self.mute(); return }
             if intent == .privacy { self.privacyPause(); return }
@@ -279,10 +286,12 @@ final class Desk: ObservableObject {
                 self.screen = false
                 let unchanged = self.origin != nil && self.origin == NSWorkspace.shared.frontmostApplication?.processIdentifier
                 self.origin = nil
+                let times = self.voiceTiming
+                self.voiceTiming = nil
                 if self.pushing { self.mute() }
                 if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     guard unchanged else { self.stop("The foreground app changed. Please repeat.", preserve: true); return }
-                    self.run(text, spoken: true)
+                    self.run(text, spoken: true, timing: times)
                 }
             }
         }
@@ -319,11 +328,13 @@ final class Desk: ObservableObject {
 
     func finishHold() {
         guard pushing else { return }
+        voiceTiming?.record(.release)
         keyboardHold = false
         voice.finish()
     }
 
     func mute() {
+        voiceTiming = nil
         holdTimeout?.cancel()
         holdTimeout = nil
         keyboardHold = false
@@ -341,6 +352,7 @@ final class Desk: ObservableObject {
 
     func stop(_ message: String = "Stopped.", preserve: Bool = false) {
         input.cancel()
+        if let trace = measuring { finishTrace(trace.id, as: preserve ? .paused : .stopped) }
         clearWindows()
         output.stop()
         interaction = UUID()
@@ -397,6 +409,7 @@ final class Desk: ObservableObject {
         mute()
         voice.unloadVoicePack()
         stop("Microphone and window access are off.")
+        mostRecentReceipt = nil
         prompt = ""
         caption = ""
         answer = ""
@@ -438,6 +451,7 @@ final class Desk: ObservableObject {
 
     private func finishReview(_ accepted: Bool) {
         if accepted && review?.canAccept != true { return }
+        if accepted { measuring?.record(.approved) }
         let pending = approval
         let result = accepted ? review : nil
         approval = nil
@@ -461,6 +475,7 @@ final class Desk: ObservableObject {
         return await withCheckedContinuation { continuation in
             approval = continuation
             review = item
+            measuring?.record(.review)
         }
     }
 
@@ -514,7 +529,17 @@ final class Desk: ObservableObject {
         run(suggestion)
     }
 
-    func run(_ raw: String, spoken: Bool = false) {
+    func run(_ raw: String, spoken: Bool = false, timing: RequestTrace? = nil) {
+        var timing = timing ?? RequestTrace()
+        timing.record(.commit)
+        var launched = false
+        defer {
+            if !launched {
+                timing.finish(.rejected)
+                if !paused { mostRecentReceipt = timing }
+                onReceipt?(timing)
+            }
+        }
         let text = SkyDipIntent.canonical(raw)
         guard !text.isEmpty, !paused else { return }
         if text.utf8.count > 4096 { status = "Shorten the request."; return }
@@ -575,7 +600,7 @@ final class Desk: ObservableObject {
             showMail()
             return
         }
-        let id = UUID()
+        let id = timing.id
         interaction = id
         let generation = input.generation
         let pid = drive ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
@@ -588,7 +613,9 @@ final class Desk: ObservableObject {
         }
         working = true
         status = "Checking the request…"
-        lastRequestFinished = nil
+        timing.record(.routed)
+        measuring = timing
+        launched = true
         let start = signposts.beginInterval("Committed request")
         task = Task { [weak self] in
             guard let self else { return }
@@ -664,7 +691,9 @@ final class Desk: ObservableObject {
                 }
             }
             if self.interaction == id {
-                self.lastRequestFinished = .now
+                let uncertain = self.measuring?.steps.last?.result == .unknown
+                self.finishTrace(id, as: uncertain ? .uncertain : self.issue ? .error :
+                                    self.canContinue ? .paused : .finished)
                 self.previous = self.inProgress
                 self.inProgress = nil
                 self.working = false
@@ -727,7 +756,7 @@ final class Desk: ObservableObject {
         try guardCurrent(scope)
         guard drive, generation == input.generation else { throw CancellationError() }
         let span = signposts.beginInterval("Native dispatch and verification")
-        let result = await input.execute(prepared, target: target, generation: generation)
+        let result = await dispatchEffect(prepared, target: target, generation: generation)
         signposts.endInterval("Native dispatch and verification", span)
         try guardCurrent(scope)
         guard result.verified else { throw SkyError(result.message) }
@@ -777,9 +806,12 @@ final class Desk: ObservableObject {
             try SkyVision.inspect(target, pointer: pointer, time: time)
         }
         do {
-            return try await withTaskCancellationHandler {
+            let request = measuring?.id
+            let result = try await withTaskCancellationHandler {
                 try await inspection.value
             } onCancel: { inspection.cancel() }
+            if request == measuring?.id { measuring?.record(.accessibility) }
+            return result
         } catch {
             if !Task.isCancelled { awareness.reset() }
             throw error
