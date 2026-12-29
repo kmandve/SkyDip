@@ -1,0 +1,94 @@
+import AppKit
+import AVFoundation
+import Foundation
+import Testing
+@testable import MiniSkydiveKit
+@testable import SkyDip
+
+/// Real-time replay through the microphone converter, speech gate, recognizer
+/// and committed-intent parser. Never opens a device or dispatches an event.
+@MainActor @Suite(.serialized)
+struct SkyDipVoiceMatrix {
+    static nonisolated let enabled = ProcessInfo.processInfo.environment["SKYDIP_VOICE_MATRIX"] == "1"
+
+    @Test(.enabled(if: enabled))
+    func phrases() async throws {
+        let factory = try #require(await SkyDipSpeech.installedAnalyzer())
+        let cases = ["Open Chrome", "Close Chrome", "Click on the profile with my name on it",
+                     "Click the profile for Keiran Bell", "Switch to the next tab", "Don't open Chrome",
+                     "Can you open Google Chrome please", "Open Chrome then close Chrome"]
+        let voices = ["Samantha", "Daniel", "Karen", "Rishi", "Tessa"]
+        for voice in voices {
+            for (index, phrase) in cases.enumerated() {
+                let replay = try await Self.recognize(voice: voice, phrase: phrase, factory: factory)
+                let text = replay.transcripts.joined(separator: " / ")
+                let exact = Self.normalize(text) == Self.normalize(phrase)
+                let parsed = SkyDipCommand.parse(text)
+                let actionable: Bool
+                switch (index, parsed) {
+                case (0, .openApp("com.google.Chrome")), (6, .openApp("com.google.Chrome")),
+                     (4, .nextTab), (5, .blocked): actionable = true
+                default: actionable = false
+                }
+                print("VOICE \(voice) \(index) exact=\(exact) local=\(actionable) ms=\(replay.ms) segments=\(replay.transcripts.count) transcript=\(text)")
+                #expect(replay.transcripts.count == 1)
+            }
+        }
+    }
+
+    static func normalize(_ text: String) -> String {
+        text.lowercased().replacingOccurrences(of: "’", with: "'")
+            .split { !$0.isLetter && $0 != "'" }.joined(separator: " ")
+    }
+
+    static func recognize(voice: String, phrase: String, factory: @escaping SkyDipSpeech.Factory,
+                          hold: Bool = false, rate: Int = 184) async throws -> (transcripts: [String], ms: Int) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aiff")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-o", url.path, "-v", voice, "-r", String(rate), phrase]
+        try say.run()
+        say.waitUntilExit()
+        try #require(say.terminationStatus == 0)
+        let file = try AVAudioFile(forReading: url)
+        let pcm = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: pcm)
+        let samples = try #require(pcm.floatChannelData?[0])
+        let end = try #require((0..<Int(pcm.frameLength)).last { abs(samples[$0]) > 0.005 })
+        let hz = pcm.format.sampleRate
+        let step = Int(hz * 0.020)
+        let block = try #require(AVAudioPCMBuffer(pcmFormat: pcm.format, frameCapacity: AVAudioFrameCount(step)))
+        block.frameLength = block.frameCapacity
+        let dst = try #require(block.floatChannelData?[0])
+        let speech = SkyDipSpeech()
+        let converter = SkyDipSpeechConverter()
+        var finals = [String](), errors = [String]()
+        var ms = -1
+        speech.beginReplay(pushToTalk: hold, factory: factory)
+        defer { speech.stop() }
+        let start = ContinuousClock.now
+        let lastSample = start.advanced(by: .seconds(0.28 + Double(end+1) / hz))
+        speech.onError = { errors.append($0) }
+        speech.onText = { text, final in
+            if final {
+                finals.append(text)
+                let d = lastSample.duration(to: .now).components
+                ms = Int(Double(d.seconds) * 1000 + Double(d.attoseconds) / 1e15)
+            }
+        }
+        var released = false
+        for i in stride(from: -14 * step, through: end + Int(1.4 * hz), by: step) {
+            dst.update(repeating: 0, count: step)
+            if i >= 0, i < pcm.frameLength {
+                dst.update(from: samples + i, count: min(step, Int(pcm.frameLength) - i))
+            }
+            try await Task.sleep(until: start.advanced(by: .seconds(0.28 + Double(i+step) / hz)), clock: .continuous)
+            if !released, let audio = try converter.convert(block) { speech.consume(audio) }
+            if hold, !released, i >= end { released = true; speech.finish() }
+            if !errors.isEmpty || (!finals.isEmpty && i > end + Int(0.52 * hz)) { break }
+        }
+        #expect(errors.isEmpty)
+        return (finals, ms)
+    }
+}
