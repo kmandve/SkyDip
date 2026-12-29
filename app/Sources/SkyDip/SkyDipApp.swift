@@ -334,7 +334,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkeys.onVoiceHold = { [weak self] down in
             guard let self else { return }
             if let practice = self.desk.practice {
-                guard practice.mode == .held, self.options?.isKeyWindow == true else { return }
+                guard practice.mode == .held || practice.mode == .samples, self.options?.isKeyWindow == true else { return }
                 if down { practice.start(hold: true, desk: self.desk) }
                 else { practice.releaseHold() }
                 return

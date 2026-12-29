@@ -37,6 +37,7 @@ struct Companion: View {
     @State private var details = false
     @State private var copied = false
     @State private var hover = false
+    @State private var gripHover = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var hasText: Bool { !desk.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -117,7 +118,10 @@ struct Companion: View {
                     .foregroundStyle(.secondary).frame(width: 27, height: 34).contentShape(Rectangle())
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("SkyDip options").help("Windows, voice and settings")
-            FloatingBarDragHandle(onMove: move).frame(width: 17, height: 39).padding(.leading, -7)
+            FloatingBarDragHandle(onMove: move).frame(width: 17, height: 39)
+                .opacity(gripHover ? 1 : 0.5)
+                .onHover { gripHover = $0 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: gripHover)
         }
         .padding(.leading, 10).padding(.trailing, 12).frame(width: Self.width - 24, height: 56)
         .contextMenu { menuItems }
@@ -246,14 +250,15 @@ struct Companion: View {
                     }
                     Button { desk.editTranscript(id: choice.id, secondary: false) } label: {
                         TranscriptRow(engine: "Apple", text: choice.apple, selectable: true)
-                    }.buttonStyle(.plain).disabled(choice.apple.isEmpty)
+                    }.buttonStyle(.plain).disabled(choice.apple.isEmpty || !desk.prompt.isEmpty)
                     if let other = choice.parakeet {
                         Divider()
                         Button { desk.editTranscript(id: choice.id, secondary: true) } label: {
                             TranscriptRow(engine: "Parakeet", text: other, selectable: true)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).disabled(!desk.prompt.isEmpty)
                     }
-                    Text(desk.status).font(.callout).foregroundStyle(.secondary)
+                    Text(desk.prompt.isEmpty ? desk.status : "Clear your draft to pick a transcript.")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
             }
             else if let offer = desk.windowOffer {

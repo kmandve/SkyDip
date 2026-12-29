@@ -132,4 +132,62 @@ struct SkyDipPracticeTests {
         desk.editTranscript(id: spoken.id, secondary: true)
         #expect(desk.transcriptChoice == nil && desk.prompt.isEmpty && !desk.working)
     }
+
+    @Test func aSpeechChoiceDoesNotOverwriteATypedCorrection() {
+        let desk = Desk()
+        let pair = SkyDipSpeechChoice(apple: "Open music", parakeet: "Open movies")
+        desk.transcriptChoice = pair
+        desk.prompt = "Find my notes instead"
+        desk.editTranscript(id: pair.id, secondary: true)
+        #expect(desk.prompt == "Find my notes instead" && !desk.working)
+        desk.prompt = ""
+        desk.editTranscript(id: pair.id, secondary: true)
+        #expect(desk.prompt == "Open movies" && desk.transcriptChoice == nil)
+        #expect(!desk.working)
+    }
+
+    @Test func personalSpellingHintsAreBoundedAndCannotCreateCommands() {
+        let raw = "Blender, Ableton Live\nblender,  , Arc, Chrome, Studio 6, open tab, "
+        let hints = SkyDipSpeech.hints(name: "Example Owner", vocabulary: raw + String(repeating: "a", count: 90))
+        #expect(hints.first == "Example Owner")
+        #expect(hints.filter { $0.lowercased() == "blender" }.count == 1)
+        #expect(hints.filter { $0 == "Chrome" }.count == 1)
+        #expect(hints.contains("Ableton Live") && hints.contains("Studio 6"))
+        #expect(!hints.contains("open tab") && !hints.contains("") && hints.allSatisfy { $0.count < 90 })
+        #expect(SkyDipSpeech.hints(name: "", vocabulary: (0...100).map { "Instrument \($0)" }.joined(separator: ",")).count <= 64)
+        #expect(SkyDipCommand.parse("Blender") == nil)
+    }
+
+    @Test func voiceSamplesRequireExplicitSaveAndDeleteOnlySampleBatches() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: base) }
+        let store = VoiceSampleStore(directory: base.appendingPathComponent("samples"))
+        let sample = VoiceSample(id: 0, prompt: "test", audio: Data(repeating: 12, count: 8192), readyMS: 80)
+        #expect(try store.saved().isEmpty)
+        #expect(!fm.fileExists(atPath: store.directory.path))
+        #expect(throws: SkyDipBlock.self) { try store.save([]) }
+        let file = try store.save([sample])
+        let saved = try JSONDecoder().decode([VoiceSample].self, from: Data(contentsOf: file))
+        #expect(saved.first?.audio == sample.audio)
+        let permissions = try fm.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
+        #expect(permissions?.intValue == 0o600)
+        let other = store.directory.appendingPathComponent("unrelated.json")
+        try Data([1]).write(to: other)
+        let link = store.directory.appendingPathComponent("hold-\(UUID().uuidString).json")
+        try fm.createSymbolicLink(at: link, withDestinationURL: other)
+        #expect(try store.saved().count == 1)
+        try store.erase()
+        #expect(!fm.fileExists(atPath: file.path))
+        #expect(fm.fileExists(atPath: other.path) && fm.fileExists(atPath: link.path))
+        let desk = Desk()
+        desk.connect()
+        desk.beginPractice()
+        let practice = try #require(desk.practice)
+        practice.mode = .samples
+        practice.prepareTrial(hold: true)
+        desk.voice.onText?("open Chrome", true)
+        #expect(practice.samples.isEmpty && practice.preview.isEmpty && !desk.working)
+        practice.stop()
+    }
 }

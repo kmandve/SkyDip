@@ -59,6 +59,13 @@ final class Desk: ObservableObject {
     let voice = SkyDipSpeech()
     @Published var practice: VoicePractice?
     @Published var quietSpeech = true
+    @Published var vocabulary = UserDefaults.standard.string(forKey: "LocalSpeechVocabulary") ?? "" {
+        didSet {
+            if vocabulary.count > 2048 { vocabulary = String(vocabulary.prefix(2048)) }
+            UserDefaults.standard.set(vocabulary, forKey: "LocalSpeechVocabulary")
+            voice.vocabulary = vocabulary
+        }
+    }
     @Published var compareVoice = false
     @Published var transcriptChoice: SkyDipSpeechChoice?
     @Published var useVoicePack = !UserDefaults.standard.bool(forKey: "AppleSpeechOnly") {
@@ -365,6 +372,7 @@ final class Desk: ObservableObject {
         }
         status = hold ? "Release to finish." : "Speak a command. Esc stops input."
         voice.preferredName = displayName
+        voice.vocabulary = vocabulary
         voice.useVoicePack = useVoicePack
         voice.boostQuietSpeech = quietSpeech
         voice.compareHeld = hold && compareVoice
@@ -372,7 +380,7 @@ final class Desk: ObservableObject {
     }
 
     func editTranscript(id: UUID, secondary: Bool) {
-        guard !paused, !listening, !working, review == nil, !checkingAccess,
+        guard !paused, !listening, !working, review == nil, !checkingAccess, prompt.isEmpty,
               let pair = transcriptChoice, pair.id == id,
               let text = secondary ? pair.parakeet : Optional(pair.apple), !text.isEmpty else { return }
         transcriptChoice = nil

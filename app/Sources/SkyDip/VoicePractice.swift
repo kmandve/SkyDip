@@ -105,7 +105,7 @@ enum MicrophoneRoute {
 
 @MainActor
 final class VoicePractice: ObservableObject {
-    enum Mode: String, Codable { case held, handsFree, ambient }
+    enum Mode: String, Codable { case held, handsFree, ambient, samples }
     enum Score: String, Codable { case right, wrong, missed }
     struct Row: Codable {
         let mode: Mode
@@ -123,6 +123,9 @@ final class VoicePractice: ObservableObject {
 
     @Published var mode: Mode = .held
     @Published var challenge = false
+    @Published private(set) var samples = [VoiceSample]()
+    @Published private(set) var savedBatches = 0
+    let sampleStore = VoiceSampleStore()
     @Published private(set) var active = false
     @Published private(set) var ready = false
     @Published private(set) var finishing = false
@@ -171,11 +174,64 @@ final class VoicePractice: ObservableObject {
 
     var goal: String { Self.goals[index % Self.goals.count] }
 
+    func updateBatches() {
+        do { savedBatches = try sampleStore.saved().count }
+        catch { note = "Check access to the VoiceSamples folder." }
+    }
+
+    func retake() {
+        guard !active, mode == .samples, !samples.isEmpty else { return }
+        samples.removeLast()
+        note = "Last take discarded."
+    }
+
+    func saveSamples() {
+        guard !active, mode == .samples, !samples.isEmpty else { return }
+        do {
+            let n = samples.count
+            try sampleStore.save(samples)
+            samples.removeAll()
+            updateBatches()
+            note = "Saved \(n) recordings on this Mac."
+        } catch { note = "Couldn’t save. Your takes are still here." }
+    }
+
+    func deleteSamples() {
+        guard !active, mode == .samples else { return }
+        samples.removeAll()
+        do {
+            try sampleStore.erase()
+            updateBatches()
+            note = "Voice samples deleted."
+        } catch { note = "Check the VoiceSamples folder. Some files may remain." }
+    }
+
+    private func captureLine(_ desk: Desk) {
+        let lines = VoiceSample.lines(name: desk.displayName)
+        let index = samples.count
+        guard lines.indices.contains(index) else { return }
+        let line = lines[index]
+        prepareTrial(hold: true)
+        engine.recordSample { [weak self] audio, latency in
+            guard let self, self.active, self.mode == .samples, self.samples.count == index else { return }
+            self.stop()
+            self.samples.append(VoiceSample(id: index, prompt: line, audio: audio, readyMS: latency))
+            self.note = "Recorded \(index + 1)."
+        }
+        timer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            self?.failed("Timed out. Hold again when ready.")
+        }
+    }
+
     func start(hold: Bool, desk: Desk) {
-        guard !active, !unrated, !desk.paused, desk.practice === self, hold == (mode == .held) else { return }
+        guard !active, !unrated, !desk.paused, desk.practice === self,
+              hold == (mode == .held || mode == .samples) else { return }
+        if mode == .samples { captureLine(desk); return }
         usedBoost = hold && desk.quietSpeech
         usedPack = desk.useVoicePack && SkyDipSpeech.voicePackInstalled
         engine.preferredName = desk.displayName
+        engine.vocabulary = desk.vocabulary
         engine.useVoicePack = desk.useVoicePack
         engine.compareHeld = hold && usedPack
         engine.boostQuietSpeech = usedBoost
@@ -223,7 +279,7 @@ final class VoicePractice: ObservableObject {
     }
 
     func heard(_ text: String, final: Bool) {
-        guard active else { return }
+        guard active, mode != .samples else { return }
         if mode == .ambient {
             let interrupt = VoiceInterruption.detect(text, final: final)
             if interrupt == .stop || interrupt == .privacy {
@@ -253,6 +309,7 @@ final class VoicePractice: ObservableObject {
     func empty() {
         guard active, mode != .ambient else { return }
         stop()
+        if mode == .samples { note = "Wait for green before speaking."; return }
         unrated = true
         note = "No clear speech. Try holding a little longer."
     }
@@ -355,6 +412,7 @@ final class VoicePractice: ObservableObject {
         interpretations = 0
         repeatingGoal = false
         rows.removeAll()
+        samples.removeAll()
     }
 
     func close() { restart() }

@@ -226,6 +226,12 @@ struct OptionsView: View {
                 note("Speech stays on your Mac. Use English for desktop commands.")
             } header: { Text("On-device speech") }
             Section {
+                TextField("Names and spellings", text: $desk.vocabulary,
+                          prompt: Text("Apps, people, technical terms"), axis: .vertical)
+                    .lineLimit(1...3).disabled(desk.listening)
+                note("Separate names with commas. These spelling hints stay on your Mac. Delete a name to forget it.")
+            } header: { Text("Personal vocabulary") }
+            Section {
                 Toggle("Speak replies when the microphone is off", isOn: $desk.aloud)
                     .onChange(of: desk.aloud) { _ in desk.rememberPreferences() }
                 note("Hold to talk for one request. For a conversation, click the microphone once to listen and again to mute.")

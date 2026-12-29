@@ -9,6 +9,7 @@ struct VoicePracticeView: View {
     @State private var held = false
     @State private var agreed = false
     @State private var confirmingRestart = false
+    @State private var confirmingDelete = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -18,7 +19,7 @@ struct VoicePracticeView: View {
                     .font(.callout.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
                 Button {
-                    if session.rows.isEmpty && session.observationSeconds == 0 {
+                    if session.rows.isEmpty && session.observationSeconds == 0 && session.samples.isEmpty {
                         restart()
                     } else {
                         confirmingRestart = true
@@ -30,16 +31,20 @@ struct VoicePracticeView: View {
                     .confirmationDialog("Start a fresh voice check?", isPresented: $confirmingRestart) {
                         Button("Start over", role: .destructive) { restart() }
                         Button("Keep going", role: .cancel) {}
-                    } message: { Text("This clears the current practice ratings. Saved reports stay on your Mac.") }
+                    } message: { Text("This clears unsaved ratings and recordings. Saved files stay on your Mac.") }
                 Button(standalone ? "Done" : "End check") {
                     if standalone { NSApp.keyWindow?.close() } else { desk.endPractice() }
-                }
+                }.buttonStyle(SkyButton()).padding(.leading, 8)
             }.buttonStyle(.plain).font(.callout.weight(.medium))
             Picker("Voice check", selection: $session.mode) {
                 Text("Hold to talk").tag(VoicePractice.Mode.held)
                 Text("Hands-free").tag(VoicePractice.Mode.handsFree)
                 Text("Ambient").tag(VoicePractice.Mode.ambient)
+                Text("Samples").tag(VoicePractice.Mode.samples)
             }.labelsHidden().pickerStyle(.segmented).disabled(session.active || session.unrated)
+            if session.mode == .samples {
+                samples
+            } else {
             if session.mode == .ambient {
                 ambient
             } else {
@@ -58,12 +63,13 @@ struct VoicePracticeView: View {
             }
             Text("Practice stays on this Mac. Nothing runs or plays aloud. Only ratings and timing can be saved.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, 24).padding(.vertical, 18)
         .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.9), value: session.unrated)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: session.mode)
         .onChange(of: session.active) { if !$0 { held = false } }
-        .onChange(of: session.mode) { _ in agreed = false }
+        .onChange(of: session.mode) { _ in agreed = false; held = false }
     }
 
     private func restart() {
@@ -197,6 +203,54 @@ struct VoicePracticeView: View {
             }
     }
 
+    private var samples: some View {
+        let lines = VoiceSample.lines(name: desk.displayName)
+        let index = session.samples.count
+        let done = index >= lines.count
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Circle().fill(session.ready ? SkyColor.green : Color.secondary.opacity(0.4)).frame(width: 9, height: 9)
+                Text(done ? "Set complete" : session.ready ? "Recording" :
+                     session.active ? "Connecting…" : "Ready to record").font(.headline)
+                Spacer()
+                Text("\(index) of \(lines.count)").monospacedDigit().foregroundStyle(.secondary)
+                meter
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                Text(done ? "Save your samples or retake the last line." : lines[index])
+                    .font(.system(size: 21, weight: .semibold, design: .rounded))
+                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                HStack {
+                    if !done { hold }
+                    if !done && standalone { Text("or hold Space").foregroundStyle(.secondary) }
+                    Spacer()
+                    Button("Retake last", action: session.retake).buttonStyle(.plain)
+                        .disabled(session.active || index == 0)
+                }.frame(height: 36)
+            }.padding(17).background(SkyColor.inset, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            Text("Hold until you see green, read the line exactly, then release after the last word. Esc discards the current take.")
+                .fixedSize(horizontal: false, vertical: true).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            HStack {
+                Text(session.active ? "" : session.note).font(.callout).lineLimit(2)
+                Spacer()
+                Button("Save samples", action: session.saveSamples).buttonStyle(SkyButton(fill: SkyColor.solidBlue))
+                    .disabled(session.active || index == 0)
+            }
+            HStack {
+                Text("Saved on this Mac · \(session.savedBatches) sets").foregroundStyle(.secondary)
+                Spacer()
+                Button("Delete recordings…") { confirmingDelete = true }.buttonStyle(.plain)
+                    .disabled(session.active || (session.savedBatches == 0 && index == 0))
+                    .confirmationDialog("Delete all SkyDip voice samples from this Mac?", isPresented: $confirmingDelete) {
+                        Button("Delete recordings", role: .destructive) { session.deleteSamples() }
+                    } message: { Text("This removes saved and unsaved recordings. Ratings are kept.") }
+            }.font(.callout)
+            Text("Only a hold records audio. Save keeps the clips and prompts locally. Done discards unsaved takes. Nothing is uploaded or executed.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.onAppear { session.updateBatches() }
+    }
+
     private var ambient: some View {
         Group {
             Text("Check for accidental commands").font(.title3.weight(.semibold))
@@ -242,6 +296,7 @@ final class VoicePracticeHost: NSObject, NSWindowDelegate {
         desk.holdShortcutAvailable = false
         desk.beginPractice()
         guard let session = desk.practice else { return }
+        if CommandLine.arguments.contains("--samples") { session.mode = .samples }
         window.title = "SkyDip · Voice check"
         window.delegate = self
         window.isReleasedWhenClosed = false
@@ -263,7 +318,7 @@ final class VoicePracticeHost: NSObject, NSWindowDelegate {
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self, weak session] event in
             guard let self, let session, self.window.isKeyWindow else { return event }
             if event.keyCode == 53 && session.active { session.stop(); return nil }
-            guard session.mode == .held, event.keyCode == 49, !session.unrated,
+            guard session.mode == .held || session.mode == .samples, event.keyCode == 49, !session.unrated,
                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return event }
             if !event.isARepeat {
                 if event.type == .keyDown { session.start(hold: true, desk: self.desk) }
@@ -277,7 +332,7 @@ final class VoicePracticeHost: NSObject, NSWindowDelegate {
         if desk.practice?.unrated == true { desk.practice?.retry() }
     }
     func windowDidResignKey(_ notification: Notification) {
-        if let session = desk.practice, session.mode != .ambient, session.ready { session.stop() }
+        if let session = desk.practice, session.mode != .ambient, session.active { session.stop() }
     }
     func windowWillClose(_ notification: Notification) {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
