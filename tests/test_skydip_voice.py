@@ -68,4 +68,5 @@ def test_silence_normalization_never_cuts_onset_or_a_quiet_consonant():
     assert len(handled) == 165 + 4000
     assert voice.context(array("h", [5000, -2000])).tolist() == [5000, -2000] + [0] * 3200
     assert voice.context(array("h", [0] * 500)) == array("h", [0] * 500)
-    assert voice.context(array("h", [1] * 5000 + [900]))[:200] == array("h", [1] * 200)
+    # A very quiet first word longer than the 320 ms pre-roll is speech.
+    assert voice.context(array("h", [1] * 5200 + [900]))[:200] == array("h", [1] * 200)
