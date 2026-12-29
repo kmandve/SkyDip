@@ -1,5 +1,6 @@
 """No downloads, user folders, or real microphones are used by these checks."""
 import hashlib
+import os
 from pathlib import Path
 import sys
 import pytest
@@ -50,7 +51,7 @@ def test_offline_staging_never_fetches_or_compiles_untrusted_files(tmp_path, mon
     source.mkdir()
     (source / "extra.c").write_bytes(b"unexpected")
     expected = {"test.c": hashlib.sha256(b"verified").hexdigest()}
-    for i in range(3):
+    for i in range(3 if os.name == "posix" else 2):
         dest = tmp_path / f"dest-{i}"
         if i == 1:
             (source / "test.c").write_bytes(b"wrong")
@@ -65,6 +66,7 @@ def test_offline_staging_never_fetches_or_compiles_untrusted_files(tmp_path, mon
     pack.stage(dest, source, expected, "https://example.invalid/")
     assert [f.name for f in dest.iterdir()] == ["test.c"]
     assert (dest / "test.c").read_bytes() == b"verified"
-    assert (dest / "test.c").stat().st_mode & 0o077 == 0
+    if os.name == "posix":
+        assert (dest / "test.c").stat().st_mode & 0o077 == 0
     (source / "test.c").write_bytes(b"corrupt")
     assert (dest / "test.c").read_bytes() == b"verified"

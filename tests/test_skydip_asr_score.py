@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -24,6 +25,7 @@ def test_score_preserves_denominators_and_redacts_text():
     assert "example" not in json.dumps(metrics) and "other" not in json.dumps(metrics)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="The private Mac recording store requires POSIX ownership and modes")
 def test_private_scorer_requires_owned_regular_file(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     directory = tmp_path / "Library/Application Support/SkyDip/VoiceSamples"

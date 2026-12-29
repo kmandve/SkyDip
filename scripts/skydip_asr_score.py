@@ -10,7 +10,6 @@ import math
 import os
 from pathlib import Path
 import re
-import resource
 import signal
 import stat
 import struct
@@ -166,6 +165,9 @@ def main():
     args.add_argument("--model", type=Path, required=True)
     args.add_argument("--desktop", action="store_true", help="Common app names and desktop terms")
     options = args.parse_args()
+    if os.name != "posix":
+        args.error("The audio worker requires a POSIX host.")
+    import resource
     rows = list(corpus(options.fixture or options.samples, bool(options.samples)))
     launch = time.monotonic()
     vocab = None
