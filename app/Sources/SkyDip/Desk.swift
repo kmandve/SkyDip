@@ -657,7 +657,7 @@ final class Desk: ObservableObject {
         }
     }
 
-    private func reason(_ start: SkyDipJob, anchor: SkyDipView?, scope: UUID, generation: UInt64,
+    func reason(_ start: SkyDipJob, anchor: SkyDipView?, scope: UUID, generation: UInt64,
                         pid: pid_t?) async throws -> String {
         var job = start
         let original = job.instructions[0].lowercased()
@@ -673,7 +673,7 @@ final class Desk: ObservableObject {
             inProgress = job
             guard ProcessInfo.processInfo.systemUptime - started < 120 else { throw SkyDipBlock.limit }
             let target: SkyDipTarget?
-            if drive && AXIsProcessTrusted() {
+            if drive && (testSurface != nil || AXIsProcessTrusted()) {
                 target = await input.target()
             } else { target = nil }
             try guardCurrent(scope)
@@ -685,7 +685,10 @@ final class Desk: ObservableObject {
                     throw SkyDipBlock.changed
                 }
                 status = "Reading visible controls…"
-                observation = try await observe(target)
+                if let testSurface {
+                    guard readOnly else { throw SkyDipBlock.unauthorized }
+                    observation = try await testSurface(target)
+                } else { observation = try await observe(target) }
                 try guardCurrent(scope)
                 guard await input.target() == target else { throw SkyDipBlock.changed }
             }
@@ -710,7 +713,12 @@ final class Desk: ObservableObject {
                                              generation: generation, pid: pid)
                 }
             }
-            if let target, let view = observation {
+            if readOnly, let view = observation, view.complete, job.instructions.count == 1,
+               let exact = GoalEvidence.measuredAnswer(job.instructions[0], lines: view.visibleText) {
+                answer = exact
+                return "Read from the window."
+            }
+            if testSurface == nil, let target, let view = observation {
                 try guardCurrent(scope)
                 screen = true
                 labels = try await awareness.record(view, images: images, force: images)
@@ -738,12 +746,13 @@ final class Desk: ObservableObject {
             let items: [String] = (observation?.candidates ?? []).enumerated().map { idx, element in
                 "\(idx+1) \(element.role) \(element.label)"
             }
-            let evidence = labels + (observation?.visibleText ?? [])
+            let evidence = (observation?.visibleText ?? []) + labels
             let objective = job.instructions.last ?? original
             let ranked = GoalEvidence.orderedFacts(evidence, for: objective)
+            let visible = GoalEvidence.annotated(evidence, for: objective)
             var data: JSONObject = ["instructions": job.instructions, "verified": job.verified,
                                     "controls": items.map { String($0.prefix(72)) },
-                                    "visibleText": condensed(GoalEvidence.annotated(evidence, for: objective), bytes: 2900)]
+                                    "visibleText": condensed(GoalEvidence.prioritized(visible, for: objective, bytes: 2900), bytes: 2900)]
             if !ranked.isEmpty { data["sortedByRequestedMeasure"] = condensed(ranked, bytes: 580) }
             if route == .local {
                 data["recentConversation"] = conversation.context(now: uptime)

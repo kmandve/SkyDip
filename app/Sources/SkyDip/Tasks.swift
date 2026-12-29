@@ -560,7 +560,8 @@ extension Desk {
                             return "Multiple matches. No input sent."
                         }
                         if !job.history.isEmpty, page.view.candidates.isEmpty,
-                           let exact = GoalEvidence.exactAnswer(goal, lines: page.view.visibleText) {
+                           let exact = GoalEvidence.exactAnswer(goal, lines: page.view.visibleText)
+                                ?? GoalEvidence.measuredAnswer(goal, lines: page.view.visibleText) {
                             answer = exact
                             if job.index + 1 < job.steps.count {
                                 try job.finishStage(exact)

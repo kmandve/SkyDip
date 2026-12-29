@@ -11,6 +11,10 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct SkyDipGoalEvaluation {
+    @Test func spokenAndTypedGoalsEnterTheProductionRoute() {
+        #expect(SyntheticEvaluation.routingErrors().isEmpty)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SKYDIP_GOAL_EVALUATION"] == "1"))
     func firstAttempts() async throws {
         try await SyntheticEvaluation().run(fresh: false)

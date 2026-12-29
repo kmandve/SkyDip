@@ -21,6 +21,34 @@ struct SyntheticEvaluation {
         let expected: [SkyDipCommand]
         let answer: String? // nil requests a clarification without input
         var clarificationTerms = ["report", "preview", "spring", "autumn"]
+
+        /// Run the same command parser used for ordinary requests. Keep
+        /// the expected route separate from the decisions being evaluated.
+        func routed() throws -> SkyDipStep {
+            let text: String
+            switch request {
+            case .goal(let raw), .consult(let raw): text = SkyDipIntent.canonical(raw)
+            default: throw SkyDipBlock.invalid
+            }
+            guard SkyDipCommand.parse(text) == nil, SkyDipWorkflow.parse(text) == nil,
+                  SkyDipMail.search(text) == nil else { throw SkyDipBlock.invalid }
+            let routed = try SkyDipIntent.plan(text)
+            switch request {
+            case .goal:
+                guard routed == [.goal(text)] else { throw SkyDipBlock.invalid }
+                return .goal(text)
+            case .consult:
+                guard routed == nil else { throw SkyDipBlock.invalid }
+                return .consult(text)
+            default: throw SkyDipBlock.invalid
+            }
+        }
+    }
+
+    static func routingErrors() -> [String] {
+        (scenarios() + freshScenarios()).compactMap { task in
+            do { _ = try task.routed(); return nil } catch { return task.key }
+        }
     }
 
     private static func scenarios() -> [Scenario] {
@@ -216,8 +244,13 @@ struct SyntheticEvaluation {
         defer { desk.clearProgress(); desk.clearConversation() }
         let start = DispatchTime.now().uptimeNanoseconds
         let attempt = Task { @MainActor in
-            try await desk.runSteps(SkyDipProgress(start: target, steps: [task.request]),
-                                    scope: desk.interaction, generation: input.generation, pid: target.pid)
+            let request = try task.routed()
+            if case .consult(let question) = request {
+                return try await desk.reason(SkyDipJob(question), anchor: nil, scope: desk.interaction,
+                                             generation: input.generation, pid: target.pid)
+            }
+            return try await desk.runSteps(SkyDipProgress(start: target, steps: [request]),
+                                           scope: desk.interaction, generation: input.generation, pid: target.pid)
         }
         let timer = Task { @MainActor in
             do { try await Task.sleep(for: .seconds(access == nil ? 12 : 285)) } catch { return }
