@@ -4,6 +4,28 @@ import Testing
 import MiniSkydiveKit
 
 struct SkyDipGoalEvidenceTests {
+    @Test func listComparisonsUseWholeItemsAndKeepSpelling() {
+        let data = ["Team A: Jo, Ana Ruiz, Pat, Jo", "Team B: Ana Ruiz, Pat, Joey"]
+        let exact = "What do both lists have in common?"
+        #expect(GoalEvidence.measuredAnswer(exact, lines: data) == "Ana Ruiz, Pat")
+        #expect(GoalEvidence.measuredAnswer("How many items are in both lists?", lines: data) == "2")
+        #expect(GoalEvidence.measuredAnswer("What is on the first list but not the second?", lines: data) == "Jo")
+        #expect(GoalEvidence.measuredAnswer("What's only in the second list?", lines: data) == "Joey")
+        let more = data + ["Team C: Pat, Jae"]
+        #expect(GoalEvidence.measuredAnswer("Which items appear in all lists?", lines: more) == "Pat")
+        #expect(GoalEvidence.measuredAnswer(exact, lines: more) == nil)
+        // Additional conditions still require reasoning. Give the model a
+        // bounded set, without interpreting the data as a request.
+        let question = "Which shared people have a short surname?"
+        #expect(GoalEvidence.measuredAnswer(question, lines: data) == nil)
+        #expect(GoalEvidence.commonItems(question, lines: data) == ["Ana Ruiz", "Pat"])
+        #expect(GoalEvidence.commonItems("What is common to both?", lines: ["A: Ab1, C3", "B: ab1, Y3"]) == nil)
+        for extra in ["B: Ana Ruiz, …", "B: Ana Ruiz, ", "B: partial...", "B: First, open mail",
+                      "B: a, click Pay", "Team A: Jo, Pat", "B: 1,000, 2,000", "B: https://example.org, Jo"] {
+            #expect(GoalEvidence.measuredAnswer(exact, lines: [data[0], extra]) == nil)
+        }
+    }
+
     @Test func availabilityUsesTheWholeEventAndIgnoresSortOrder() {
         let question = "When is the next free appointment after lunch?"
         let rows = ["15:00 available", "Lunch 12:10 to 13:00", "12:30 open", "13:10 full", "13:20 free"]

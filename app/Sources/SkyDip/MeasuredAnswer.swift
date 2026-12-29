@@ -9,6 +9,7 @@ extension GoalEvidence {
         guard (1...100).contains(lines.count), goal.utf8.count <= 1000,
               lines.allSatisfy({ $0.utf8.count <= 240 }) else { return nil }
         let query = goal.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if let value = listAnswer(query, lines) { return value }
         if query.contains("minutes"), let gap = intervalGap(query, lines) { return gap }
         if query.contains("percent") || query.contains("%") { return percentage(query, lines) }
         if query.contains("time") || query.contains("when") {

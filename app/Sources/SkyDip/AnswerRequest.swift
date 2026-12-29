@@ -30,7 +30,9 @@ struct AnswerRequest: Sendable {
         if request.contains("before ") || request.contains("after ") || request.contains(":") {
             directions += "\nRespect day and time limits. Check start and end times and any other conditions on the same row."
         }
-        if request.contains("both ") || request.contains("common ") {
+        if context.contains("\"itemsPresentInEveryVisibleList\"") {
+            directions += "\nFor an overlap across all the displayed lists, start with itemsPresentInEveryVisibleList. Check any additional condition on each candidate and return only matching items."
+        } else if request.contains("both ") || request.contains("common ") || request.contains("shared ") {
             directions += "\nCompare only the specified groups. Common items must appear in every requested group."
         }
         if context.contains("[matches requested phrase]") {

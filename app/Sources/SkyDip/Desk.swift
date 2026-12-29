@@ -1018,6 +1018,10 @@ final class Desk: ObservableObject {
                                     "controls": items.map { String($0.prefix(72)) },
                                     "visibleText": condensed(GoalEvidence.prioritized(visible, for: objective, bytes: 2900), bytes: 2900)]
             if !ranked.isEmpty { data["sortedByRequestedMeasure"] = condensed(ranked, bytes: 580) }
+            if readOnly, job.instructions.count == 1, let view = observation, view.complete,
+               let overlap = GoalEvidence.commonItems(objective, lines: view.visibleText) {
+                data["itemsPresentInEveryVisibleList"] = overlap
+            }
             if route == .local {
                 data["recentConversation"] = conversation.context(now: uptime)
                 if let target { data["changes"] = String(awareness.context(for: target).prefix(550)) }

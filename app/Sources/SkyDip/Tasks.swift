@@ -275,6 +275,10 @@ extension Desk {
             packet["priorStageEvidence"] = earlier
         }
         let objective = job.adjustments.last ?? goal
+        if page.view.complete, job.adjustments.isEmpty,
+           let overlap = GoalEvidence.commonItems(goal, lines: page.view.visibleText) {
+            packet["itemsPresentInEveryVisibleList"] = overlap
+        }
         if !windows.isEmpty {
             packet["otherWindows"] = DesktopContext.labels(windows, local: route == .local)
             packet["currentApp"] = page.view.target.bundleID
