@@ -541,6 +541,11 @@ final class Desk: ObservableObject {
                 let msg: String
                 if let resumed = resumeFrom {
                     msg = try await runSteps(resumed, scope: id, generation: generation, pid: pid)
+                } else if old == nil, AnswerRequest.explanation(text) {
+                    // A how-to question may mention an action. It is never
+                    // a command, even without dictation punctuation.
+                    msg = try await self.reason(SkyDipJob(text), anchor: nil, scope: id,
+                                                generation: generation, pid: pid)
                 } else if case .blocked(let why) = simple, old == nil {
                     throw SkyError(why)
                 } else if let choices, let index = SkyDipNumbers.index(text) {
@@ -701,7 +706,7 @@ final class Desk: ObservableObject {
         let marking = original.hasPrefix("mark ") || original.hasPrefix("highlight ")
         let drafting = ["draft ", "compose ", "rewrite "].contains { original.hasPrefix($0) }
         let navigate = original.hasPrefix("scroll ") || original.hasPrefix("switch ") || original.hasPrefix("go to ")
-        let readOnly = original.contains("?") || !(selecting || drafting || navigate)
+        let readOnly = AnswerRequest.explanation(original) || original.contains("?") || !(selecting || drafting || navigate)
         let started = ProcessInfo.processInfo.systemUptime
         while true {
             try guardCurrent(scope)
@@ -808,6 +813,14 @@ final class Desk: ObservableObject {
                 encoded = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
             }
             let context = String(decoding: encoded, as: UTF8.self)
+            var answerOnly: AnswerRequest?
+            if readOnly {
+                var evidence = data
+                evidence.removeValue(forKey: "instructions")
+                let bytes = try JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys])
+                answerOnly = AnswerRequest(question: job.instructions.joined(separator: "\nCorrection: "),
+                                           context: String(decoding: bytes, as: UTF8.self))
+            }
             let canPoint = !readOnly && selecting && !marking && capture != nil &&
                 (route == .local ? SkyVision.supportsVision : shareWindow && route.permitsWindow)
             var options: [SkyDipChoice.Action] = [.answer, .clarify]
@@ -832,7 +845,8 @@ final class Desk: ObservableObject {
             guard prompt.utf8.count <= 12_000 else { throw SkyError("Narrow the request to a smaller selection.") }
             status = route == .local ? "Thinking on this Mac…" : "Preparing a private preview…"
             let raw = try await reasonWithModel(prompt, goal: original, history: job.verified.count,
-                                                target: target, scope: scope, frame: capture, actions: Set(options))
+                                                target: target, scope: scope, frame: capture, actions: Set(options),
+                                                answerOnly: answerOnly)
             try guardCurrent(scope)
             let choice = try SkyDipChoice.decode(raw)
             guard options.contains(choice.action) else { throw SkyDipBlock.unauthorized }
@@ -842,7 +856,7 @@ final class Desk: ObservableObject {
             var description = ""
             switch choice.action {
             case .answer, .clarify:
-                answer = choice.text ?? ""
+                answer = choice.action == .answer ? AnswerRequest.format(choice.text ?? "", for: objective) : choice.text ?? ""
                 return choice.action == .clarify ? "One detail needed." : "Response ready."
             case .draft:
                 guard drafting, !readOnly, let value = choice.text else { throw SkyDipBlock.unauthorized }

@@ -62,7 +62,8 @@ extension Desk {
     /// A cloud failure can fall back to the local model. A declined review,
     /// stale frame, provider change or cancellation must stop the request.
     func reasonWithModel(_ prompt: String, goal: String, history: Int = 0, target: SkyDipTarget?,
-                         scope: UUID, frame: Captured?, actions: Set<SkyDipChoice.Action>? = nil) async throws -> String {
+                         scope: UUID, frame: Captured?, actions: Set<SkyDipChoice.Action>? = nil,
+                         answerOnly: AnswerRequest? = nil) async throws -> String {
         try guardCurrent(scope)
         if route != .local, consent, cloudAccess?.route == route {
             let image = frame
@@ -94,7 +95,13 @@ extension Desk {
         }
         try guardCurrent(scope)
         if let target, await input.target() != target { throw SkyDipBlock.changed }
-        let raw = try await SkyVision.local(prompt: prompt, frame: frame, actions: actions ?? [.answer, .clarify])
+        let raw: String
+        if let answerOnly {
+            let result = try await SkyVision.local(prompt: answerOnly.prompt(), frame: frame, comparison: true)
+            raw = try answerOnly.response(result)
+        } else {
+            raw = try await SkyVision.local(prompt: prompt, frame: frame, actions: actions ?? [.answer, .clarify])
+        }
         try guardCurrent(scope)
         responseRoute = .local
         if !SkyVision.supportsVision, let choice = try? SkyDipChoice.decode(raw), choice.action == .point {
