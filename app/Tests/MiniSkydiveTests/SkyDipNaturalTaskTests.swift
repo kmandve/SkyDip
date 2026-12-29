@@ -31,6 +31,16 @@ struct SkyDipNaturalTaskTests {
     }
 
     @Test func conversationAndMultipleApps() throws {
+        for phrase in ["Can you please just open Chrome for me?", "Open open Chrome", "Hey, open Chrome.",
+                       "Hey SkyDip, could you quickly open Chrome?", "Launch, launch Chrome", "Open the Chrome app"] {
+            #expect(SkyDipCommand.parse(SkyDipIntent.canonical(phrase)) == .openApp(chrome), "\(phrase)")
+        }
+        #expect(try SkyDipIntent.plan("Can you open open Chrome and click on the profile with my name on it") ==
+                [.switchTo(chrome), .profile(.owner)])
+        #expect(SkyDipCommand.parse(SkyDipIntent.canonical("Type open open Chrome!")) == .draft("open open Chrome!"))
+        #expect(SkyDipCommand.parse(SkyDipIntent.canonical("Hey, don't open Chrome")) != .openApp(chrome))
+        #expect(SkyDipCommand.parse(SkyDipIntent.canonical("Go to my notes")) == .openApp("com.apple.Notes"))
+        #expect(SkyDipCommand.parse(SkyDipIntent.canonical("Go to Chrome if available")) != .openApp(chrome))
         for request in ["Hey SkyDip, could you please open Google Chrome?",
                         "Please switch over to Chrome", "Go to Chrome", "Bring up Chrome", "Focus Chrome"] {
             #expect(SkyDipCommand.parse(SkyDipIntent.canonical(request)) == .openApp(chrome), "\(request)")
@@ -47,6 +57,12 @@ struct SkyDipNaturalTaskTests {
 
     @Test func actionWithOutputRequirementsStaysOneGoal() throws {
         for request in [
+            "Go through my messages and summarize the ones I missed",
+            "Find me the fastest flight",
+            "Look through the PDF and show the page with the warranty",
+            "Go to the payment history and report the last charge",
+            "Get the latest package update",
+            "Track down my next appointment",
             "Put Venice in Arrival, then Wednesday in Day, then check availability and report the price",
             "In the next tab, find the city of the speaker listed here",
             "Open my pending shipment, then its tracking page and report the estimated delivery date",

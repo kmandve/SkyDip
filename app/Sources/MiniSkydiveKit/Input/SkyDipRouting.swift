@@ -99,6 +99,7 @@ extension SkyDipIntent {
 
     public static func complexSearch(_ text: String) -> Bool {
         guard text.hasPrefix("find ") || text.hasPrefix("find me ") else { return false }
+        if ["find me ", "find my ", "find our ", "find a ", "find an "].contains(where: text.hasPrefix) { return true }
         return [" and ", " email ", " message ", " newest ", " latest ", " most ", " cheapest ", " least ",
                 " among ", " first available ", " all ", " from "].contains(where: text.contains)
     }
@@ -144,6 +145,10 @@ extension SkyDipIntent {
             "go to the previous tab", "go to the next tab", "scroll down to ", "scroll up to "]
             .contains(where: text.hasPrefix) { return true }
         if first == "use" { return text.contains(" to ") }
+        if ["go through ", "go to ", "take a look ", "read through ", "scan ", "track down ", "dig into ",
+            "get the ", "get my ", "grab ", "pull out ", "pull together ", "work through ", "fetch ",
+            "jump to ", "pin ", "unpin ", "reorder ", "group ", "hide ", "filter out "].contains(where: text.hasPrefix),
+           ![" if ", " unless ", " whether ", " how to "].contains(where: text.contains) { return true }
         if first == "put" { return text.contains(" in ") || text.contains(" into ") }
         if first == "dismiss" { return text.hasPrefix("dismiss the ") }
         if ["sort", "filter", "locate", "navigate", "organize", "organise", "arrange", "browse", "search", "look",

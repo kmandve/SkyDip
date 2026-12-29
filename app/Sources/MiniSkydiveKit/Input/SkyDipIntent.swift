@@ -15,7 +15,9 @@ public enum SkyDipIntent {
         "expand ", "collapse ", "gather ", "collect ", "arrange ", "explore ", "inspect ",
         "walk through ", "review ", "go through ", "help me ", "pull together ", "extract ", "combine ",
         "move ", "add ", "copy ", "paste ", "update ", "set ", "compose ", "translate ",
-        "format ", "clean up ", "turn ", "create ", "jump back to "
+        "format ", "clean up ", "turn ", "create ", "jump back to ", "grab ", "get the ", "get my ",
+        "track down ", "take a look ", "walk me through ", "scan ", "read through ", "dig into ",
+        "figure out ", "pull out ", "look through ", "work through ", "fetch "
     ]
 
     static func literal(_ text: String) -> Bool {
@@ -47,6 +49,9 @@ public enum SkyDipIntent {
         guard raw.utf8.count <= 4096, !raw.contains("\n"), !raw.contains(";") else { return raw }
         let ends = CharacterSet(charactersIn: " .!,…")
         var value = raw
+        if value.lowercased().hasPrefix("hey, ") && startsAction(String(value.dropFirst(5))) {
+            value.removeFirst(5)
+        }
         // These refer to the user's own destination, never a page suggestion.
         if value.lowercased().hasPrefix("i want the window ") {
             value = "switch to " + value.dropFirst(7)
@@ -65,6 +70,9 @@ public enum SkyDipIntent {
             guard value.lowercased().hasPrefix(prefix) else { continue }
             var rest = String(value.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
             if rest.lowercased().hasPrefix("please ") { rest.removeFirst(7) }
+            if let adverb = ["just ", "quickly "].first(where: rest.lowercased().hasPrefix) {
+                rest.removeFirst(adverb.count)
+            }
             // A direct polite request is different from "Can you tell me how to open …?"
             guard imperatives.contains(where: rest.lowercased().hasPrefix),
                   !rest.lowercased().contains(" if "), !rest.lowercased().contains(" how to "),
@@ -85,6 +93,18 @@ public enum SkyDipIntent {
         }
         if value.contains("?") { return raw }
         value = value.trimmingCharacters(in: ends)
+        // Strip one false start before an exact application name. Never edit
+        // the user's text, an arbitrary control title or a second instruction.
+        for verb in ["open", "launch", "switch to"] {
+            for sep in [" ", ", "] {
+                guard value.lowercased().hasPrefix(verb + sep + verb + " ") else { continue }
+                let after = String(value.dropFirst(verb.count + sep.count))
+                let words = String(after.dropFirst(verb.count + 1))
+                let end = words.range(of: #"(?i)(?:, | and | then )"#, options: .regularExpression)
+                    .map { $0.lowerBound } ?? words.endIndex
+                if SkyDipApplications.resolve(String(words[..<end])) != nil { value = after }
+            }
+        }
         for suffix in [" please", ", please", " for me", " for me please", " for me, please"] {
             if value.lowercased().hasSuffix(suffix) && imperatives.contains(where: value.lowercased().hasPrefix) {
                 value = String(value.dropLast(suffix.count)).trimmingCharacters(in: ends)
@@ -92,6 +112,12 @@ public enum SkyDipIntent {
         }
         if value.lowercased().hasPrefix("bring "), value.lowercased().hasSuffix(" to the front") {
             value = "open " + value.dropFirst(6).dropLast(13)
+        }
+        for verb in ["open ", "launch ", "switch to ", "close ", "quit "] where value.lowercased().hasPrefix(verb) {
+            var rest = String(value.dropFirst(verb.count))
+            if rest.lowercased().hasPrefix("the ") { rest.removeFirst(4) }
+            if rest.lowercased().hasSuffix(" app") { rest.removeLast(4) }
+            if rest.count + verb.count != value.count, SkyDipApplications.resolve(rest) != nil { value = verb + rest }
         }
         for (prefix, replacement) in [("open up ", "open "), ("pull up ", "open "), ("bring up ", "open "),
                                        ("switch over to ", "switch to "), ("focus ", "switch to "),

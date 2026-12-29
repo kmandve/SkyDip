@@ -76,6 +76,7 @@ public final class SkyDipSpeech {
         let words = wordsToVerify(text)
         guard words.count >= 2, let last = words.last else { return false }
         if words.starts(with: ["tied", "the"]) || words.starts(with: ["tight", "the"]) { return true }
+        if words.starts(with: ["type", "the", "woods"]) || words.starts(with: ["type", "the", "wood"]) { return true }
         return ["next", "previous", "new"].contains(words[words.count - 2])
             && ["time", "tap", "tag", "chat", "tad", "cab", "pad", "top"].contains(last)
     }
@@ -105,9 +106,9 @@ public final class SkyDipSpeech {
         case .nextTab, .previousTab, .newTab:
             if first.dropLast() == second.dropLast(), second.last == "tab" { return other }
         case .draft:
-            if first.count > 3, ["tied", "tight"].contains(first[0]), second[0] == "type",
+            if first.count > 3, ["tied", "tight", "type"].contains(first[0]), second[0] == "type",
                first[1] == "the", second[1] == "the",
-               ["word", "words"].contains(first[2]), ["word", "words"].contains(second[2]),
+               ["word", "words", "wood", "woods"].contains(first[2]), ["word", "words"].contains(second[2]),
                first.dropFirst(3) == second.dropFirst(3) { return other }
         default: break
         }
@@ -396,10 +397,13 @@ public final class SkyDipSpeech {
 
     private func shortenConfirmedNavigation() {
         guard !pushToTalk, !finalizing, let alternate,
-              Self.verified(preview, by: alternate) != preview else { return }
+              preview.isEmpty || Self.verified(preview, by: alternate) != preview else { return }
         switch SkyDipCommand.parse(SkyDipIntent.canonical(alternate)) {
         case .nextTab, .previousTab, .newTab:
             endpoint = min(endpoint, 240 * 16)
+            if gate.quietFrames >= endpoint { finalize() }
+        case .openApp:
+            endpoint = min(endpoint, 320 * 16)
             if gate.quietFrames >= endpoint { finalize() }
         default: break
         }
@@ -480,7 +484,8 @@ public final class SkyDipSpeech {
         switch SkyDipCommand.parse(SkyDipIntent.canonical(text)) {
         case .nextTab, .previousTab, .newTab, .stop, .pause, .clearMarks: return shortPause
         case .selectTab: return 240 * 16
-        case .openApp, .closeWindow, .closeTab: return 340 * 16
+        case .openApp, .windows, .browserBack, .browserForward: return 320 * 16
+        case .closeWindow, .closeTab: return 340 * 16
         case .scroll(let count) where abs(count) > 1: return shortPause
         case nil where text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?"):
             let words = text.lowercased().split(whereSeparator: { !$0.isLetter })
