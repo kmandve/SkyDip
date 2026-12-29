@@ -71,6 +71,10 @@ struct SkyDipWhisperTests {
     /// supply reference sentences or the name of the fixture to a recognizer.
     @Test(.enabled(if: allowSamples))
     func recordedHolds() async throws {
+        try await replay(savedHolds(), name: NSFullUserName(), personal: true)
+    }
+
+    private func savedHolds() throws -> [Clip] {
         let env = ProcessInfo.processInfo.environment
         guard let source = env["SKYDIP_SAMPLES"] else { throw SkyDipBlock.invalid }
         let file = URL(fileURLWithPath: source).standardizedFileURL
@@ -85,8 +89,73 @@ struct SkyDipWhisperTests {
             sample.id == index && (8_000...256_000).contains(sample.audio.count) &&
                 sample.audio.count.isMultiple(of: 2) && (1...140).contains(sample.prompt.count)
         }) else { throw SkyDipBlock.invalid }
-        let input = rows.map { Clip(id: $0.id, reference: $0.prompt, pcm: $0.audio) }
-        try await replay(input, name: NSFullUserName(), personal: true)
+        return rows.map { Clip(id: $0.id, reference: $0.prompt, pcm: $0.audio) }
+    }
+
+    /// Feed held clips through the normal endpoint detector too. Each clip
+    /// starts muted with 300 ms of digital silence. It ends with 1.4 s of
+    /// silence. Never call finish() on a continuous request. Separate an
+    /// empty result and an unwanted split from a single wrong transcript.
+    @Test(.enabled(if: allowSamples && ProcessInfo.processInfo.environment["SKYDIP_ORDINARY_MODE"] != nil))
+    func ordinarySpeech() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["SKYDIP_LOCAL_ONLY"] == "1",
+              let mode = env["SKYDIP_ORDINARY_MODE"], ["hold", "handsfree"].contains(mode)
+        else { throw SkyDipBlock.invalid }
+        let hold = mode == "hold", clips = try savedHolds()
+        let factory = try #require(await SkyDipSpeech.installedAnalyzer(name: NSFullUserName()))
+        let candidate = try SkyDipVoiceMatrix.voicePack()
+        let verifier = try #require(candidate)
+        let speech = SkyDipSpeech()
+        defer { speech.stop(); speech.unloadVoicePack() }
+        speech.checker = verifier
+        speech.boostQuietSpeech = true
+        var total = 0, errors = 0, absent = 0, split = 0, exact = 0, equivalent = 0
+        var failures = 0, leading = 0, trailing = 0, gate = 0, ambiguous = 0
+        for clip in clips {
+            var finals = [String](), failed = false, detected = false
+            speech.onError = { _ in failed = true }
+            speech.onActivity = { detected = true }
+            speech.onText = { if $1 { finals.append($0) } }
+            speech.beginReplay(pushToTalk: hold, factory: factory)
+            var frames = [Int16](repeating: 0, count: 4800)
+            frames.append(contentsOf: clip.pcm.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) })
+            if !hold { frames.append(contentsOf: repeatElement(0, count: 22400)) }
+            let start = ContinuousClock.now
+            for offset in stride(from: 0, to: frames.count, by: 320) {
+                let count = min(320, frames.count - offset)
+                let audio = try #require(AVAudioPCMBuffer(pcmFormat: SkyDipSpeechConverter.format, frameCapacity: 320))
+                audio.frameLength = AVAudioFrameCount(count)
+                let pcm = try #require(audio.int16ChannelData?[0])
+                frames.withUnsafeBufferPointer { pcm.update(from: $0.baseAddress! + offset, count: count) }
+                try await Task.sleep(until: start.advanced(by: .seconds(Double(offset + count) / 16000)), clock: .continuous)
+                speech.consume(audio)
+                if failed { break }
+            }
+            if hold { speech.finish() }
+            for _ in 0..<120 where finals.isEmpty && !failed && detected {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            speech.stop()
+            let reference = Self.words(clip.reference)
+            let text = finals.joined(separator: " ")
+            let actual = Self.words(text)
+            if failed { failures += 1 }
+            if !detected { gate += 1 }
+            if finals.count > 1 { split += 1 }
+            if actual.isEmpty { absent += 1 }
+            if reference.first != actual.first { leading += 1 }
+            if reference.last != actual.last { trailing += 1 }
+            if SkyDipSpeech.suggestedTab(for: text) != nil { ambiguous += 1 }
+            total += reference.count
+            errors += Self.distance(reference, actual)
+            if !failed && finals.count == 1 {
+                if reference == actual { exact += 1 }
+                else if Self.matchingAction(clip.reference, text) { equivalent += 1 }
+            }
+        }
+        print("ordinary_result mode=\(mode) n=\(clips.count) words=\(total) errors=\(errors) exact=\(exact) sameAction=\(equivalent) missing=\(absent) split=\(split) first=\(leading) last=\(trailing) inactive=\(gate) uncertainTab=\(ambiguous) failed=\(failures)")
+        #expect(failures == 0)
     }
 
     private func replay(_ input: [Clip], name: String, personal: Bool) async throws {
