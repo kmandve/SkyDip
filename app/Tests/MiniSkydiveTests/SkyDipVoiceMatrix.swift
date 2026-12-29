@@ -11,6 +11,28 @@ import Testing
 struct SkyDipVoiceMatrix {
     static nonisolated let enabled = ProcessInfo.processInfo.environment["SKYDIP_VOICE_MATRIX"] == "1"
 
+    /// Only constructed for file replay. Neither the application nor a real
+    /// microphone can enable transcript logging through these test flags.
+    @MainActor private final class Trace: SkyDipVoiceChecking {
+        let pack: SkyDipVoicePack
+        let key: String
+        init(_ pack: SkyDipVoicePack, _ key: String) { self.pack = pack; self.key = key }
+        func warm() { pack.warm() }
+        func retire(immediate: Bool) { pack.retire(immediate: immediate) }
+        func decode(_ pcm: Data, reply: @escaping @MainActor (String?) -> Void) -> Bool {
+            let start = ContinuousClock.now
+            let length = pcm.count / 32
+            let sent = pack.decode(pcm) { [key] text in
+                let d = start.duration(to: .now).components
+                let ms = Int(Double(d.seconds) * 1000 + Double(d.attoseconds) / 1e15)
+                print("OFFLINE \(key) length_ms=\(length) decode_ms=\(ms) text=\(text ?? "-")")
+                reply(text)
+            }
+            if !sent { print("OFFLINE \(key) busy") }
+            return sent
+        }
+    }
+
     @Test(.enabled(if: enabled))
     func phrases() async throws {
         let env = ProcessInfo.processInfo.environment
@@ -36,10 +58,14 @@ struct SkyDipVoiceMatrix {
         defer { verifier?.retire(immediate: true) }
         let voices = ["Samantha", "Daniel", "Karen", "Rishi", "Tessa"]
         for voice in voices {
+            if let speaker = env["SKYDIP_MATRIX_SPEAKER"], speaker != voice { continue }
             for (index, phrase) in cases.enumerated() {
                 if env["SKYDIP_MATRIX_FOCUS"] == "1", ![4, 8, 9, 14, 19, 20, 21, 24].contains(index) { continue }
+                let source: SkyDipVoiceChecking?
+                if let verifier, env["SKYDIP_MATRIX_TRACE"] == "1" { source = Trace(verifier, "\(voice) \(index)") }
+                else { source = verifier }
                 let replay = try await Self.recognize(voice: voice, phrase: phrase, factory: factory,
-                                                      hold: env["SKYDIP_MATRIX_HOLD"] == "1", verifier: verifier)
+                                                      hold: env["SKYDIP_MATRIX_HOLD"] == "1", verifier: source)
                 let text = replay.transcripts.joined(separator: " / ")
                 let exact = Self.normalize(text) == Self.normalize(phrase)
                 let canonical = SkyDipIntent.canonical(text)
@@ -92,7 +118,7 @@ struct SkyDipVoiceMatrix {
 
     static func recognize(voice: String, phrase: String, factory: @escaping SkyDipSpeech.Factory,
                           hold: Bool = false, rate: Int = 184,
-                          desk: Desk? = nil, verifier: SkyDipVoicePack? = nil) async throws -> (transcripts: [String], ms: Int, lastSample: ContinuousClock.Instant) {
+                          desk: Desk? = nil, verifier: SkyDipVoiceChecking? = nil) async throws -> (transcripts: [String], ms: Int, lastSample: ContinuousClock.Instant) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aiff")
         defer { try? FileManager.default.removeItem(at: url) }
         let say = Process()
