@@ -6,6 +6,16 @@ import Testing
 @MainActor
 @Suite("SkyDip on-device speech")
 struct SkyDipSpeechTests {
+    @Test func chosenMicrophoneNeverFallsBackToAnotherDeviceWithTheSameName() {
+        let first = SkyDipMicrophoneRoute(id: "usb:1", name: "Headset", device: 34)
+        let second = SkyDipMicrophoneRoute(id: "usb:2", name: "Headset", device: 82)
+        let moved = SkyDipMicrophoneRoute(id: first.id, name: "Headset", device: 61)
+        #expect(SkyDipMicrophoneRoute.resolve("usb:1", in: [second, moved]) == moved)
+        #expect(SkyDipMicrophoneRoute.resolve("usb:1", in: [second]) == nil)
+        #expect(SkyDipMicrophoneRoute.resolve("usb:1", in: [first, moved]) == nil)
+        #expect(SkyDipMicrophoneRoute.resolve("", in: [first]) == nil)
+        #expect(SkyDipMicrophoneRoute.resolve("Headset", in: [second]) == nil)
+    }
     @Test func finishIncludesOnlySamplesAtOrBeforeKeyUp() {
         let edge = SkyDipHoldBoundary(begin: 10, end: 11)
         #expect(edge.range(frames: 1600, ending: 9.7).isEmpty)

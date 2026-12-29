@@ -59,6 +59,12 @@ final class Desk: ObservableObject {
     let voice = SkyDipSpeech()
     @Published var practice: VoicePractice?
     @Published var quietSpeech = true
+    @Published var microphoneUID = UserDefaults.standard.string(forKey: "LocalInputDevice") ?? "" {
+        didSet {
+            if microphoneUID.isEmpty { UserDefaults.standard.removeObject(forKey: "LocalInputDevice") }
+            else { UserDefaults.standard.set(microphoneUID, forKey: "LocalInputDevice") }
+        }
+    }
     @Published var vocabulary = UserDefaults.standard.string(forKey: "LocalSpeechVocabulary") ?? "" {
         didSet {
             if vocabulary.count > 2048 { vocabulary = String(vocabulary.prefix(2048)) }
@@ -380,6 +386,7 @@ final class Desk: ObservableObject {
         voice.useVoicePack = useVoicePack
         voice.boostQuietSpeech = quietSpeech
         voice.compareHeld = hold && compareVoice
+        voice.microphoneUID = microphoneUID
         voice.start(pushToTalk: hold, locale: useSystemDictation ? .current : Locale(identifier: "en-US"))
     }
 

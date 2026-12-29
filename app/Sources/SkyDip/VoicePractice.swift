@@ -1,5 +1,4 @@
 import AppKit
-import CoreAudio
 import Foundation
 import MiniSkydiveKit
 
@@ -84,25 +83,6 @@ struct VoiceReadback {
     }
 }
 
-enum MicrophoneRoute {
-    /// Read only the system input. This does not open the device, select
-    /// another microphone or change the user's headphone output.
-    static func name() -> String {
-        var id = AudioDeviceID(kAudioObjectUnknown)
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr,
-              id != kAudioObjectUnknown else { return "No microphone selected" }
-        address.mSelector = kAudioObjectPropertyName
-        var name: Unmanaged<CFString>?
-        size = UInt32(MemoryLayout.size(ofValue: name))
-        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &name) == noErr,
-              let name else { return "Mac sound input" }
-        return name.takeRetainedValue() as String
-    }
-}
-
 @MainActor
 final class VoicePractice: ObservableObject {
     enum Mode: String, Codable { case held, handsFree, ambient, samples }
@@ -157,7 +137,7 @@ final class VoicePractice: ObservableObject {
     private var usedBoost = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    init(_ engine: SkyDipSpeech, device: String = MicrophoneRoute.name()) {
+    init(_ engine: SkyDipSpeech, device: String = SkyDipMicrophoneRoute.title(for: "")) {
         self.engine = engine
         self.device = device
     }
@@ -259,7 +239,7 @@ final class VoicePractice: ObservableObject {
     func inputReady(_ isReady: Bool) {
         guard active else { return }
         ready = isReady
-        device = MicrophoneRoute.name()
+        device = SkyDipMicrophoneRoute.title(for: engine.microphoneUID)
         if mode == .ambient {
             updateDuration()
             armedAt = isReady ? now : nil
@@ -449,7 +429,8 @@ extension Desk {
         guard practice == nil, !paused, !checkingAccess, review == nil else { return }
         mute()
         stop(Desk.welcome, preserve: true)
-        practice = VoicePractice(voice)
+        voice.microphoneUID = microphoneUID
+        practice = VoicePractice(voice, device: SkyDipMicrophoneRoute.title(for: microphoneUID))
         voice.vocabulary = vocabulary
         Task { [weak self] in
             guard let self, self.practice != nil, !self.paused else { return }

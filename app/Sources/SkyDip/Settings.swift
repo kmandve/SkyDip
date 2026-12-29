@@ -13,6 +13,7 @@ struct OptionsView: View {
     @State private var capture = CGPreflightScreenCaptureAccess()
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var engine = "Checking on-device speech…"
+    @State private var inputs: [SkyDipMicrophoneRoute] = []
     private let hasVoicePack = SkyDipSpeech.voicePackInstalled
     @Environment(\.accessibilityReduceMotion) private var still
     @Namespace private var selection
@@ -192,10 +193,38 @@ struct OptionsView: View {
         }.formStyle(.grouped)
     }
 
+    private func reloadInputs() {
+        if testInputName == nil { inputs = SkyDipMicrophoneRoute.sources() }
+    }
+
     private var voice: some View {
         Form {
             Section {
-                LabeledContent("Input", value: testInputName ?? MicrophoneRoute.name())
+                Picker("Input", selection: $desk.microphoneUID) {
+                    if let testInputName {
+                        Text(testInputName).tag("")
+                    } else {
+                        Text("System default · " + SkyDipMicrophoneRoute.title(for: "")).tag("")
+                        ForEach(inputs) { input in
+                            Text(input.name).tag(input.id)
+                        }
+                        if !desk.microphoneUID.isEmpty && !inputs.contains(where: { $0.id == desk.microphoneUID }) {
+                            Text("Disconnected").tag(desk.microphoneUID)
+                        }
+                    }
+                }
+                .disabled(desk.listening)
+                .onAppear { reloadInputs() }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    reloadInputs()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in
+                    reloadInputs()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in
+                    reloadInputs()
+                }
+                note("Use the built-in mic with AirPods for listening. This changes only SkyDip’s input.")
                 Toggle("Boost quiet speech when holding to talk", isOn: $desk.quietSpeech)
                     .onChange(of: desk.quietSpeech) { _ in desk.rememberPreferences() }
                 Toggle("Whisper mode", isOn: $desk.compareVoice)

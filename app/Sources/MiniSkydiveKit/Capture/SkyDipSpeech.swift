@@ -97,6 +97,7 @@ public final class SkyDipSpeech {
     private var endpoint = SkyDipSpeech.longPause
     private var locale = Locale(identifier: "en-US")
     public var preferredName = ""
+    package var microphoneUID = ""
     public var vocabulary = ""
     public var useVoicePack = true
     /// Opt-in and push-to-talk only. Ambient and hands-free thresholds
@@ -336,7 +337,7 @@ public final class SkyDipSpeech {
             do {
                 try await Self.authorizeMicrophone()
                 guard self?.generation == token, !Task.isCancelled else { return }
-                let mic = try SkyDipMicrophone()
+                let mic = try SkyDipMicrophone(uid: self?.microphoneUID ?? "")
                 self?.capture = mic
                 var audio = Data()
                 var latency: Int?
@@ -420,7 +421,7 @@ public final class SkyDipSpeech {
                 // while a separate speech-authorization alert is on screen.
                 let earlyMic: SkyDipMicrophone?
                 if self?.pushToTalk == true && SFSpeechRecognizer.authorizationStatus() == .authorized {
-                    earlyMic = try SkyDipMicrophone()
+                    earlyMic = try SkyDipMicrophone(uid: self?.microphoneUID ?? "")
                     self?.capture = earlyMic
                 } else { earlyMic = nil }
                 let make: Factory
@@ -436,7 +437,7 @@ public final class SkyDipSpeech {
                     make = try await Self.localFallback(locale: requested, name: owner, vocabulary: words)
                 }
                 guard self?.generation == token else { return }
-                let mic = try earlyMic ?? SkyDipMicrophone()
+                let mic = try earlyMic ?? SkyDipMicrophone(uid: self?.microphoneUID ?? "")
                 self?.factory = make
                 self?.capture = mic
                 self?.health.started(at: ProcessInfo.processInfo.systemUptime)
@@ -937,12 +938,15 @@ private final class SkyDipMicrophone {
     private let continuation: AsyncThrowingStream<Block, Error>.Continuation
     let buffers: AsyncThrowingStream<Block, Error>
 
-    init() throws {
+    init(uid: String) throws {
         guard MicCaptureEngine.systemHasDefaultAudioInputDevice() else {
             throw SpeechFailure("Select a microphone in System Settings → Sound → Input.")
         }
         (buffers, continuation) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingOldest(32))
         let input = engine.inputNode
+        guard SkyDipMicrophoneRoute.bind(uid, to: input) else {
+            throw SpeechFailure("Reconnect the selected microphone or change Settings → Voice → Input.")
+        }
         let format = input.outputFormat(forBus: 0)
         let hardware = input.inputFormat(forBus: 0)
         guard hardware.sampleRate > 0, hardware.channelCount > 0,
@@ -968,7 +972,15 @@ private final class SkyDipMicrophone {
                                                             object: engine, queue: nil) { [continuation] _ in
             continuation.finish()
         }
-        try engine.start()
+        do {
+            try engine.start()
+            guard SkyDipMicrophoneRoute.matches(uid, on: input) else {
+                throw SpeechFailure("The selected microphone changed. Check Settings → Voice → Input.")
+            }
+        } catch {
+            close()
+            throw error
+        }
     }
 
     func close() {
