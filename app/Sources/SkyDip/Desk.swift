@@ -75,6 +75,9 @@ final class Desk: ObservableObject {
     @Published private(set) var startingVoice = false
     @Published var pushing = false
     @Published var holdShortcutAvailable = false
+    @Published var holdShortcut = HoldShortcut.saved()
+    @Published var shortcutNotice = ""
+    var rebindHold: (HoldShortcut) -> Bool = { _ in false }
     private(set) var keyboardHold = false
     private var holdTimeout: Task<Void, Never>?
     @Published var level: Float = 0
@@ -941,10 +944,9 @@ final class Desk: ObservableObject {
                 try guardCurrent(scope)
                 if marking { mark(current.bounds); return "Marked \(item.label)." }
                 action = try control(current)
-                if direct || current.role == "AXLink" {
-                    return try await perform(action, expected: view.target, scope: scope, generation: generation, pid: pid)
-                }
-                description = "Select \(current.label)"
+                let prepared = try await authorize(action, in: view.target, scope: scope, suggested: true)
+                return try await perform(prepared, expected: view.target, scope: scope, generation: generation,
+                                         pid: pid, confirmed: true)
             case .point:
                 guard canPoint, let frame = capture, let target, let x = choice.x, let y = choice.y,
                       let label = choice.text else { throw SkyDipBlock.unauthorized }

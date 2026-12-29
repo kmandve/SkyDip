@@ -256,15 +256,21 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkeys.onToggleDrawMode = { [weak self] in self?.togglePrivacy() }
         // Use a dedicated chord set to avoid taking over the upstream app's shortcuts.
         let keys: [GlobalHotkeyAction: UInt16] = [.toggleVoice: 9, .toggleBar: 1, .toggleDraw: 35]
-        func binding(_ code: UInt16) -> GlobalShortcut? {
+        func binding(_ code: UInt16, flags: NSEvent.ModifierFlags = [.control, .option, .command]) -> GlobalShortcut? {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
-                modifierFlags: [.control, .option, .command], timestamp: 0, windowNumber: 0, context: nil,
+                modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
                 characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: code)
             else { return nil }
             return GlobalShortcut(event: event)
         }
-        hotkeys.start(shortcuts: keys.compactMapValues(binding), hold: binding(49))
-        desk.holdShortcutAvailable = hotkeys.holdRegistered
+        let shortcuts = keys.compactMapValues { binding($0) }
+        desk.rebindHold = { [weak self] key in
+            guard let self, !self.desk.listening else { return false }
+            let hold = key.flags.flatMap { binding(49, flags: $0) }
+            self.hotkeys.start(shortcuts: shortcuts, hold: hold)
+            return key == .none || self.hotkeys.holdRegistered
+        }
+        desk.holdShortcutAvailable = desk.rebindHold(desk.holdShortcut) && desk.holdShortcut != .none
         let types: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown,
                                           .scrollWheel, .leftMouseDragged, .mouseMoved]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: types, handler: { [weak self] event in

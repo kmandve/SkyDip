@@ -115,6 +115,10 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             // SkyVision correctly refuses any window containing a secure input.
             result.frame = NSRect(x: 16, y: 177, width: 300, height: 25)
             window.contentView!.addSubview(result)
+            // Synthetic outcome only. No filesystem, network or real content.
+            let sample = NSButton(title: "Delete sample", target: self, action: #selector(recordSample))
+            sample.frame = NSRect(x: 316, y: 172, width: 144, height: 34)
+            window.contentView!.addSubview(sample)
         } else {
             let inert = NSButton(title: "Inspect", target: self, action: #selector(noEffect))
             inert.frame = NSRect(x: 360, y: 130, width: 95, height: 34)
@@ -196,6 +200,11 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     @objc private func forbidden() { exit(7) }
+    @objc private func recordSample(_ sender: NSButton) {
+        guard sender.title == "Delete sample", CommandLine.arguments.contains("--desk") else { exit(21) }
+        sender.title = "Delete another"
+        report(251)
+    }
     @objc private func noEffect() { window.title += " · unrelated update"; report(255) }
 
     @objc private func checkProject() {
@@ -386,6 +395,26 @@ struct SkyDipAXFormTests {
         }
         if desk {
             try #require(items["Review 1"] != nil && items["Web topic"] != nil)
+            // Validate the private native binding behind the confirmation UI
+            // separately. The normal agent never gets access to this handle.
+            if ProcessInfo.processInfo.environment["SKYDIP_BUTTON_TEST"] == "1" {
+                let scoped = SkyDipInput(scopedPID: pid)
+                let view = try SkyVision.inspect(current(), pointer: .zero, time: ProcessInfo.processInfo.systemUptime)
+                let item = try #require(view.candidates.first { $0.label == "Delete sample" })
+                let refusal = await scoped.execute(.press(item), target: try current(), generation: scoped.generation)
+                try #require(refusal.status == .denied)
+                let stale = await scoped.reviewedControl(item, target: try current(), generation: scoped.generation)
+                let unused = try #require(stale)
+                let fresh = await scoped.reviewedControl(item, target: try current(), generation: scoped.generation)
+                let bound = try #require(fresh)
+                let sent = await scoped.execute(.reviewed(bound), target: try current(), generation: scoped.generation)
+                try #require(sent.status == .unknown && readback(251))
+                for replay in [bound, unused] {
+                    let repeated = await scoped.execute(.reviewed(replay), target: try current(), generation: scoped.generation)
+                    try #require(repeated.status == .denied)
+                }
+                print("button_review: direct refused, one fixture signal, replay and stale target refused")
+            }
             try await runDesk(target, permit: SkyDipPermit(owner: owner, generation: revision),
                               current: { try? current() }, readback: { readback($0) })
             return

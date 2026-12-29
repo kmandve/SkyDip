@@ -164,7 +164,7 @@ struct OptionsView: View {
         Form {
             Section {
                 shortcut("Show or hide SkyDip", "⌃ ⌥ ⌘ S")
-                shortcut("Hold to talk", desk.holdShortcutAvailable ? "⌃ ⌥ ⌘ Space" : "Use the bar")
+                HoldShortcutPicker(desk: desk)
                 shortcut("Toggle listening", "⌃ ⌥ ⌘ V")
                 shortcut("Pause privately", "⌃ ⌥ ⌘ P")
                 shortcut("Stop immediately", "Esc")
@@ -205,7 +205,7 @@ struct OptionsView: View {
                 note("Hold to talk for one request. For a conversation, click the microphone once to listen and again to mute.")
             } header: { Text("Conversation") }
             Section {
-                shortcut("Hold to talk", desk.holdShortcutAvailable ? "⌃ ⌥ ⌘ Space" : "Use the bar")
+                HoldShortcutPicker(desk: desk)
                 shortcut("Toggle listening", "⌃ ⌥ ⌘ V")
             } header: { Text("Voice shortcuts") }
         }.formStyle(.grouped)

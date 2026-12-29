@@ -8,7 +8,7 @@ public enum SkyDipImpact: String, Sendable {
     private static let classes: [(Self, Set<Substring>)] = [
         (.destructive, ["delete", "deleting", "destroy", "remove", "erase", "purge", "wipe", "trash", "discard",
                         "empty", "uninstall", "reset", "clear", "revoke", "deactivate", "terminate", "expunge",
-                        "overwrite", "format", "revert", "shred", "drop", "destroy", "unsubscribe"]),
+                        "overwrite", "format", "revert", "shred", "drop", "unsubscribe"]),
         (.purchase, ["purchase", "pay", "buy", "order", "subscribe", "checkout", "bid", "donate", "transfer",
                      "renew", "refund", "deposit", "withdraw", "upgrade", "book", "reserve", "charge"]),
         (.external, ["share", "send", "submit", "publish", "post", "forward", "reply", "invite", "upload",

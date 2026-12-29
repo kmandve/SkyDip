@@ -175,7 +175,7 @@ struct Companion: View {
             })
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { desk.listen() }
-            .help(desk.holdShortcutAvailable ? "Hold here or press ⌃⌥⌘Space. Release to run." :
+            .help(desk.holdShortcutAvailable ? "Hold here or press \(desk.holdShortcut.name). Release to run." :
                   "Hold while speaking. Release to run the command.")
     }
 

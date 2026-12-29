@@ -55,7 +55,7 @@ extension Desk {
             try guardCurrent(scope)
             let options = view.candidates.filter { $0.role == "AXButton" &&
                 $0.label.trimmingCharacters(in: CharacterSet(charactersIn: ".… ")).caseInsensitiveCompare(name) == .orderedSame }
-            guard options.count == 1, let found = options.first,
+            guard view.complete, options.count == 1, let found = options.first,
                   let effect = SkyDipImpact.classify(found.label), SkyDipImpact.reviewable(found.label) else {
                 throw SkyError("I couldn’t identify a single “\(name)” button. Please use the app directly.")
             }
@@ -100,10 +100,7 @@ extension Desk {
         if let frame {
             guard canReadImages else { throw SkyDipBlock.changed }
             let now = try await SkyVision.capture(target)
-            guard now.windowID == frame.windowID, now.source == frame.source,
-                  now.image.width == frame.image.width, now.image.height == frame.image.height,
-                  let a = now.image.dataProvider?.data, let b = frame.image.dataProvider?.data,
-                  CFEqual(a, b) else { throw SkyError("The window changed. No button was pressed.") }
+            guard now.identicalPixels(to: frame) else { throw SkyError("The window changed. No button was pressed.") }
         }
         try guardCurrent(scope)
         let result = await input.execute(.reviewed(binding), target: target, generation: generation)
