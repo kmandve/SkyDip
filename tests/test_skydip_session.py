@@ -92,6 +92,31 @@ def calls(monkeypatch):
     return requests
 
 
+def test_sail_respects_rate_limit_and_leaves_space_for_reasoning(tmp_path, monkeypatch):
+    from skydive_agent.skydip.providers import RateLimit
+    from skydive_agent.skydip.server import Limited
+
+    async def refused(self, prompt, **options):
+        assert options == dict(images=(), effort="low", max_tokens=1024, timeout=12.0)
+        raise RateLimit(42)
+
+    async def exercise():
+        session = Session(tmp_path / "db")
+        data = _reason()
+        data["profile"] = dict(provider="sail", consent=True, dedicated_free=True, auto_billing=False,
+                               api_key="synthetic-key", automatic_sail=True, allow_images=False)
+        try:
+            with pytest.raises(Limited) as failure:
+                await session.handle("reason", data)
+            assert failure.value.seconds == 42
+            assert "synthetic-key" not in str(failure.value)
+        finally:
+            await session.close()
+
+    monkeypatch.setattr(Provider, "complete", refused)
+    asyncio.run(exercise())
+
+
 def test_reason_reuses_a_confirmed_profile_and_isolates_key_changes(tmp_path, calls):
     async def exercise():
         session = Session(tmp_path / "ledger")

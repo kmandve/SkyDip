@@ -25,6 +25,12 @@ class Invalid(ValueError):
     pass
 
 
+class Limited(Invalid):
+    def __init__(self, message: str, seconds: int):
+        super().__init__(message)
+        self.seconds = seconds
+
+
 def _unique_fields(pairs: list[tuple]) -> dict:
     fields = dict(pairs)
     if len(fields) != len(pairs):
@@ -131,7 +137,7 @@ class Session:
                 raise Invalid(str(e)[:200]) from None
         if method != "reason":
             raise Invalid("Unknown method.")
-        from .providers import Profile, Provider, ProviderError
+        from .providers import Profile, Provider, ProviderError, RateLimit
 
         options = data.get("profile")
         if not isinstance(options, dict) or options.get("consent") is not True:
@@ -182,11 +188,17 @@ class Session:
                                   sail_rates_verified=options.get("sail_rates_verified") is True)
                 self.provider = Provider(profile, self.ledger)
                 self._profile = options.copy()
-            high = effort == "high"
+            # DeepSeek counts private reasoning against the completion
+            # budget. Leave room for a complete action, even on low effort.
+            tokens, deadline = (2048, 18.0) if effort == "high" else (256, 6.0)
+            if automatic and provider == "sail":
+                tokens, deadline = {"none": (512, 7.0), "low": (1024, 12.0),
+                                    "high": (2048, 18.0)}[effort]
             answer = await self.provider.complete(prompt, images=images, effort=effort,
-                                                  max_tokens=2048 if high else 256,
-                                                  timeout=18.0 if high else 6.0)
+                                                  max_tokens=tokens, timeout=deadline)
             return {"answer": answer, "budget": self.provider.budget()}
+        except RateLimit as e:
+            raise Limited(str(e), e.seconds) from None
         except ProviderError as e:
             raise Invalid(str(e)[:200]) from None
 
@@ -209,6 +221,8 @@ async def connection(socket, token: str, port: int, ledger: Path):
                 async with asyncio.timeout(24):
                     result = await session.handle(method, payload)
                 message = {"id": request_id, "result": result}
+            except Limited as e:
+                message = {"id": request_id, "error": str(e), "retry_after": e.seconds}
             except Invalid as e:
                 message = {"id": request_id, "error": str(e)}
             except Exception:

@@ -47,6 +47,8 @@ final class Desk: ObservableObject {
     var forgetTask: Task<Void, Never>?
     var progressExpiry: Task<Void, Never>?
     var testSurface: ((SkyDipTarget) async throws -> SkyDipView)?
+    var syntheticReason: ((JSONObject) async throws -> JSONObject)?
+    var cooldown = ProviderCooldown()
     var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     let service: Service
     let voice = SkyDipSpeech()

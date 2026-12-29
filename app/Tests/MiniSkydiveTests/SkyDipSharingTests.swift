@@ -21,6 +21,17 @@ struct SkyDipSharingTests {
         #expect(!grant.allows(scope: scope, profile: access, target: app, images: false, now: 25))
     }
 
+    @Test func refusalCooldownIsProviderSpecificAndCannotShorten() {
+        var limit = ProviderCooldown()
+        limit.record(.sail, seconds: 35, now: 50)
+        limit.record(.sail, seconds: 1, now: 60)
+        #expect(limit.remaining(.sail, now: 70.1) == 15)
+        #expect(limit.remaining(.sail, now: 84.99) == 1)
+        #expect(limit.remaining(.sail, now: 85) == 0)
+        #expect(limit.remaining(.vercel, now: 51) == 0)
+        #expect(limit.remaining(.local, now: 51) == 0)
+    }
+
     @Test func modelEffort() {
         #expect(ReasoningEffort.select("Click the round green button", history: 0) == "none")
         #expect(ReasoningEffort.select("Compare the total price of the available flights", history: 0) == "high")

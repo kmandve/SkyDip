@@ -206,12 +206,46 @@ def test_sail_exact_cost_idempotency_and_balance(tmp_path):
     assert "providerOptions" not in body
     budget = client.budget()
     assert D(budget["estimated"]) == token_cost(1000, 100, 200)
-    assert D(budget["pending"]) > 0  # uncertain first attempt
+    assert D(budget["pending"]) == 0  # Sail refused before inference
     assert D(budget["remaining"]) + D(budget["estimated"]) + D(budget["pending"]) == D("4.50")
     service.sail["balance"] = 0.01
     with pytest.raises(ProviderError):
         ask(service.client(tmp_path / "new", profile("sail")))
     assert len(service.posts) == 2
+
+
+def test_sail_cooldown_is_fast_unbilled_and_obeys_retry_after(tmp_path):
+    from skydive_agent.skydip.providers import RateLimit
+
+    class Slowed(Service):
+        async def __call__(self, request):
+            if request.method != "POST":
+                return await super().__call__(request)
+            self.posts.append(request)
+            return httpx.Response(429, headers={"Retry-After": "34.1"})
+
+    async def exercise():
+        service = Slowed()
+        provider = service.client(tmp_path / "db", profile("sail", allow_images=True))
+        try:
+            for _ in range(2):
+                with pytest.raises(RateLimit) as error:
+                    await provider.complete("Choose", images=(IMAGE,))
+                assert error.value.seconds == 35
+            assert len(service.posts) == 1 and len(service.gets) == 1
+            assert provider.budget()["pending"] == "0"
+            assert D(provider.budget()["remaining"]) == D("4.5")
+        finally:
+            await provider.aclose()
+    asyncio.run(exercise())
+
+
+def test_sail_unknown_server_failure_stays_reserved(tmp_path):
+    service = Service(codes=[503, 503])
+    provider = service.client(tmp_path / "db", profile("sail"))
+    with pytest.raises(ProviderError):
+        ask(provider)
+    assert D(provider.budget()["pending"]) > 0
 
 
 def test_vultr_free_synthetic_only(tmp_path):

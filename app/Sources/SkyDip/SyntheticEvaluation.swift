@@ -185,6 +185,7 @@ struct SyntheticEvaluation {
         desk.drive = true
         desk.direct = true
         desk.testSurface = { surface.view($0) }
+        var waited = 0.0, refusals = 0, requests = 0
         if let access {
             desk.route = access.route
             desk.cloudAccess = access
@@ -194,6 +195,23 @@ struct SyntheticEvaluation {
             // no native executor, real window reader, microphone or clipboard.
             desk.taskSharing = TaskSharing(scope: desk.interaction, profile: access.id, target: target,
                                            images: false, start: desk.uptime)
+            // Only this fixed evaluation waits for a confirmed pre-inference
+            // refusal. No effect is rerun. Normal requests fall back immediately.
+            desk.syntheticReason = { packet in
+                guard packet["jpeg"] == nil, requests < 10 else { throw SkyDipBlock.limit }
+                requests += 1
+                while true {
+                    try Task.checkCancellation()
+                    do { return try await service.call("reason", packet) }
+                    catch let e as SkyError {
+                        guard let seconds = e.retryAfter, (1...75).contains(seconds), refusals < 3 else { throw e }
+                        refusals += 1
+                        let before = ProcessInfo.processInfo.systemUptime
+                        try await Task.sleep(for: .seconds(Double(seconds) + 0.25))
+                        waited += ProcessInfo.processInfo.systemUptime - before
+                    }
+                }
+            }
         }
         defer { desk.clearProgress(); desk.clearConversation() }
         let start = DispatchTime.now().uptimeNanoseconds
@@ -202,7 +220,7 @@ struct SyntheticEvaluation {
                                     scope: desk.interaction, generation: input.generation, pid: target.pid)
         }
         let timer = Task { @MainActor in
-            do { try await Task.sleep(for: .seconds(access == nil ? 8 : 25)) } catch { return }
+            do { try await Task.sleep(for: .seconds(access == nil ? 12 : 285)) } catch { return }
             attempt.cancel()
             desk.resolve(false)
         }
@@ -215,7 +233,12 @@ struct SyntheticEvaluation {
             outcome = "blocked_\(String(describing: error))"
         } catch let error as SkyError {
             let category: String
-            if error.message.contains("text") { category = "value" }
+            if error.retryAfter != nil { category = "rate_limit" }
+            else if error.message.contains("deadline") { category = "deadline" }
+            else if error.message.contains("temporarily") { category = "unavailable" }
+            else if error.message.contains("credits") { category = "budget" }
+            else if error.message.contains("rejected") { category = "rejected" }
+            else if error.message.contains("text") { category = "value" }
             else if error.message.contains("waiting") { category = "wait" }
             else if error.message.contains("Unexpected simulated") { category = "effect" }
             else { category = "response" }
@@ -226,7 +249,7 @@ struct SyntheticEvaluation {
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
         guard desk.route == (access?.route ?? .local), !desk.listening, !desk.images,
               desk.consent == (access != nil), !desk.sentImage else { throw SkyDipBlock.unauthorized }
-        print("goal_case key=\(task.key) result=\(outcome) effects=\(surface.received.count) elapsed_ms=\(elapsed)")
+        print("goal_case key=\(task.key) result=\(outcome) effects=\(surface.received.count) decisions=\(requests) limited=\(refusals) wait_ms=\(waited * 1000) elapsed_ms=\(elapsed)")
         return outcome == "verified"
     }
 

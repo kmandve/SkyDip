@@ -18,6 +18,18 @@ struct TaskSharing {
     }
 }
 
+struct ProviderCooldown {
+    private var limits: [String: TimeInterval] = [:]
+    mutating func record(_ route: Route, seconds: Int, now: TimeInterval) {
+        guard route != .local, seconds > 0, now.isFinite else { return }
+        limits[route.id] = max(limits[route.id] ?? 0, now + Double(seconds))
+    }
+    func remaining(_ route: Route, now: TimeInterval) -> Int {
+        guard let limit = limits[route.id], now.isFinite, limit > now else { return 0 }
+        return Int(min(ceil(limit - now), Double(Int32.max)))
+    }
+}
+
 enum ReasoningEffort {
     static func select(_ goal: String, history: Int = 0) -> String {
         let text = " " + goal.lowercased() + " "
@@ -97,6 +109,10 @@ extension Desk {
         }
         sentImage = false
         let provider = route.id
+        let waiting = cooldown.remaining(route, now: uptime)
+        if waiting > 0 {
+            throw SkyError("\(route.rawValue) is at its request limit. Try again in \(waiting) seconds.", retryAfter: waiting)
+        }
         let permitsImages = images && shareWindow && crop != nil
         let grant = taskSharing
         let covered = grant?.allows(scope: scope, profile: access.id, target: target,
@@ -134,7 +150,14 @@ extension Desk {
         status = "Thinking with DeepSeek…"
         var packet: JSONObject = ["profile": profile, "prompt": prompt, "effort": effort, "confirmed": true]
         if let attachment { packet["jpeg"] = attachment.base64EncodedString() }
-        let reply = try await service.call("reason", packet)
+        let reply: JSONObject
+        do {
+            if testSurface != nil, let syntheticReason { reply = try await syntheticReason(packet) }
+            else { reply = try await service.call("reason", packet) }
+        } catch let error as SkyError {
+            if let seconds = error.retryAfter { cooldown.record(access.route, seconds: seconds, now: uptime) }
+            throw error
+        }
         try guardCurrent(scope)
         sentImage = attachment != nil
         if let b = reply["budget"] as? [String: String] {

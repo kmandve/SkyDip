@@ -3,7 +3,11 @@ import Security
 
 struct SkyError: LocalizedError {
     let message: String
-    init(_ text: String) { message = text }
+    let retryAfter: Int?
+    init(_ text: String, retryAfter: Int? = nil) {
+        message = text
+        self.retryAfter = retryAfter
+    }
     var errorDescription: String? { message }
 }
 
@@ -158,13 +162,22 @@ final class Service {
             try await ws.send(.data(data))
             let msg = try await receive(ws)
             guard generation == epoch, msg["id"] as? String == id.uuidString else { throw CancellationError() }
-            if let err = msg["error"] as? String { throw SkyError(err) }
+            if let err = msg["error"] as? String {
+                throw SkyError(err, retryAfter: msg["retry_after"] as? Int)
+            }
             guard let result = msg["result"] as? JSONObject else { throw SkyError("Incomplete response.") }
             idle = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 90_000_000_000)
                 if !Task.isCancelled && self?.active == nil { self?.stop() }
             }
             return result
+        } catch let error as SkyError where error.retryAfter != nil {
+            // This is a valid, complete refusal. Reuse the verified session.
+            idle = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(90)) } catch { return }
+                if self?.active == nil { self?.stop() }
+            }
+            throw error
         } catch {
             if generation == epoch { stop() }
             throw error

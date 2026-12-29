@@ -306,6 +306,14 @@ class _Completion:
             self.stopped = True
 
 
+class RateLimit(ProviderError):
+    """A known refusal before inference. Only the retry delay crosses IPC."""
+
+    def __init__(self, delay: float):
+        self.seconds = max(1, math.ceil(delay)) if math.isfinite(delay) and delay >= 0 else 60
+        super().__init__(f"Sail is at its request limit. Try again in {self.seconds} seconds.")
+
+
 class _Transient(Exception):
     def __init__(self, delay: float):
         self.delay = delay
@@ -329,6 +337,7 @@ class Provider:
         self._verified: tuple[float, dict, dict] | None = None
         self._balance: Decimal | None = None
         self._rates_until = 0.0
+        self._limited_until = 0.0
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -448,6 +457,16 @@ class Provider:
                     delay = float(response.headers.get("Retry-After", "0.2"))
                 except ValueError:
                     delay = math.inf
+                if status == 429 and self._profile.provider == "sail":
+                    # https://docs.sailresearch.com/retries — a 429 precedes
+                    # inference. Other errors may have consumed credits.
+                    self._ledger.settle(attempt, Decimal(0))
+                    if "Retry-After" not in response.headers:
+                        delay = 15
+                    if delay != 0:
+                        error = RateLimit(delay)
+                        self._limited_until = time.monotonic() + error.seconds
+                        raise error
                 raise _Transient(delay)
             if self._profile.provider == "vercel" and status in (401, 402, 403):
                 raise ProviderError(f"Vercel refused the request (HTTP {status}). Check the key budget, model access and free balance.")
@@ -464,6 +483,9 @@ class Provider:
             _check(math.isfinite(timeout) and 0 < timeout <= 120 and not self._client.is_closed)
             self._profile.validate()
             body, upper = self._body(prompt, images, effort, max_tokens, synthetic)
+            cooldown = self._limited_until - time.monotonic()
+            if cooldown > 0:
+                raise RateLimit(cooldown)
             request_id = uuid.uuid4().hex
             async with asyncio.timeout(timeout) as timer:
                 for retry in (False, True):
