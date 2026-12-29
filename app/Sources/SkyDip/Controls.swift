@@ -212,7 +212,8 @@ struct Companion: View {
         HStack(spacing: 6) {
             Image(systemName: desk.compareVoice ? "ear" : "waveform")
                 .font(.system(size: 12, weight: .medium))
-            Text(held ? "Release" : desk.compareVoice ? "Hold to whisper" : "Hold to talk")
+            Text(held && desk.startingVoice ? "Connecting…" : held ? "Release" :
+                desk.compareVoice ? "Hold to whisper" : "Hold to talk")
         }
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(held ? Color.white : Color.primary)

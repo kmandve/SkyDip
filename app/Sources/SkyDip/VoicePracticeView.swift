@@ -189,7 +189,9 @@ struct VoicePracticeView: View {
     }
 
     private var hold: some View {
-        Text(session.finishing ? "Finishing…" : (held || session.active) ? "Release to check" : "Hold to speak")
+        Text(session.finishing ? "Finishing…" : session.active && !session.ready ? "Connecting…" :
+             session.mode == .samples ? (session.active ? "Recording" : "Hold to record") :
+             (held || session.active) ? "Release to check" : "Hold to speak")
             .fontWeight(.semibold).foregroundStyle(Color.white)
             .padding(.horizontal, 18).frame(height: 35)
             .background(session.ready ? SkyColor.green : SkyColor.solidBlue, in: Capsule())

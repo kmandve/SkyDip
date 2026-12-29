@@ -450,6 +450,12 @@ extension Desk {
         mute()
         stop(Desk.welcome, preserve: true)
         practice = VoicePractice(voice)
+        voice.vocabulary = vocabulary
+        Task { [weak self] in
+            guard let self, self.practice != nil, !self.paused else { return }
+            await self.voice.prepare(locale: self.useSystemDictation ? .current : Locale(identifier: "en-US"),
+                                     name: self.displayName)
+        }
     }
 
     func endPractice() {

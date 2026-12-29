@@ -2,6 +2,29 @@ import AVFoundation
 import CoreMedia
 import Speech
 
+/// Core Audio can choose a larger tap size than requested. With a wireless
+/// input the last block may still be in transit when the key goes up.
+/// Use the audio clock, not the eventual callback time, as the trim point.
+struct SkyDipHoldBoundary {
+    let begin: TimeInterval
+    var end: TimeInterval?
+
+    func range(frames: Int, ending: TimeInterval) -> Range<Int> {
+        guard frames > 0, ending.isFinite, begin.isFinite, begin < ending else { return 0..<0 }
+        func index(_ t: TimeInterval) -> Double {
+            min(Double(frames), max(0, Double(frames) + (t - ending) * 16_000))
+        }
+        let first = Int(index(begin).rounded(.up))
+        let limit = end.map { $0.isFinite ? Int(index($0).rounded(.down)) : 0 } ?? frames
+        return first..<max(first, limit)
+    }
+
+    func awaitTail(last: TimeInterval?, quietFrames: Int) -> Bool {
+        guard let last, let end, last > begin, last < end, end - last < 0.35 else { return false }
+        return quietFrames < 16 * 120
+    }
+}
+
 /// Adapted from MiniSkydive-Pro's microphone stall monitor. Callback
 /// delivery, including real silence, indicates a healthy audio route.
 struct SkyDipAudioHealth {
@@ -202,6 +225,9 @@ public final class SkyDipSpeech {
     }
 
     private var capture: SkyDipMicrophone?
+    private var boundary: SkyDipHoldBoundary?
+    private var lastBlockEnd: TimeInterval?
+    private var tailTimer: Task<Void, Never>?
     private var health = SkyDipAudioHealth()
     private var monitor: Task<Void, Never>?
     private var inputTask: Task<Void, Never>?
@@ -224,6 +250,7 @@ public final class SkyDipSpeech {
     public init() {}
 
     deinit {
+        tailTimer?.cancel()
         checkDeadline?.cancel()
         monitor?.cancel()
         inputTask?.cancel()
@@ -248,6 +275,7 @@ public final class SkyDipSpeech {
 
     public func start(pushToTalk: Bool, locale: Locale) {
         stop()
+        if pushToTalk { boundary = .init(begin: ProcessInfo.processInfo.systemUptime) }
         health = SkyDipAudioHealth()
         self.locale = locale
         self.pushToTalk = pushToTalk
@@ -261,11 +289,38 @@ public final class SkyDipSpeech {
         guard pushToTalk, !releasing else { return }
         releasing = true
         if let capture {
-            // Drain buffers already delivered to the tap before closing the decoder.
-            capture.close()
+            boundary?.end = ProcessInfo.processInfo.systemUptime
+            if boundary?.awaitTail(last: lastBlockEnd, quietFrames: gate.quietFrames) == true {
+                // Do not wait on a quiet tail. Never submit a sample after
+                // release, even if the final tap arrived late.
+                let token = generation
+                tailTimer = Task { [weak self] in
+                    do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
+                    guard let self, self.generation == token, self.releasing else { return }
+                    self.capture?.close()
+                }
+            } else { capture.close() }
         } else {
             endPushToTalk()
         }
+    }
+
+    private func admitted(_ block: SkyDipMicrophone.Block) -> TimeInterval? {
+        guard let boundary else { return block.end }
+        let delivered = block.end
+        lastBlockEnd = delivered
+        if let end = boundary.end, delivered >= end {
+            tailTimer?.cancel()
+            capture?.close()
+        }
+        let blockFrames = Int(block.audio.frameLength)
+        let range = boundary.range(frames: blockFrames, ending: delivered)
+        guard !range.isEmpty, let pcm = block.audio.int16ChannelData?[0] else { return nil }
+        if range.lowerBound > 0 {
+            memmove(pcm, pcm.advanced(by: range.lowerBound), range.count * MemoryLayout<Int16>.size)
+        }
+        block.audio.frameLength = AVAudioFrameCount(range.count)
+        return delivered - Double(blockFrames - range.upperBound) / 16_000
     }
 
     /// Explicit sample collection has no decoder or command callbacks. Start
@@ -275,6 +330,7 @@ public final class SkyDipSpeech {
         pushToTalk = true
         let token = generation
         let started = ProcessInfo.processInfo.systemUptime
+        boundary = .init(begin: started)
         onInputReady?(false)
         inputTask = Task { [weak self] in
             do {
@@ -287,6 +343,7 @@ public final class SkyDipSpeech {
                 var peak = 0
                 for try await block in mic.buffers {
                     guard self?.generation == token, !Task.isCancelled else { return }
+                    guard self?.admitted(block) != nil else { continue }
                     let audioBuffer = block.audio
                     guard let pcm = audioBuffer.int16ChannelData?[0] else { continue }
                     let count = Int(audioBuffer.frameLength)
@@ -318,6 +375,10 @@ public final class SkyDipSpeech {
 
     public func stop() {
         generation &+= 1
+        tailTimer?.cancel()
+        tailTimer = nil
+        boundary = nil
+        lastBlockEnd = nil
         checker?.retire(immediate: false)
         monitor?.cancel()
         monitor = nil
@@ -354,6 +415,14 @@ public final class SkyDipSpeech {
                 try await Self.authorizeMicrophone()
                 try Task.checkCancellation()
                 self?.checker?.warm()
+                // Buffer the start of this user-initiated hold while checking
+                // installed speech assets. Do not leave a microphone running
+                // while a separate speech-authorization alert is on screen.
+                let earlyMic: SkyDipMicrophone?
+                if self?.pushToTalk == true && SFSpeechRecognizer.authorizationStatus() == .authorized {
+                    earlyMic = try SkyDipMicrophone()
+                    self?.capture = earlyMic
+                } else { earlyMic = nil }
                 let make: Factory
                 if let cached = self?.prepared, cached.locale == requested.identifier, cached.name == owner, cached.words == words,
                    ProcessInfo.processInfo.systemUptime - cached.time < 600 {
@@ -367,7 +436,7 @@ public final class SkyDipSpeech {
                     make = try await Self.localFallback(locale: requested, name: owner, vocabulary: words)
                 }
                 guard self?.generation == token else { return }
-                let mic = try SkyDipMicrophone()
+                let mic = try earlyMic ?? SkyDipMicrophone()
                 self?.factory = make
                 self?.capture = mic
                 self?.health.started(at: ProcessInfo.processInfo.systemUptime)
@@ -384,13 +453,14 @@ public final class SkyDipSpeech {
                 var ready = false
                 for try await buffer in mic.buffers {
                     guard let self, self.generation == token else { return }
+                    guard let end = self.admitted(buffer) else { continue }
                     if !ready {
                         ready = true
                         self.onInputReady?(true)
                         guard self.generation == token else { return }
                     }
                     self.health.received(at: ProcessInfo.processInfo.systemUptime)
-                    self.consume(buffer.audio, blockEnd: buffer.end)
+                    self.consume(buffer.audio, blockEnd: end)
                 }
                 guard let self, self.generation == token else { return }
                 self.capture = nil
@@ -403,6 +473,7 @@ public final class SkyDipSpeech {
                     let held = self.pushToTalk
                     self.stop()
                     self.pushToTalk = held
+                    if held { self.boundary = .init(begin: ProcessInfo.processInfo.systemUptime) }
                     self.openMicrophone(afterRouteChange: true)
                 }
             } catch {

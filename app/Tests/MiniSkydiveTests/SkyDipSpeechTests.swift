@@ -6,6 +6,28 @@ import Testing
 @MainActor
 @Suite("SkyDip on-device speech")
 struct SkyDipSpeechTests {
+    @Test func finishIncludesOnlySamplesAtOrBeforeKeyUp() {
+        let edge = SkyDipHoldBoundary(begin: 10, end: 11)
+        #expect(edge.range(frames: 1600, ending: 9.7).isEmpty)
+        #expect(edge.range(frames: 1600, ending: 10.03125) == 1100..<1600)
+        #expect(edge.range(frames: 1600, ending: 10.8) == 0..<1600)
+        #expect(edge.range(frames: 1600, ending: 11.03125) == 0..<1100)
+        #expect(edge.range(frames: 1600, ending: 11.2).isEmpty)
+        #expect(edge.range(frames: 1600, ending: .nan).isEmpty)
+        #expect(edge.range(frames: 1600, ending: .infinity).isEmpty)
+        let short = SkyDipHoldBoundary(begin: 10, end: 10.015625)
+        #expect(short.range(frames: 1600, ending: 10.03125) == 1100..<1350)
+    }
+
+    @Test func radioTailGraceIsBoundedAndSkipsFullyDeliveredOrQuietSpeech() {
+        let hold = SkyDipHoldBoundary(begin: 50, end: 51)
+        #expect(hold.awaitTail(last: 50.948, quietFrames: 160))
+        #expect(!hold.awaitTail(last: 51, quietFrames: 0))
+        #expect(!hold.awaitTail(last: 50.9, quietFrames: 4000))
+        #expect(!hold.awaitTail(last: 49, quietFrames: 0))
+        #expect(!hold.awaitTail(last: nil, quietFrames: 0))
+    }
+
     @MainActor
     private final class Decoder: SkyDipRecognition {
         let report: SkyDipSpeech.Report
