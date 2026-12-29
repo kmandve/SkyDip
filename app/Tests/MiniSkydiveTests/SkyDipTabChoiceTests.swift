@@ -24,7 +24,9 @@ struct SkyDipTabChoiceTests {
                       "Switch to the first or second tab", "Switch to the next tab then close the last tab",
                       "Next time", "Don't switch to tab one", "Tab 2.7", "Switch to the first tab if ready",
                       "Switch to the new tab", "Go to the not ready tab", "Select the profile tab then open Mail"] {
-            if case .selectTab = SkyDipCommand.parse(SkyDipIntent.canonical(input)) { Issue.record(input) }
+            if case .selectTab = SkyDipCommand.parse(SkyDipIntent.canonical(input)) {
+                Issue.record("Unexpected tab selection for \(input)")
+            }
         }
     }
 
