@@ -212,17 +212,29 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if self.bar.isVisible { self.hideBar() } else { self.openBar() }
         }
         hotkeys.onToggleVoiceMute = { [weak self] in self?.openBar(); self?.desk.listen() }
+        hotkeys.onVoiceHold = { [weak self] down in
+            guard let self else { return }
+            if down {
+                guard !self.desk.listening, !self.desk.paused, self.desk.review == nil,
+                      !self.desk.checkingAccess else { return }
+                self.openBar()
+                self.desk.listen(hold: true, keyboard: true)
+            } else if self.desk.keyboardHold {
+                self.desk.finishHold()
+            }
+        }
         hotkeys.onToggleDrawMode = { [weak self] in self?.togglePrivacy() }
         // Use a dedicated chord set to avoid taking over the upstream app's shortcuts.
         let keys: [GlobalHotkeyAction: UInt16] = [.toggleVoice: 9, .toggleBar: 1, .toggleDraw: 35]
-        let bindings = keys.compactMapValues { code -> GlobalShortcut? in
+        func binding(_ code: UInt16) -> GlobalShortcut? {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
                 modifierFlags: [.control, .option, .command], timestamp: 0, windowNumber: 0, context: nil,
                 characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: code)
             else { return nil }
             return GlobalShortcut(event: event)
         }
-        hotkeys.start(shortcuts: bindings)
+        hotkeys.start(shortcuts: keys.compactMapValues(binding), hold: binding(49))
+        desk.holdShortcutAvailable = hotkeys.holdRegistered
         let types: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown,
                                           .scrollWheel, .leftMouseDragged, .mouseMoved]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: types, handler: { [weak self] event in

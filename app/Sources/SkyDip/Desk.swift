@@ -60,6 +60,9 @@ final class Desk: ObservableObject {
     @Published var paused = false
     @Published var listening = false
     @Published var pushing = false
+    @Published var holdShortcutAvailable = false
+    private(set) var keyboardHold = false
+    private var holdTimeout: Task<Void, Never>?
     @Published var level: Float = 0
     @Published var screen = false
     @Published var drive = false
@@ -222,17 +225,38 @@ final class Desk: ObservableObject {
         }
     }
 
-    func listen(hold: Bool = false) {
-        guard !paused else { return }
+    func listen(hold: Bool = false, keyboard: Bool = false) {
+        guard !paused, !checkingAccess, review == nil else { return }
         if listening { mute(); if !hold { return } }
+        if hold && working { stop("Paused for a correction.", preserve: true) }
         listening = true
         pushing = hold
+        keyboardHold = hold && keyboard
+        if hold {
+            // Losing key-up (e.g. during a Space change) cannot leave a
+            // microphone streaming forever or submit unreviewed audio.
+            holdTimeout = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                guard let self, self.pushing else { return }
+                self.mute()
+                self.status = "Hold timed out. Try a shorter request or turn on continuous listening."
+            }
+        }
         status = hold ? "Release to finish." : "Speak a command. Esc stops input."
         voice.preferredName = displayName
         voice.start(pushToTalk: hold, locale: useSystemDictation ? .current : Locale(identifier: "en-US"))
     }
 
+    func finishHold() {
+        guard pushing else { return }
+        keyboardHold = false
+        voice.finish()
+    }
+
     func mute() {
+        holdTimeout?.cancel()
+        holdTimeout = nil
+        keyboardHold = false
         listening = false
         interrupting = false
         awareness.cancelPreview()

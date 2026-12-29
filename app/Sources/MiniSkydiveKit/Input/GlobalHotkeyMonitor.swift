@@ -8,6 +8,11 @@ public final class GlobalHotkeyMonitor {
     public var onToggleFloatingBar: (() -> Void)?
     public var onToggleDrawMode: (() -> Void)?
     public var onEscapePressed: ((Bool) -> Void)? // isDoubleEscape
+    public var onVoiceHold: ((Bool) -> Void)?
+    public private(set) var holdRegistered = false
+    static let holdID: UInt32 = 0x100
+    private var holdShortcut: GlobalShortcut?
+    private var holding = false
 
     private var eventHandlerRef: EventHandlerRef?
     private var hotKeyRefs: [EventHotKeyRef] = []
@@ -24,9 +29,10 @@ public final class GlobalHotkeyMonitor {
         stop()
     }
 
-    public func start(shortcuts: [GlobalHotkeyAction: GlobalShortcut] = [:]) {
+    public func start(shortcuts: [GlobalHotkeyAction: GlobalShortcut] = [:], hold: GlobalShortcut? = nil) {
         stop()
         self.shortcuts = shortcuts
+        holdShortcut = hold
         installCarbonHandler()
         if eventHandlerRef != nil { _ = registerShortcuts(shortcuts) }
         installEscapeMonitors()
@@ -72,15 +78,19 @@ public final class GlobalHotkeyMonitor {
     }
 
     private func unregisterShortcuts() {
+        holdRegistered = false
+        if holding {
+            holding = false
+            onVoiceHold?(false)
+        }
         for ref in hotKeyRefs { UnregisterEventHotKey(ref) }
         hotKeyRefs.removeAll()
     }
 
     private func installCarbonHandler() {
-        var eventSpec = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
+        var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         let status = InstallEventHandler(
             GetApplicationEventTarget(),
@@ -100,27 +110,38 @@ public final class GlobalHotkeyMonitor {
                 guard err == noErr, hotKeyID.signature == GlobalHotkeyMonitor.signature else {
                     return OSStatus(eventNotHandledErr)
                 }
-                DispatchQueue.main.async {
-                    guard !monitor.isRecording else { return }
-                    switch GlobalHotkeyAction(rawValue: hotKeyID.id) {
-                    case .toggleVoice: monitor.onToggleVoiceMute?()
-                    case .toggleBar: monitor.onToggleFloatingBar?()
-                    case .toggleDraw: monitor.onToggleDrawMode?()
-                    case .none: break
-                    }
-                }
+                let down = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+                let id = hotKeyID.id
+                DispatchQueue.main.async { monitor.dispatchHotkey(id, down: down) }
                 return noErr
             },
-            1,
-            &eventSpec,
+            UInt32(events.count),
+            &events,
             selfPtr,
             &eventHandlerRef
         )
         if status != noErr { eventHandlerRef = nil }
     }
 
+    func dispatchHotkey(_ id: UInt32, down: Bool) {
+        guard !isRecording else { return }
+        if id == Self.holdID {
+            guard down != holding else { return }
+            holding = down
+            onVoiceHold?(down)
+            return
+        }
+        guard down else { return }
+        switch GlobalHotkeyAction(rawValue: id) {
+        case .toggleVoice: onToggleVoiceMute?()
+        case .toggleBar: onToggleFloatingBar?()
+        case .toggleDraw: onToggleDrawMode?()
+        case .none: break
+        }
+    }
+
     private func registerShortcuts(_ bindings: [GlobalHotkeyAction: GlobalShortcut]) -> [GlobalHotkeyAction] {
-        GlobalHotkeyAction.allCases.filter { action in
+        let failures = GlobalHotkeyAction.allCases.filter { action in
             let shortcut = bindings[action] ?? action.defaultShortcut
             let id = EventHotKeyID(signature: Self.signature, id: action.rawValue)
             var ref: EventHotKeyRef?
@@ -129,6 +150,16 @@ public final class GlobalHotkeyMonitor {
             hotKeyRefs.append(ref)
             return false
         }
+        if let hold = holdShortcut {
+            var ref: EventHotKeyRef?
+            let id = EventHotKeyID(signature: Self.signature, id: Self.holdID)
+            if RegisterEventHotKey(hold.keyCode, hold.modifiers, id, GetApplicationEventTarget(), 0, &ref) == noErr,
+               let ref {
+                hotKeyRefs.append(ref)
+                holdRegistered = true
+            }
+        }
+        return failures
     }
 
     private func installEscapeMonitors() {

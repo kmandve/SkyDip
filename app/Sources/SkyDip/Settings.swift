@@ -136,6 +136,7 @@ struct OptionsView: View {
             } header: { Text("Personalization") }
             Section {
                 shortcut("Show or hide SkyDip", "⌃ ⌥ ⌘ S")
+                shortcut("Hold to talk", desk.holdShortcutAvailable ? "⌃ ⌥ ⌘ Space" : "Use the bar")
                 shortcut("Toggle listening", "⌃ ⌥ ⌘ V")
                 shortcut("Pause privately", "⌃ ⌥ ⌘ P")
                 shortcut("Stop immediately", "Esc")

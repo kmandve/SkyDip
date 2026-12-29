@@ -158,11 +158,12 @@ struct Companion: View {
                 if !held { held = true; typing = false; desk.listen(hold: true) }
             }.onEnded { _ in
                 held = false
-                if desk.pushing { desk.voice.finish() }
+                desk.finishHold()
             })
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { desk.listen() }
-            .help("Hold while speaking. Release to run the command.")
+            .help(desk.holdShortcutAvailable ? "Hold here or press ⌃⌥⌘Space. Release to run." :
+                  "Hold while speaking. Release to run the command.")
     }
 
     private var panel: some View {
