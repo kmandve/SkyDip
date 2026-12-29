@@ -125,6 +125,7 @@ enum SkyDipDesktop {
     static func perform(_ command: SkyDipCommand, _ expected: SkyDipTarget?, _ permit: SkyDipPermit) -> SkyDipResult {
         switch command {
         case .openApp(let bundle): return activate(bundle, permit)
+        case .raiseWindow(let destination): return raise(destination, from: expected, permit: permit)
         case .calculate(let a, let b): return calculate(a, b, permit)
         default: break
         }

@@ -72,7 +72,7 @@ extension SkyDipIntent {
                 switch command {
                 case .openApp(let bundle): result.append(.switchTo(bundle))
                 case .nextTab, .previousTab, .newTab, .selectTab, .find, .scroll, .closeWindow, .closeTab, .quitApp,
-                     .web, .browserBack, .browserForward:
+                     .web, .browserBack, .browserForward, .windows:
                     result.append(.key(command))
                 case .draft where explicit && index == clauses.count:
                     result.append(.key(command))

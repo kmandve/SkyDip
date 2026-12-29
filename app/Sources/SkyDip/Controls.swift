@@ -43,7 +43,7 @@ struct Companion: View {
     private var hasText: Bool { !desk.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var shouldShow: Bool {
         if desk.paused { return false }
-        if desk.review != nil || desk.working || desk.canContinue || activity { return true }
+        if desk.review != nil || desk.windowOffer != nil || desk.working || desk.canContinue || activity { return true }
         guard !dismissed else { return false }
         return !desk.caption.isEmpty || !desk.answer.isEmpty || !desk.drive ||
             (desk.status != Desk.welcome && !desk.status.isEmpty && !desk.listening)
@@ -147,6 +147,9 @@ struct Companion: View {
         }
         .companionCapsule(width: Self.width - 24, highlighted: desk.listening || typing || desk.working)
         .contextMenu {
+            if desk.drive && !desk.paused && !desk.working {
+                Button("Show windows") { desk.run("Show windows") }
+            }
             Button("Settings…", action: desk.showSettings)
             Button(desk.paused ? "Resume" : "Pause microphone and vision") {
                 if desk.paused { desk.resume() } else { desk.privacyPause() }
@@ -179,6 +182,9 @@ struct Companion: View {
     private var panel: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let review = desk.review { approval(review) }
+            else if let offer = desk.windowOffer {
+                WindowPicker(desk: desk, offer: offer)
+            }
             else {
                 HStack(spacing: 7) {
                     if desk.working { ProgressView().controlSize(.small) }

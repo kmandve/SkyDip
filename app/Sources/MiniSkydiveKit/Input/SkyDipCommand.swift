@@ -7,6 +7,8 @@ public enum SkyDipCommand: Equatable, Sendable {
     case stop, pause, clearMarks
     case nextTab, previousTab, newTab
     case selectTab(SkyDipTabChoice)
+    case windows(SkyDipWindowChoice)
+    case raiseWindow(SkyDipTarget)
     case web(SkyDipWebRequest)
     case browserBack, browserForward
     case closeTab, closeWindow(String?), quitApp(String)
@@ -163,6 +165,7 @@ public enum SkyDipCommand: Equatable, Sendable {
             }
         }
         if !words.contains("actually"), let web = SkyDipWebRequest.parse(phrase) { return web }
+        if let window = SkyDipWindowChoice.parse(lower) { return .windows(window) }
         if words.contains("actually") || words.contains("terminal") || words.contains("shell") ||
             lower.contains("://") || lower.hasPrefix("run ") || lower.hasPrefix("write ") {
             return .blocked("Rephrase as one supported action.")

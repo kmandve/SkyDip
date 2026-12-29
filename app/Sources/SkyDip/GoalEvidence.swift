@@ -74,7 +74,7 @@ enum GoalEvidence {
         guard let verb = request.lastIndex(where: { ["reply", "answer", "return", "report", "give"].contains($0) })
         else { return nil }
         let tail = request.suffix(from: verb + 1)
-        let label = tail.drop { ["with", "only", "the", "just", "me"].contains($0) }
+        let label = tail.drop { ["with", "only", "the", "just", "me", "its"].contains($0) }
         let name = label.joined(separator: " ")
         guard tail.contains("only") || tail.contains("just"),
               (1...6).contains(label.count), SkyDipInput.safeLabel(name) else { return nil }

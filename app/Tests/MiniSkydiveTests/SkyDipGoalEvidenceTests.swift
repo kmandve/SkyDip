@@ -8,6 +8,7 @@ struct SkyDipGoalEvidenceTests {
         let question = "Find the correct stream. Report just the channel number."
         #expect(GoalEvidence.exactAnswer(question, lines: ["Live", "Channel 104"]) == "104")
         #expect(GoalEvidence.exactAnswer(question, lines: ["Channel number: 46"]) == "46")
+        #expect(GoalEvidence.exactAnswer("Report only its channel number", lines: ["Channel 104"]) == "104")
         for rows in [["Subchannel 101"], ["Channel B15"], ["Channel 05", "Channel 99"],
                      ["Channel 8", "Channel number 10"], ["Channel 99 or 104"]] {
             #expect(GoalEvidence.exactAnswer(question, lines: rows) == nil)

@@ -74,9 +74,11 @@ public final class SkyDipInput: @unchecked Sendable {
     private let perform: (SkyDipCommand, SkyDipTarget?, SkyDipPermit) -> SkyDipResult
 
     private let fixtureApps: Set<String>
+    let enumerateWindows: (String?, @escaping () -> Bool) -> [SkyDipWindow]
 
     public init() {
         fixtureApps = []
+        enumerateWindows = { app, valid in SkyDipDesktop.windows(bundle: app, scopedPID: nil, valid: valid) }
         self.observe = SkyDipDesktop.target(matching:)
         self.perform = SkyDipDesktop.perform
     }
@@ -85,12 +87,14 @@ public final class SkyDipInput: @unchecked Sendable {
     /// second copy of the same app is running under the same bundle ID.
     init(scopedPID: pid_t) {
         fixtureApps = []
+        enumerateWindows = { app, valid in SkyDipDesktop.windows(bundle: app, scopedPID: scopedPID, valid: valid) }
         observe = { _ in SkyDipDesktop.target(matching: scopedPID) }
         perform = { command, target, permit in
             if case .openApp(let bundle) = command, target == nil {
                 return SkyDipDesktop.activate(bundle, permit, existingPID: scopedPID)
             }
             guard let target, target.pid == scopedPID else { return .stale }
+            if case .raiseWindow(let selected) = command, selected.pid != scopedPID { return .stale }
             switch command {
             case .openApp, .calculate, .quitApp, .web: return .unavailable
             default: return SkyDipDesktop.perform(command, target, permit)
@@ -99,9 +103,10 @@ public final class SkyDipInput: @unchecked Sendable {
     }
 
     /// Isolated fixture path. A supplied observer and executor replace both native hooks.
-    public init(fixtureApps: Set<String> = [], observe: @escaping () -> SkyDipTarget?,
+    public init(fixtureApps: Set<String> = [], windows: [SkyDipWindow] = [], observe: @escaping () -> SkyDipTarget?,
                 perform: @escaping (SkyDipCommand, SkyDipTarget?, @escaping () -> Bool) -> SkyDipResult) {
         self.fixtureApps = fixtureApps
+        self.enumerateWindows = { bundle, _ in windows.filter { bundle == nil || bundle == $0.target.bundleID } }
         self.observe = { _ in observe() }
         self.perform = { command, target, permit in
             perform(command, target, { permit.active })
@@ -176,6 +181,9 @@ public final class SkyDipInput: @unchecked Sendable {
     private func dispatch(_ command: SkyDipCommand, _ target: SkyDipTarget?,
                           _ permit: SkyDipPermit) -> SkyDipResult {
         switch command {
+        case .windows: return .unavailable
+        case .raiseWindow(let destination):
+            guard destination.pid > 0, SkyDipControls.allows(destination.bundleID) else { return .unavailable }
         case .stop, .pause, .clearMarks: return .unavailable // handled in the app
         case .blocked(let reason): return SkyDipResult(.denied, reason)
         case .openApp(let bundle):
@@ -241,7 +249,7 @@ public final class SkyDipInput: @unchecked Sendable {
                 }
             } else {
                 switch action {
-                case .openApp, .calculate: break
+                case .openApp, .calculate, .raiseWindow: break
                 default: return .stale
                 }
             }
@@ -255,7 +263,7 @@ public final class SkyDipInput: @unchecked Sendable {
     static func allowedApp(_ bundle: String, for action: SkyDipCommand) -> Bool {
         let browser = SkyDipCommand.browsers.contains(bundle)
         switch action {
-        case .openApp, .calculate: return true
+        case .openApp, .calculate, .raiseWindow: return true
         case .newTab, .find, .closeTab, .web, .browserBack, .browserForward: return browser
         case .selectProfile: return bundle == "com.google.Chrome"
         case .closeWindow(let id): return (id == nil || id == bundle) && SkyDipControls.allows(bundle)

@@ -82,6 +82,8 @@ final class Desk: ObservableObject {
     @Published var images = false
     @Published var aloud = false
     @Published var review: Review?
+    @Published var windowOffer: WindowOffer?
+    var windowExpiry: Task<Void, Never>?
     @Published var includeCrop = false
     @Published var reviewPerTask = true
     @Published var localFallback = true
@@ -331,6 +333,7 @@ final class Desk: ObservableObject {
 
     func stop(_ message: String = "Stopped.", preserve: Bool = false) {
         input.cancel()
+        clearWindows()
         output.stop()
         interaction = UUID()
         checkingAccess = false
@@ -513,6 +516,8 @@ final class Desk: ObservableObject {
         let anchor = spoken ? reference : nil
         let old = correction ? (inProgress ?? previous) : nil
         let choices = pending
+        let windows = windowOffer
+        clearWindows()
         if working || review != nil { stop(preserve: correction) }
         else { input.cancel(); output.stop(); forgetMarks() }
         observeTask?.cancel()
@@ -561,6 +566,9 @@ final class Desk: ObservableObject {
                 let msg: String
                 if let resumed = resumeFrom {
                     msg = try await runSteps(resumed, scope: id, generation: generation, pid: pid)
+                } else if let windows, let index = SkyDipWindowChoice.number(in: text) {
+                    msg = try await self.switchWindow(.number(index), scope: id, generation: generation,
+                                                      pid: pid, offer: windows)
                 } else if old == nil, AnswerRequest.explanation(text) {
                     // A how-to question may mention an action. It is never
                     // a command, even without dictation punctuation.
@@ -636,6 +644,9 @@ final class Desk: ObservableObject {
         var prepared = command
         var needsReview = !confirmed
         guard drive else { throw SkyError("Control is off. Enable it in SkyDip settings.") }
+        if case .windows(let choice) = command {
+            return try await switchWindow(choice, scope: scope, generation: generation, pid: pid)
+        }
         if case .web = command, expected == nil, let foreground = NSWorkspace.shared.frontmostApplication,
            foreground.processIdentifier == pid, !SkyDipWebRequest.supports(foreground.bundleIdentifier ?? "") {
             // Use the default HTTPS browser, never a scheme handler suggested
@@ -932,7 +943,7 @@ final class Desk: ObservableObject {
                 else { throw SkyDipBlock.changed }
                 return try await perform(tap, expected: target, scope: scope,
                                          generation: generation, pid: pid, confirmed: true)
-            case .fill, .wait: throw SkyDipBlock.unauthorized
+            case .fill, .wait, .window: throw SkyDipBlock.unauthorized
             case .up, .down, .next, .previous:
                 guard navigate && !readOnly else { throw SkyDipBlock.unauthorized }
                 switch choice.action {

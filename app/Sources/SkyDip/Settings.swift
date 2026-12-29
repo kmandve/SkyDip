@@ -123,7 +123,7 @@ struct OptionsView: View {
                 permission("Accessibility", system: "cursorarrow.click.2", granted: access) {
                     if !AXIsProcessTrusted() { openPrivacy("Accessibility") }
                 }
-                Toggle("Control the active app", isOn: $desk.drive)
+                Toggle("Control apps and windows", isOn: $desk.drive)
                     .onChange(of: desk.drive) { enabled in
                         if !enabled { desk.direct = false }
                         desk.stop(enabled ? "Control enabled." : "Control off.")
@@ -170,6 +170,8 @@ struct OptionsView: View {
                 shortcut("Stop immediately", "Esc")
             } header: { Text("From any app") }
             Section {
+                example("Show windows")
+                example("Switch to the other Chrome window")
                 example("Open Chrome, then click the profile with my name on it")
                 example("Switch to the next tab")
                 example("Compare these two tabs and tell me which is cheaper")

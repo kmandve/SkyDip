@@ -5,7 +5,7 @@ import CryptoKit
 /// Model output is a bounded proposal. Only the native controller can authorize it.
 public struct SkyDipChoice: Codable, Equatable, Sendable {
     public enum Action: String, Codable, Sendable {
-        case choose, answer, draft, clarify, down, up, next, previous, fill, wait, point
+        case choose, answer, draft, clarify, down, up, next, previous, fill, wait, point, window
     }
     public let action: Action
     public let id: Int?
@@ -35,7 +35,7 @@ public struct SkyDipChoice: Codable, Equatable, Sendable {
               let choice = try? JSONDecoder().decode(Self.self, from: data)
         else { throw SkyDipBlock.invalid }
         switch choice.action {
-        case .choose:
+        case .choose, .window:
             guard Set(obj.keys) == ["action", "id"], let id = choice.id, (1...80).contains(id) else {
                 throw SkyDipBlock.invalid
             }

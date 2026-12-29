@@ -101,13 +101,16 @@ public enum SkyDipIntent {
             if SkyDipApplications.resolve(head) != nil { value = "switch to " + rest }
         }
         // 'And' in a title, a search or dictated prose must stay literal.
-        if ["open ", "launch ", "switch to ", "start "].contains(where: value.lowercased().hasPrefix) {
+        if ["open ", "launch ", "switch to ", "start ", "go to ", "go back to "].contains(where: value.lowercased().hasPrefix) {
             for joiner in [" and then ", " then ", " and ", ", "] {
                 guard let split = value.range(of: joiner, options: .caseInsensitive) else { continue }
                 let head = String(value[..<split.lowerBound]).trimmingCharacters(in: ends)
                 let tail = String(value[split.upperBound...]).trimmingCharacters(in: ends)
-                guard !tail.isEmpty, case .openApp = SkyDipCommand.parse(head),
-                      imperatives.contains(where: tail.lowercased().hasPrefix) else { continue }
+                guard !tail.isEmpty, imperatives.contains(where: tail.lowercased().hasPrefix) else { continue }
+                switch SkyDipCommand.parse(head) {
+                case .openApp, .windows: break
+                default: continue
+                }
                 return head + " then " + (tail.lowercased().hasPrefix("click on ") ? "click " + tail.dropFirst(9) : tail)
             }
         }

@@ -45,7 +45,7 @@ public enum SkyDipStep: Equatable, Sendable {
             if let command = SkyDipCommand.parse(goal) {
                 switch command {
                 case .nextTab, .previousTab, .newTab, .selectTab, .closeTab, .closeWindow, .quitApp, .scroll,
-                     .web, .browserBack, .browserForward: return [.key(command)]
+                     .web, .browserBack, .browserForward, .windows: return [.key(command)]
                 case .openApp(let bundle): return [.switchTo(bundle)]
                 case .blocked: throw SkyDipBlock.unauthorized
                 default: break
@@ -154,9 +154,10 @@ public enum SkyDipStep: Equatable, Sendable {
                         .contains(where: phrase.hasPrefix) {
                 result.append(.consult(part))
             } else if let cmd = SkyDipCommand.parse(part) {
+                if case .windows(.title) = cmd, !phrase.contains("window") { throw SkyDipBlock.invalid }
                 switch cmd {
                 case .nextTab, .previousTab, .newTab, .selectTab, .scroll, .find, .closeTab, .closeWindow, .quitApp,
-                     .web, .browserBack, .browserForward:
+                     .web, .browserBack, .browserForward, .windows:
                     result.append(.key(cmd))
                 default: throw SkyDipBlock.unauthorized
                 }
@@ -363,6 +364,21 @@ public struct SkyDipProgress: Sendable {
         pendingProof = nil
         pendingControl = nil
         pendingModel = false
+    }
+
+    /// Rebind only after the native controller has verified an offered AX
+    /// window. A changed title or a second window in the same app is stale.
+    package mutating func arrived(_ target: SkyDipTarget, selected: SkyDipWindow) throws {
+        guard uncertain, target.pid > 0, target.sameIdentity(as: selected.target),
+              target.windowTitle == selected.target.windowTitle,
+              SkyDipInput.allowsObservation(in: target.bundleID) else { throw SkyDipBlock.changed }
+        switch current {
+        case .key(.windows), .goal: break
+        default: throw SkyDipBlock.unauthorized
+        }
+        start = target
+        completedControls.removeAll()
+        recentObservations.removeAll()
     }
 
     /// Only bind a new window at an explicitly requested app transition.

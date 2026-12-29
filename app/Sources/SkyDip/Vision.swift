@@ -221,6 +221,7 @@ enum SkyVision {
         let text = Schema.Property(name: "text", schema: Schema(type: String.self))
         add("EnterText", [.fill], [id, text])
         add("PressControl", [.choose], [id])
+        add("ChangeWindow", [.window], [id])
         add("Respond", [.answer, .clarify, .wait, .draft], [text])
         add("Navigate", [.down, .up, .next, .previous], [])
         add("VisualTarget", [.point], [.init(name: "x", schema: Schema(type: Int.self)),
