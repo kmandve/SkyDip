@@ -92,6 +92,7 @@ enum GoalEvidence {
         let words = Set(tokens(goal))
         return !words.isDisjoint(with: ["cheapest", "smallest", "largest", "least", "lowest", "highest",
                                          "minimum", "maximum", "best", "compare", "fastest", "earliest", "latest"])
+            || goal.localizedCaseInsensitiveContains("most expensive")
     }
 
     /// Add arithmetic to the evidence for price comparisons. Limit this to

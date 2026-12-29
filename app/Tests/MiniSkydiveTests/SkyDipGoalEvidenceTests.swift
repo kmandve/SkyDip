@@ -66,4 +66,32 @@ struct SkyDipGoalEvidenceTests {
         #expect(GoalEvidence.annotated(rows, for: "Find flight six") == rows)
         #expect(GoalEvidence.annotated(rows, for: "Compare tables for 5 or 6 guests") == rows)
     }
+
+    @Test func numericRankingHasNoActionAuthority() {
+        let rows = ["Meadow seats 12", "Birch seats 4", "Patio seats 8", "Open tables"]
+        let request = "Choose the smallest table available for 5 guests"
+        #expect(GoalEvidence.orderedFacts(rows, for: request) == ["Patio seats 8", "Meadow seats 12"])
+        #expect(GoalEvidence.orderedFacts(rows, for: "Read the labels") == [])
+        let costs = ["Apples $2.10 plus $1.15 delivery, in stock", "Oranges $1.90 + $1.00 delivery, out of stock",
+                     "Plums $1.99 + $1.20 delivery, available"]
+        let goal = "Which available option is cheapest including delivery?"
+        let ranked = GoalEvidence.orderedFacts(costs, for: goal)
+        #expect(ranked.first?.contains("Plums") == true && ranked.first?.contains("$3.19") == true)
+        #expect(ranked.count == 2)
+        #expect(GoalEvidence.orderedFacts(costs + ["Cherries €5 + €2 in stock"], for: goal) == [])
+        #expect(GoalEvidence.orderedFacts(costs, for: "Which costs most before delivery?") == [])
+        #expect(GoalEvidence.orderedFacts(["A 1 plus 2", "B 2 plus 1"], for: goal) == [])
+    }
+
+    @Test func linksControlIDsByUniqueNamedRoleAndRejectsGuesswork() {
+        let names = ["Author: Jamie Reed", "Reviewer: Nate Holt"]
+        let controls = ["Nate Holt", "Jamie Reed"].map { SkyDipCandidate(label: $0, role: "AXButton", bounds: .zero) }
+        let offers = [1: SkyDipChoice.Action.choose, 2: .choose]
+        let goal = "Open the author's profile"
+        #expect(GoalEvidence.namedChoice(goal, controls, lines: names, offered: offers) == 2)
+        #expect(GoalEvidence.namedChoice("Open the report", controls, lines: names, offered: offers) == nil)
+        #expect(GoalEvidence.namedChoice(goal, controls, lines: names + ["Author: Nate Holt"], offered: offers) == nil)
+        #expect(GoalEvidence.namedChoice(goal, controls, lines: names, offered: [1: .choose]) == nil)
+        #expect(GoalEvidence.namedChoice("Compare author and reviewer", controls, lines: names, offered: offers) == nil)
+    }
 }
