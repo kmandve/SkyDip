@@ -20,6 +20,7 @@ public enum SkyDipStep: Equatable, Sendable {
     case key(SkyDipCommand)
     case consult(String)
     case goal(String)
+    case insertResult
 
     public static let maxSteps = 48
     public var expectation: (text: String, seconds: Int)? {
@@ -270,7 +271,14 @@ public struct SkyDipProgress: Sendable {
         case .goal, .consult: break
         default: throw SkyDipBlock.invalid
         }
-        stageResult = String(report.prefix(800))
+        if steps.dropFirst(index + 2).first == .insertResult {
+            guard index + 3 == steps.count, case .draft(let text) = SkyDipResultTransfer.draft(report) else {
+                throw SkyDipBlock.invalid
+            }
+            stageResult = text
+        } else {
+            stageResult = String(report.prefix(800))
+        }
         completedControls.removeAll()
         adjustments.removeAll()
         index += 1

@@ -7,16 +7,16 @@ extension Desk {
         let view = try await observe(target)
         guard await input.target() == target else { throw SkyDipBlock.changed }
         try guardCurrent(scope)
-        var labels = view.candidates.filter { $0.role == "AXRow" }.map(\.label)
-        if images {
+        var labels = view.visibleText + view.candidates.filter { $0.role == "AXRow" }.map(\.label)
+        if images && (!view.complete || labels.count < 3 || labels.joined().utf8.count < 128) {
             screen = true
             defer { screen = false }
             let frame = try await SkyVision.capture(target)
             try guardCurrent(scope)
             let text = try await Task.detached { try frame.labels() }.value
-            guard !text.isEmpty else { throw SkyError("No readable text in this window.") }
             labels = text + labels
         }
+        guard !labels.isEmpty else { throw SkyError("No readable text. Try enabling window images in Settings.") }
         guard await input.target() == target else { throw SkyDipBlock.changed }
         try guardCurrent(scope)
         return labels
@@ -46,7 +46,6 @@ extension Desk {
             try sources.add(name: original.bundleID, content: selected)
             return "Remembered selection \(sources.entries.count) of 5. Say “forget selections” to erase."
         case .seek(let down, let label):
-            guard images else { throw SkyError("Enable local window images to search for visible text.") }
             var seen = Set<[String]>()
             for step in 0...10 {
                 status = "Looking for “\(label)” · \(step + 1) of 11"
@@ -62,7 +61,6 @@ extension Desk {
             }
             throw SkyDipBlock.limit
         case .tabs(let count, let goal):
-            guard images else { throw SkyError("Enable local window images to compare tabs.") }
             var tabs = SkyDipSources()
             var visited = [SkyDipTarget]()
             for index in 1...count {
@@ -94,7 +92,7 @@ extension Desk {
             guard try await currentPage(pid, scope: scope) == original else { throw SkyDipBlock.changed }
             let response: String
             if let local = try await analysis { response = local }
-            else { response = try await remote(prompt, effort: "high", target: original, scope: scope) }
+            else { response = try await reasonWithModel(prompt, goal: goal, target: original, scope: scope, frame: nil) }
             try guardCurrent(scope)
             try showReadOnly(response, comparison: comparison)
             return "Reviewed visible excerpts from \(count) tabs. Check details against the sources."
@@ -144,7 +142,7 @@ extension Desk {
         let prompt = try Self.sourcePrompt(goal, sources: sources, comparison: comparison)
         let value: String
         if route == .local { value = try await SkyVision.local(prompt: prompt, frame: nil) }
-        else { value = try await remote(prompt, effort: "high", target: nil, scope: scope) }
+        else { value = try await reasonWithModel(prompt, goal: goal, target: nil, scope: scope, frame: nil) }
         try guardCurrent(scope)
         try showReadOnly(value, comparison: comparison)
         return "Based on \(sources.entries.count) remembered selections."

@@ -44,6 +44,34 @@ struct SkyDipRecoveryTests {
         #expect(job.index == 1)
     }
 
+    @Test func exactResultCanContinueAcrossAppsAndIsReviewedEvenInDirectMode() async throws {
+        var front = a
+        let start = a, destination = b
+        var calls = [SkyDipCommand]()
+        let input = SkyDipInput(observe: { front }) { command, _, _ in
+            calls.append(command)
+            if case .openApp = command { front = destination }
+            return .init(.verified, "Changed")
+        }
+        let desk = Desk(input: input)
+        desk.drive = true
+        desk.direct = true
+        desk.testSurface = { SkyDipView(target: $0, candidates: [], pointer: .zero, visibleText: ["Desk number 46"]) }
+        defer { desk.privacyPause() }
+        let steps: [SkyDipStep] = [.key(.nextTab), .goal("Reply only with the desk number"),
+                                   .switchTo(destination.bundleID), .insertResult]
+        let run = Task { try await desk.runSteps(.init(start: start, steps: steps), scope: desk.interaction,
+                                                generation: input.generation, pid: start.pid) }
+        defer { run.cancel() }
+        for _ in 0..<100 where desk.review == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let review = try #require(desk.review)
+        #expect(review.details.contains("46") && review.details.contains(destination.bundleID))
+        #expect(calls == [.nextTab, .openApp(destination.bundleID)])
+        desk.resolve(true)
+        _ = try await run.value
+        #expect(calls == [.nextTab, .openApp(destination.bundleID), .draft("46")])
+    }
+
     @Test func changingAppsRequiresAnExplicitHandoff() throws {
         var job = SkyDipProgress(start: a, steps: [.switchTo(b.bundleID), .see("Done")])
         #expect(throws: SkyDipBlock.changed) { try job.arrived(b, bundle: b.bundleID) }

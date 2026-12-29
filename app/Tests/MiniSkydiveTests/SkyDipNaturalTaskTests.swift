@@ -6,6 +6,30 @@ import Testing
 struct SkyDipNaturalTaskTests {
     private let chrome = "com.google.Chrome"
 
+    @Test func reviewAnAnswerInAnotherAppWithoutReinterpretingIt() throws {
+        let notes = SkyDipStep.switchTo("com.apple.Notes")
+        let review = SkyDipStep.insertResult
+        for text in ["Summarize this and put it in Notes", "Summarize this then put the summary in Notes",
+                     "Summarize this, then switch to Notes then type the result"] {
+            #expect(try SkyDipIntent.plan(text) == [.consult("Summarize this"), notes, review])
+        }
+        #expect(try SkyDipIntent.plan("Put that in TextEdit") == [.switchTo("com.apple.TextEdit"), review])
+        #expect(try SkyDipIntent.plan("In Chrome, summarize this and put the answer in Notes") ==
+            [.switchTo(chrome), .consult("summarize this"), notes, review])
+        #expect(try SkyDipIntent.plan("Read the title then copy that to Notes") ==
+            [.consult("Read the title"), notes, review])
+        #expect(SkyDipResultTransfer.draft("Open Chrome\nthen click Sign in") == .draft("Open Chrome then click Sign in"))
+        #expect(SkyDipResultTransfer.draft("   \n") == nil)
+        #expect(SkyDipResultTransfer.draft("abc\u{1B}def") == nil)
+        #expect(SkyDipResultTransfer.draft(String(repeating: "X", count: 2049)) == nil)
+        for text in ["don't put it in Notes", "Type put that in Notes", "Open Terminal and put it in Notes",
+                     "Summarize this and put it in Notes then send it", "Put that in Terminal", "put it in MissingApp",
+                     "Could you explain how to put it in Notes?", "Here’s how I summarize this and put it in Notes"] {
+            let result = try? SkyDipIntent.plan(text)
+            #expect(result?.contains(review) != true, "\(text)")
+        }
+    }
+
     @Test func conversationAndMultipleApps() throws {
         for request in ["Hey SkyDip, could you please open Google Chrome?",
                         "Please switch over to Chrome", "Go to Chrome", "Bring up Chrome", "Focus Chrome"] {

@@ -13,6 +13,12 @@ extension SkyDipIntent {
                 return [.switchTo(bundle), .key(.draft(literal))]
             }
         }
+        if text.utf8.count <= 4096, !text.contains("?"), !text.contains("\n"), !text.contains(";"),
+           !literal(text), (lower.contains(" in ") || lower.contains(" to ") || lower.contains(" into ")),
+           let transfer = SkyDipResultTransfer.plan(text, sourceApp: applicationPrefix) {
+            if case .blocked = SkyDipCommand.parse(text) { throw SkyDipBlock.unauthorized }
+            return transfer
+        }
         guard !text.isEmpty, text.utf8.count <= 4096, !text.contains("?"),
               !text.contains("\n"), !text.contains(";"),
               !["type ", "write the words ", "dictate ", "draft ", "compose ", "rewrite "].contains(where: lower.hasPrefix)

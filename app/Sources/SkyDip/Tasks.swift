@@ -12,6 +12,7 @@ extension Desk {
     }
 
     func clearConversation() {
+        answerExpires = 0
         conversation = SkyDipConversation()
         forgetTask?.cancel()
         forgetTask = nil
@@ -459,6 +460,18 @@ extension Desk {
                     try job.observed("Found “\(text)”.")
                     stepsDone = job.history
                     continue
+                case .insertResult:
+                    guard job.index > 0, job.index + 1 == job.steps.count,
+                          job.steps[job.index - 1] == .switchTo(job.start.bundleID),
+                          let value = job.stageResult, let command = SkyDipResultTransfer.draft(value) else {
+                        throw SkyDipBlock.unauthorized
+                    }
+                    page = try await snapshot(job, scope: scope, pixels: false, targetOnly: true)
+                    guard let bound = await input.prepared(command, in: page.view.target, generation: generation) else {
+                        throw SkyError("The answer is ready. Focus a text field, then say “continue task”.")
+                    }
+                    next = bound
+                    summary = "Inserted the reviewed answer"
                 case .key(let command):
                     page = try await snapshot(job, scope: scope, pixels: false, targetOnly: expected == nil)
                     if case .gesture = command, page.view.target.bounds != job.start.bounds { throw SkyDipBlock.changed }
@@ -535,6 +548,11 @@ extension Desk {
                         if !job.history.isEmpty, page.view.candidates.isEmpty,
                            let exact = GoalEvidence.exactAnswer(goal, lines: page.view.visibleText) {
                             answer = exact
+                            if job.index + 1 < job.steps.count {
+                                try job.finishStage(exact)
+                                stepsDone = job.history
+                                continue
+                            }
                             return "Read from the window · \(job.history.count) verified steps"
                         }
                     }

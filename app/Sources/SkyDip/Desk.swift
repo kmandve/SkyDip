@@ -81,6 +81,7 @@ final class Desk: ObservableObject {
     var sentImage = false
     var taskSharing: TaskSharing?
     @Published var answer = ""
+    var answerExpires: TimeInterval = 0
     @Published var route: Route = .local
     @Published var cloudAccess: CloudAccess?
     @Published var savedAccessID: UUID?
@@ -438,6 +439,8 @@ final class Desk: ObservableObject {
         timeline = SkyDipTimeline()
         reference = nil
         prompt = ""
+        let priorAnswer = !answer.isEmpty && uptime <= answerExpires ? answer : nil
+        answerExpires = 0
         answer = ""
         caption = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         previous = nil
@@ -492,7 +495,13 @@ final class Desk: ObservableObject {
                     }
                 } else if let command = simple, old == nil, !lower.contains(" then "), !SkyDipIntent.complexSearch(lower) {
                     msg = try await self.perform(command, expected: nil, scope: id, generation: generation, pid: pid)
-                } else if old == nil, let steps = try SkyDipIntent.plan(text) {
+                } else if old == nil, var steps = try SkyDipIntent.plan(text) {
+                    if steps.count == 2 && steps.last == .insertResult {
+                        guard let priorAnswer, let draft = SkyDipResultTransfer.draft(priorAnswer) else {
+                            throw SkyError("No recent answer to insert. Ask for a short summary first.")
+                        }
+                        steps[1] = .key(draft)
+                    }
                     msg = try await startSteps(steps, scope: id, generation: generation, pid: pid)
                 } else if let command = simple, old == nil {
                     msg = try await self.perform(command, expected: nil, scope: id, generation: generation, pid: pid)
@@ -507,7 +516,10 @@ final class Desk: ObservableObject {
                 }
                 try self.guardCurrent(id)
                 self.status = self.fallbackReason.isEmpty ? msg : "On this Mac · " + msg
-                if !self.answer.isEmpty && self.route == .local { self.rememberTurn(text) }
+                if !self.answer.isEmpty && !self.canContinue {
+                    self.answerExpires = self.uptime + 180
+                    if self.route == .local { self.rememberTurn(text) }
+                }
                 if self.aloud && !self.listening { self.output.speakNative(text: String((self.answer.isEmpty ? msg : self.answer).prefix(400))) }
             } catch {
                 if self.interaction == id && !Task.isCancelled {
