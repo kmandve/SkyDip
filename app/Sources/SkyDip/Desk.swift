@@ -53,6 +53,12 @@ final class Desk: ObservableObject {
     var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     let service: Service
     let voice = SkyDipSpeech()
+    @Published var useVoicePack = !UserDefaults.standard.bool(forKey: "AppleSpeechOnly") {
+        didSet {
+            UserDefaults.standard.set(!useVoicePack, forKey: "AppleSpeechOnly")
+            if !useVoicePack { voice.unloadVoicePack() }
+        }
+    }
     let output = SpeechOutputEngine()
     let signposts = OSSignposter(subsystem: "io.github.kmandve.SkyDip", category: "interaction")
     private(set) var lastRequestFinished: ContinuousClock.Instant?
@@ -282,6 +288,7 @@ final class Desk: ObservableObject {
         }
         status = hold ? "Release to finish." : "Speak a command. Esc stops input."
         voice.preferredName = displayName
+        voice.useVoicePack = useVoicePack
         voice.start(pushToTalk: hold, locale: useSystemDictation ? .current : Locale(identifier: "en-US"))
     }
 
@@ -350,6 +357,7 @@ final class Desk: ObservableObject {
         SkyVision.cancelPrewarm()
         paused = true
         mute()
+        voice.unloadVoicePack()
         stop("Microphone and window access are off.")
         prompt = ""
         caption = ""

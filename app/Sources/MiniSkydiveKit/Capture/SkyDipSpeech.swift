@@ -44,6 +44,58 @@ public final class SkyDipSpeech {
     private var endpoint = SkyDipSpeech.longPause
     private var locale = Locale(identifier: "en-US")
     public var preferredName = ""
+    public var useVoicePack = true
+    public static var voicePackInstalled: Bool {
+        SkyDipVoicePack(root: SkyDipVoicePack.root, script: SkyDipVoicePack.bundled) != nil
+    }
+    var checker: SkyDipVoiceChecking?
+    private var captured = Data()
+    private var tooLong = false
+    private var checkID: UInt64 = 0
+    private var attempted = false
+    private var pending = false
+    private var alternate: String?
+    private var waitingForCheck: String?
+    private var checkDeadline: Task<Void, Never>?
+
+    public func unloadVoicePack() {
+        checker?.retire(immediate: true)
+        checker = nil
+    }
+
+    private static func wordsToVerify(_ text: String) -> [String] {
+        guard text.utf8.count <= 1024, !text.contains(where: { "\"“”‘’';\n".contains($0) }),
+              !SkyDipIntent.canonical(text).contains("?") else { return [] }
+        return text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
+    private static func ambiguous(_ text: String) -> Bool {
+        let words = wordsToVerify(text)
+        guard words.count >= 2, let last = words.last else { return false }
+        if words.starts(with: ["tied", "the"]) || words.starts(with: ["tight", "the"]) { return true }
+        return ["next", "previous", "new"].contains(words[words.count - 2])
+            && ["time", "tap", "tag", "chat", "tad", "cab", "pad", "top"].contains(last)
+    }
+
+    /// Two independent recognizers must agree on the request except for the
+    /// ambiguous sound. Never add a click, close, launch or free-form task.
+    static func verified(_ primary: String, by other: String?) -> String {
+        guard let other, ambiguous(primary) else { return primary }
+        let first = wordsToVerify(primary)
+        let second = wordsToVerify(other)
+        guard first.count == second.count else { return primary }
+        switch SkyDipCommand.parse(SkyDipIntent.canonical(other)) {
+        case .nextTab, .previousTab, .newTab:
+            if first.dropLast() == second.dropLast(), second.last == "tab" { return other }
+        case .draft:
+            if first.count > 3, ["tied", "tight"].contains(first[0]), second[0] == "type",
+               first[1] == "the", second[1] == "the",
+               ["word", "words"].contains(first[2]), ["word", "words"].contains(second[2]),
+               first.dropFirst(3) == second.dropFirst(3) { return other }
+        default: break
+        }
+        return primary
+    }
 
     static func hints(name: String) -> [String] {
         let owner = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -99,6 +151,7 @@ public final class SkyDipSpeech {
     public init() {}
 
     deinit {
+        checkDeadline?.cancel()
         monitor?.cancel()
         inputTask?.cancel()
         deadline?.cancel()
@@ -115,6 +168,9 @@ public final class SkyDipSpeech {
         health = SkyDipAudioHealth()
         self.locale = locale
         self.pushToTalk = pushToTalk
+        if useVoicePack, locale.language.languageCode?.identifier == "en" {
+            if checker == nil { checker = SkyDipVoicePack(root: SkyDipVoicePack.root, script: SkyDipVoicePack.bundled) }
+        } else { unloadVoicePack() }
         openMicrophone(afterRouteChange: false)
     }
 
@@ -131,6 +187,7 @@ public final class SkyDipSpeech {
 
     public func stop() {
         generation &+= 1
+        checker?.retire(immediate: false)
         monitor?.cancel()
         monitor = nil
         inputTask?.cancel()
@@ -162,6 +219,7 @@ public final class SkyDipSpeech {
                 try Task.checkCancellation()
                 try await Self.authorizeMicrophone()
                 try Task.checkCancellation()
+                self?.checker?.warm()
                 let make: Factory
                 if let installed = await Self.installedAnalyzer(locale: requested, name: owner) {
                     make = installed
@@ -220,6 +278,9 @@ public final class SkyDipSpeech {
 
     private func resetUtterance() {
         utterance &+= 1
+        discardCheck()
+        captured = Data()
+        tooLong = false
         deadline?.cancel()
         deadline = nil
         recognition?.cancel()
@@ -238,8 +299,48 @@ public final class SkyDipSpeech {
     // File replay and tests inject the decoder here, bypassing all device access.
     func beginReplay(pushToTalk: Bool, factory: @escaping Factory) {
         stop()
+        checker?.warm()
         self.pushToTalk = pushToTalk
         self.factory = factory
+    }
+
+    private func collect(_ audio: AVAudioPCMBuffer) {
+        guard checker != nil, !tooLong, let samples = audio.int16ChannelData?[0] else { return }
+        let n = Int(audio.frameLength) * 2
+        guard captured.count + n <= SkyDipVoicePack.maxBytes else {
+            captured = Data()
+            tooLong = true
+            discardCheck()
+            return
+        }
+        captured.append(UnsafeRawPointer(samples).assumingMemoryBound(to: UInt8.self), count: n)
+    }
+
+    private func discardCheck() {
+        checkID &+= 1
+        attempted = false
+        pending = false
+        alternate = nil
+        waitingForCheck = nil
+        checkDeadline?.cancel()
+        checkDeadline = nil
+    }
+
+    private func checkSpeech(force: Bool = false) {
+        guard let checker, !attempted, !captured.isEmpty,
+              force || preview.isEmpty || Self.ambiguous(preview) else { return }
+        let id = checkID
+        attempted = true
+        pending = true
+        if !checker.decode(captured, reply: { [weak self] text in
+            guard let self, self.checkID == id, self.pending else { return }
+            self.pending = false
+            self.alternate = text
+            if let final = self.waitingForCheck { self.commit(final) }
+        }) {
+            pending = false
+            attempted = false
+        }
     }
 
     /// The tap and file replay both supply owned, 16 kHz mono Int16 blocks.
@@ -248,6 +349,7 @@ public final class SkyDipSpeech {
         let session = generation
         let count = Int(buffer.frameLength)
         let wasActive = gate.active
+        let previousQuiet = gate.quietFrames
         let level = gate.measure(samples, count: count)
         meterFrames += count
         if meterFrames >= 640 {
@@ -275,14 +377,18 @@ public final class SkyDipSpeech {
             }
             recognition = decoder
             for block in preRoll {
+                collect(block)
                 guard decoder.append(block) else { return fail("Speech input fell behind. Please try again.") }
             }
             preRoll.removeAll(keepingCapacity: true)
             preRollFrames = 0
-        } else if recognition?.append(buffer) != true {
-            return fail("Speech input fell behind. Please try again.")
+        } else {
+            if attempted && gate.quietFrames < previousQuiet + count { discardCheck() }
+            collect(buffer)
+            guard recognition?.append(buffer) == true else { return fail("Speech input fell behind. Please try again.") }
         }
 
+        if checker != nil, gate.quietFrames >= 130 * 16 { checkSpeech() }
         guard !pushToTalk, gate.quietFrames >= Self.shortPause else {
             checkedPause = false
             return
@@ -323,6 +429,7 @@ public final class SkyDipSpeech {
     private func finalize() {
         guard !finalizing, let recognition else { return }
         finalizing = true
+        checkSpeech()
         gate.resetSpeech()
         let id = utterance
         deadline = Task { [weak self] in
@@ -352,18 +459,37 @@ public final class SkyDipSpeech {
             // A recognizer that ended before our endpoint may have missed a correction.
             guard finalizing else { return fail("Speech recognition ended early. Please repeat the command.") }
             let final = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let clearPreview = !preview.isEmpty
-            if pushToTalk { stop() }
-            else { resetUtterance() }
-            if !final.isEmpty {
-                onText?(final, true)
-            } else {
-                let token = generation
-                if clearPreview { onText?("", false) }
-                if generation == token { onEmptyUtterance?() }
+            guard waitingForCheck == nil else { return }
+            if checker != nil, Self.ambiguous(final) {
+                checkSpeech(force: true)
+                if pending {
+                    waitingForCheck = final
+                    let id = checkID
+                    checkDeadline = Task { [weak self] in
+                        do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
+                        guard let self, self.checkID == id else { return }
+                        self.commit(final)
+                    }
+                    return
+                }
             }
+            commit(final)
         case .failed(let message):
             fail(message)
+        }
+    }
+
+    private func commit(_ primary: String) {
+        let final = Self.verified(primary, by: alternate)
+        let clearPreview = !preview.isEmpty
+        if pushToTalk { stop() }
+        else { resetUtterance() }
+        if !final.isEmpty {
+            onText?(final, true)
+        } else {
+            let token = generation
+            if clearPreview { onText?("", false) }
+            if generation == token { onEmptyUtterance?() }
         }
     }
 

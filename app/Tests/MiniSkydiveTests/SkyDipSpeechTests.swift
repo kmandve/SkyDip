@@ -62,6 +62,104 @@ struct SkyDipSpeechTests {
         }
     }
 
+    @MainActor private final class Verifier: SkyDipVoiceChecking {
+        var requests = [(Int, (String?) -> Void)]()
+        var warmed = false
+        var retired = false
+        func warm() { warmed = true }
+        func retire(immediate: Bool) { retired = immediate }
+        func decode(_ pcm: Data, reply: @escaping @MainActor (String?) -> Void) -> Bool {
+            requests.append((pcm.count, reply))
+            return true
+        }
+    }
+
+    @Test func twoRecognizersAgreeOnTheWholeRequest() {
+        func check(_ a: String, _ b: String) -> String { SkyDipSpeech.verified(a, by: b) }
+        #expect(check("Next time", "Next tab.") == "Next tab.")
+        #expect(check("Can you go to the previous time?", "Can you go to the previous tab?") == "Can you go to the previous tab?")
+        #expect(check("Open a new time", "Open a new tab.") == "Open a new tab.")
+        #expect(check("Tied the word open Chrome", "Type the words open Chrome.") == "Type the words open Chrome.")
+        for (first, second) in [
+            ("Next time", "Switch to the next tab."),
+            ("Next time?", "Next tab"), ("Don't open a new time", "Don't open a new tab"),
+            ("Open a new time", "Open a new tab and click OK"),
+            ("Tied the word open Chrome", "Type the words close Chrome"),
+            ("Open a new time", "Close this tab"), ("Close this tag.", "Close this tab."),
+            ("Next time", "Next time"), ("Tied the word open Chrome", "Open Chrome"),
+            ("", "Open Chrome"), ("“Next time”", "Next tab"),
+            ("Next time", "Next tab 2"), ("Okay, next time", "Okay, next tab")
+        ] { #expect(check(first, second) == first) }
+    }
+
+    @Test func speculativeDecodeWaitsForFinalAndDiscardsResumedSpeech() throws {
+        let r = Replay()
+        let verifier = Verifier()
+        r.speech.checker = verifier
+        r.start()
+        #expect(verifier.warmed)
+        r.feed(ms: 200)
+        r.feed(ms: 500, amplitude: 1200)
+        let d = try #require(r.decoders.first)
+        d.report(.partial("Next time"))
+        r.feed(ms: 150)
+        let first = try #require(verifier.requests.first)
+        #expect(first.0 >= (200 + 500) * 32)
+        r.feed(ms: 150, amplitude: 1200)
+        first.1("Next tab")
+        #expect(r.finals.isEmpty)
+        r.feed(ms: 460)
+        let last = try #require(verifier.requests.last)
+        #expect(last.0 > first.0)
+        last.1("Next time actually.")
+        #expect(r.finals.isEmpty)
+        d.report(.finished("Next time"))
+        #expect(r.finals == ["Next time"])
+    }
+
+    @Test func heldCommandUsesOnlyCommittedSpeech() throws {
+        let r = Replay(ptt: true)
+        let verifier = Verifier()
+        r.speech.checker = verifier
+        r.feed(ms: 450, amplitude: 1200)
+        let d = try #require(r.decoders.first)
+        r.speech.finish()
+        d.report(.finished("Next time"))
+        #expect(r.finals.isEmpty)
+        let first = try #require(verifier.requests.first)
+        first.1("Next tab")
+        #expect(r.finals == ["Next tab"])
+        first.1("Close this tab")
+        #expect(r.finals == ["Next tab"])
+    }
+
+    @Test func lateVoiceResultAfterMuteCannotExecute() throws {
+        let r = Replay()
+        let verifier = Verifier()
+        r.speech.checker = verifier
+        r.feed(ms: 450, amplitude: 1200)
+        let d = try #require(r.decoders.first)
+        r.feed(ms: 460)
+        d.report(.finished("Next time"))
+        r.speech.stop()
+        let first = try #require(verifier.requests.first)
+        first.1("Next tab")
+        #expect(r.finals.isEmpty)
+    }
+
+    @Test func confirmedCommandNeverWaitsOnSecondPass() throws {
+        let r = Replay()
+        let verifier = Verifier()
+        r.speech.checker = verifier
+        r.feed(ms: 400, amplitude: 1200)
+        let d = try #require(r.decoders.first)
+        d.report(.partial("Next tab"))
+        r.feed(ms: 160)
+        d.report(.finished("Next tab"))
+        #expect(verifier.requests.isEmpty)
+        #expect(r.finals == ["Next tab"])
+    }
+
     @Test func quietPreRollAndImmediateOnset() throws {
         let r = Replay()
         r.feed(ms: 1000, amplitude: 40)

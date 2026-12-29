@@ -32,12 +32,14 @@ struct SkyDipVoiceMatrix {
             cases += ["Next time", "Previous time", "How do I open Chrome", "Never close the window",
                       "Can we try this next time", "You said click on my profile"]
         }
+        let verifier = try Self.voicePack()
+        defer { verifier?.retire(immediate: true) }
         let voices = ["Samantha", "Daniel", "Karen", "Rishi", "Tessa"]
         for voice in voices {
             for (index, phrase) in cases.enumerated() {
                 if env["SKYDIP_MATRIX_FOCUS"] == "1", ![4, 8, 9, 14, 19, 20, 21, 24].contains(index) { continue }
                 let replay = try await Self.recognize(voice: voice, phrase: phrase, factory: factory,
-                                                      hold: env["SKYDIP_MATRIX_HOLD"] == "1")
+                                                      hold: env["SKYDIP_MATRIX_HOLD"] == "1", verifier: verifier)
                 let text = replay.transcripts.joined(separator: " / ")
                 let exact = Self.normalize(text) == Self.normalize(phrase)
                 let canonical = SkyDipIntent.canonical(text)
@@ -79,9 +81,17 @@ struct SkyDipVoiceMatrix {
             .split { !$0.isLetter && $0 != "'" }.joined(separator: " ")
     }
 
+    static func voicePack() throws -> SkyDipVoicePack? {
+        guard let root = ProcessInfo.processInfo.environment["SKYDIP_MATRIX_VOICE_ROOT"] else { return nil }
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("scripts/skydip_voice.py")
+        return try #require(SkyDipVoicePack(root: URL(fileURLWithPath: root), script: script))
+    }
+
     static func recognize(voice: String, phrase: String, factory: @escaping SkyDipSpeech.Factory,
                           hold: Bool = false, rate: Int = 184,
-                          desk: Desk? = nil) async throws -> (transcripts: [String], ms: Int, lastSample: ContinuousClock.Instant) {
+                          desk: Desk? = nil, verifier: SkyDipVoicePack? = nil) async throws -> (transcripts: [String], ms: Int, lastSample: ContinuousClock.Instant) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aiff")
         defer { try? FileManager.default.removeItem(at: url) }
         let say = Process()
@@ -101,6 +111,7 @@ struct SkyDipVoiceMatrix {
         block.frameLength = block.frameCapacity
         let dst = try #require(block.floatChannelData?[0])
         let speech = desk?.voice ?? SkyDipSpeech()
+        speech.checker = verifier
         let converter = SkyDipSpeechConverter()
         var finals = [String](), errors = [String]()
         var ms = -1

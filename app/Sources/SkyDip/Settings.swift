@@ -12,6 +12,7 @@ struct OptionsView: View {
     @State private var capture = CGPreflightScreenCaptureAccess()
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var engine = "Checking on-device speech…"
+    private let hasVoicePack = SkyDipSpeech.voicePackInstalled
 
     private let sections: [(id: Int, title: String, symbol: String)] = [
         (0, "General", "switch.2"), (2, "Voice", "waveform"), (1, "Reasoning", "brain"),
@@ -187,6 +188,11 @@ struct OptionsView: View {
                     } else { openPrivacy("Microphone") }
                 }
                 LabeledContent("Recognizer", value: engine)
+                if hasVoicePack {
+                    Toggle("Double-check similar sounds with Parakeet", isOn: $desk.useVoicePack)
+                        .disabled(desk.listening)
+                    note("Checks short English requests such as “next tab” on your Mac. Releases memory 15 seconds after muting.")
+                }
                 Toggle("Use the Mac’s language for dictation", isOn: $desk.useSystemDictation)
                     .disabled(desk.listening)
                 note("Speech stays on your Mac. Use English for desktop commands.")
