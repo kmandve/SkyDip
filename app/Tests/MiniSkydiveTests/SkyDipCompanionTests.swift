@@ -142,6 +142,11 @@ struct SkyDipCompanionTests {
             desk.working = true
             desk.review = Review(title: "Share with Sail and DeepSeek?", details: "Compare the departures, ignoring unavailable seats. Return only the earliest arrival.", accept: "Share for this task", note: "Only this task in this window.")
             try await draw("review", bar, width: Companion.width, scheme: scheme)
+            let editor = SkyDipTarget(pid: 42, bundleID: "com.apple.TextEdit",
+                                      windowTitle: "Travel notes", bounds: .zero)
+            let writing = try #require(WritingReview(.draft("Take the express train at 9:15."), in: editor))
+            desk.review = Review(title: writing.title, details: "", accept: writing.verb, writing: writing)
+            try await draw("writing", bar, width: Companion.width, scheme: scheme)
             desk.review = nil
             desk.working = false
             for tab in [0, 1, 2, 5] {

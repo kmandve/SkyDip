@@ -15,6 +15,8 @@ struct Review: Identifiable {
     let accept: String
     var crop: Data? = nil
     var note: String? = nil
+    var writing: WritingReview? = nil
+    var canAccept: Bool { writing?.valid ?? true }
 }
 
 @MainActor
@@ -152,7 +154,7 @@ final class Desk: ObservableObject {
             responseRoute = nil
         }
     }
-    private var approval: CheckedContinuation<Bool, Never>?
+    private var approval: CheckedContinuation<Review?, Never>?
     private var timeline = SkyDipTimeline()
     private var reference: TimeInterval?
     private var previous: SkyDipJob?
@@ -400,14 +402,25 @@ final class Desk: ObservableObject {
     }
 
     func resolve(_ accepted: Bool) {
+        if accepted && review?.canAccept != true { return }
         let pending = approval
+        let result = accepted ? review : nil
         approval = nil
         review = nil
-        pending?.resume(returning: accepted)
+        pending?.resume(returning: result)
     }
 
     func ask(_ item: Review) async -> Bool {
-        guard !paused, !Task.isCancelled, approval == nil else { return false }
+        await reviewed(item) != nil
+    }
+
+    func revise(_ text: String, id: UUID) {
+        guard !paused, approval != nil, review?.id == id, review?.writing != nil else { return }
+        review?.writing?.value = text
+    }
+
+    func reviewed(_ item: Review) async -> Review? {
+        guard !paused, !Task.isCancelled, approval == nil else { return nil }
         includeCrop = false
         showBar()
         return await withCheckedContinuation { continuation in
@@ -654,7 +667,7 @@ final class Desk: ObservableObject {
         }
         try guardCurrent(scope)
         if needsReview, let current = target {
-            try await authorize(prepared, in: current, scope: scope)
+            prepared = try await authorize(prepared, in: current, scope: scope)
         }
         try guardCurrent(scope)
         guard drive, generation == input.generation else { throw CancellationError() }

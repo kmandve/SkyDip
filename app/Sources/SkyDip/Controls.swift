@@ -301,7 +301,9 @@ struct Companion: View {
             Label(review.title, systemImage: review.note == nil ? "hand.raised" : "lock.shield")
                 .font(.headline)
             if let note = review.note { Text(note).font(.callout).fixedSize(horizontal: false, vertical: true) }
-            if review.details.hasPrefix("Review the exact text below.") {
+            if let writing = review.writing {
+                WritingEditor(desk: desk, id: review.id, writing: writing)
+            } else if review.details.hasPrefix("Review the exact text below.") {
                 Text("Includes your request and the text shown in the preview. Your audio stays on this Mac.")
                     .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
                 DisclosureGroup("Preview text", isExpanded: $details) {
@@ -327,6 +329,7 @@ struct Companion: View {
                     else { return }
                     desk.resolve(true)
                 }.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: [.command])
+                    .disabled(!review.canAccept)
             }
         }
     }

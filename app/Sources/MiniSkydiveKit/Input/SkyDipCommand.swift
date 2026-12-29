@@ -174,7 +174,7 @@ public enum SkyDipCommand: Equatable, Sendable {
         (0...9999).contains(a) && (0...9999).contains(b)
     }
 
-    static func validDraft(_ text: String) -> Bool {
+    package static func validDraft(_ text: String) -> Bool {
         !text.isEmpty && text.utf16.count <= 2048 &&
             text.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil
     }

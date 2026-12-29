@@ -60,8 +60,9 @@ extension Desk {
         }
     }
 
+    @discardableResult
     func authorize(_ command: SkyDipCommand, in target: SkyDipTarget, scope: UUID,
-                   suggested: Bool = false) async throws {
+                   suggested: Bool = false) async throws -> SkyDipCommand {
         try guardCurrent(scope)
         let detail: String
         var alwaysReview = false
@@ -109,12 +110,17 @@ extension Desk {
         case .scroll(let n) where suggested: detail = n > 0 ? "Scroll down" : "Scroll up"
         case .nextTab where suggested: detail = "Next tab"
         case .previousTab where suggested: detail = "Previous tab"
-        default: return
+        default: return command
         }
-        if direct && !alwaysReview { return }
-        guard await ask(Review(title: "Review this step", details: "\(target.bundleID)\n\(target.windowTitle)\n\n\(detail)",
-                               accept: "Apply once")) else { throw CancellationError() }
+        if direct && !alwaysReview { return command }
+        let writing = WritingReview(command, in: target)
+        let request = Review(title: writing?.title ?? "Review this step",
+                             details: "\(target.bundleID)\n\(target.windowTitle)\n\n\(detail)",
+                             accept: writing?.verb ?? "Apply once", writing: writing)
+        guard let accepted = await reviewed(request), accepted.id == request.id else { throw CancellationError() }
         try guardCurrent(scope)
+        if let edit = accepted.writing { return try command.edited(to: edit.value) }
+        return command
     }
 
     func ocrHit(_ label: String, _ frame: Captured) throws -> CGPoint? {
@@ -689,7 +695,7 @@ extension Desk {
                 }
 
                 let target = page.view.target
-                try await authorize(next, in: target, scope: scope, suggested: model)
+                next = try await authorize(next, in: target, scope: scope, suggested: model)
                 try guardCurrent(scope)
                 guard generation == input.generation, drive, uptime < deadline else { throw CancellationError() }
                 // The native input gate revalidates role, point and target again at dispatch.
