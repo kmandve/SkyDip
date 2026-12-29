@@ -191,6 +191,33 @@ struct SkyDipWhisperTests {
                     }
                 default: review += 1
                 }
+                if personal, env["SKYDIP_SCORE_INTENT"] == "1", let heard {
+                    // Keep all text in this process. The decision has already been
+                    // made. Only numeric error and route codes leave the test.
+                    let codes = [heard.apple, heard.second ?? ""].map { value -> [Int] in
+                        let normalized = SkyDipIntent.canonical(value)
+                        let tokens = Self.words(normalized)
+                        let kind: Int
+                        switch VoiceReadback(value).kind {
+                        case .command: kind = 1
+                        case .dictation: kind = 2
+                        case .plan: kind = 3
+                        case .clarify: kind = 4
+                        case .answer: kind = 5
+                        case .refusal: kind = 6
+                        case .protectedAction: kind = 7
+                        case .reasoning: kind = 8
+                        case .stop: kind = 9
+                        }
+                        return [kind, normalized.contains("?") ? 1 : 0, tokens.first == reference.first ? 1 : 0,
+                                tokens.last == reference.last ? 1 : 0, SkyDipIntent.startsAction(normalized) ? 1 : 0,
+                                Self.matchingAction(clip.reference, value) ? 1 : 0]
+                    }
+                    let pick: Int
+                    if case .route(let text) = decision { pick = text == heard.apple ? 1 : 2 }
+                    else { pick = 0 }
+                    print("scoreIntent id=\(clip.id) errors=\(missed) route=\(codes[0]) other=\(codes[1]) pick=\(pick)")
+                }
                 if compareThree, let heard {
                     let variants = [heard.apple, heard.second ?? "", thirdText ?? ""]
                     let distance = variants.map { Self.distance(reference, Self.words($0)) }
