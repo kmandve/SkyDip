@@ -48,6 +48,11 @@ public final class SkyDipSpeech {
     private var locale = Locale(identifier: "en-US")
     public var preferredName = ""
     public var useVoicePack = true
+    /// Opt-in and push-to-talk only. Ambient and hands-free thresholds
+    /// stay unchanged so a quiet room does not become a wake signal.
+    public var boostQuietSpeech = false
+    private var softInput = SkyDipSoftInput()
+    public var onVoicedSample: ((TimeInterval) -> Void)?
     public static var voicePackInstalled: Bool {
         SkyDipVoicePack(root: SkyDipVoicePack.root, script: SkyDipVoicePack.bundled) != nil
     }
@@ -233,6 +238,7 @@ public final class SkyDipSpeech {
         releasing = false
         resetUtterance()
         gate = SkyDipSpeechGate()
+        softInput = SkyDipSoftInput()
         preRoll.removeAll()
         preRollFrames = 0
         meterFrames = 0
@@ -420,9 +426,13 @@ public final class SkyDipSpeech {
         guard let factory, let samples = buffer.int16ChannelData?[0] else { return }
         let session = generation
         let count = Int(buffer.frameLength)
+        if boostQuietSpeech && pushToTalk { softInput.process(samples, count: count) }
         let wasActive = gate.active
         let previousQuiet = gate.quietFrames
         let level = gate.measure(samples, count: count)
+        if gate.active, gate.quietFrames < count {
+            onVoicedSample?(blockEnd - Double(gate.quietFrames) / 16_000)
+        }
         meterFrames += count
         if meterFrames >= 640 {
             meterFrames = 0
@@ -646,7 +656,7 @@ private struct SpeechFailure: LocalizedError {
 
 // Measure 10 ms windows independently of tap size. A brief attack rejects
 // isolated clicks. Hysteresis keeps quiet consonants in the current utterance.
-private struct SkyDipSpeechGate {
+struct SkyDipSpeechGate {
     private var noise: Float = 0.001
     private var attack = 0
     private(set) var active = false
@@ -680,6 +690,22 @@ private struct SkyDipSpeechGate {
             }
         }
         return min(1, peak * 8)
+    }
+}
+
+/// The converter owns this mono buffer. Use one slowly recovering gain
+/// envelope, with a peak ceiling measured before amplification. This adds
+/// no lookahead frames and preserves loud blocks and their transients.
+struct SkyDipSoftInput {
+    private var gain: Float = 10
+    mutating func process(_ samples: UnsafeMutablePointer<Int16>, count: Int) {
+        guard count > 0 else { return }
+        var peak = 0
+        for i in 0..<count { peak = max(peak, abs(Int(samples[i]))) }
+        let wanted = min(10, max(1, 5_400 / Float(max(1, peak))))
+        gain = min(wanted, gain + (wanted - gain) * min(1, Float(count) / 3_200))
+        guard peak > 0, gain > 1 else { return }
+        for i in 0..<count { samples[i] = Int16(Float(samples[i]) * gain) }
     }
 }
 

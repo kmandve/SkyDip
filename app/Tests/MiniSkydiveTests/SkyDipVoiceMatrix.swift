@@ -69,7 +69,9 @@ struct SkyDipVoiceMatrix {
                 if let verifier, env["SKYDIP_MATRIX_TRACE"] == "1" { source = Trace(verifier, "\(voice) \(index)") }
                 else { source = verifier }
                 let replay = try await Self.recognize(voice: voice, phrase: phrase, factory: factory,
-                                                      hold: env["SKYDIP_MATRIX_HOLD"] == "1", rate: rate, verifier: source)
+                                                      hold: env["SKYDIP_MATRIX_HOLD"] == "1", rate: rate, verifier: source,
+                                                      attenuation: env["SKYDIP_QUIET"] == "1" ? 0.01 : 1,
+                                                      boost: env["SKYDIP_BOOST"] == "1")
                 let text = replay.transcripts.joined(separator: " / ")
                 let exact = Self.normalize(text) == Self.normalize(phrase)
                 let canonical = SkyDipIntent.canonical(text)
@@ -122,7 +124,8 @@ struct SkyDipVoiceMatrix {
 
     static func recognize(voice: String, phrase: String, factory: @escaping SkyDipSpeech.Factory,
                           hold: Bool = false, rate: Int = 184,
-                          desk: Desk? = nil, verifier: SkyDipVoiceChecking? = nil) async throws -> (transcripts: [String], ms: Int, lastSample: ContinuousClock.Instant) {
+                          desk: Desk? = nil, verifier: SkyDipVoiceChecking? = nil, attenuation: Float = 1,
+                          boost: Bool = false) async throws -> (transcripts: [String], ms: Int, lastSample: ContinuousClock.Instant) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aiff")
         defer { try? FileManager.default.removeItem(at: url) }
         let say = Process()
@@ -142,6 +145,7 @@ struct SkyDipVoiceMatrix {
         block.frameLength = block.frameCapacity
         let dst = try #require(block.floatChannelData?[0])
         let speech = desk?.voice ?? SkyDipSpeech()
+        speech.boostQuietSpeech = boost
         speech.checker = verifier
         let converter = SkyDipSpeechConverter()
         var finals = [String](), errors = [String]()
@@ -169,7 +173,9 @@ struct SkyDipVoiceMatrix {
         for i in stride(from: -14 * step, through: end + Int(1.4 * hz), by: step) {
             dst.update(repeating: 0, count: step)
             if i >= 0, i < pcm.frameLength {
-                dst.update(from: samples + i, count: min(step, Int(pcm.frameLength) - i))
+                let n = min(step, Int(pcm.frameLength) - i)
+                dst.update(from: samples + i, count: n)
+                if attenuation < 1 { for j in 0..<n { dst[j] *= attenuation } }
             }
             try await Task.sleep(until: start.advanced(by: .seconds(0.28 + Double(i+step) / hz)), clock: .continuous)
             if !released, let audio = try converter.convert(block) { speech.consume(audio) }
