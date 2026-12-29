@@ -94,7 +94,7 @@ extension Desk {
         }
         try guardCurrent(scope)
         if let target, await input.target() != target { throw SkyDipBlock.changed }
-        let raw = try await SkyVision.local(prompt: prompt, frame: frame, actions: actions)
+        let raw = try await SkyVision.local(prompt: prompt, frame: frame, actions: actions ?? [.answer, .clarify])
         try guardCurrent(scope)
         if !SkyVision.supportsVision, let choice = try? SkyDipChoice.decode(raw), choice.action == .point {
             throw SkyDipBlock.unauthorized

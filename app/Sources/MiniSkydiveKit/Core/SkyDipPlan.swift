@@ -100,7 +100,7 @@ public struct SkyDipCandidate: Equatable, Sendable {
     }
     public var point: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
     public var key: String { Self.normalized(label) }
-    static func normalized(_ label: String) -> String {
+    public static func normalized(_ label: String) -> String {
         label.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
                       locale: Locale(identifier: "en_US_POSIX"))
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")

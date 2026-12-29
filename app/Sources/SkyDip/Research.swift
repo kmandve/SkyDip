@@ -83,7 +83,7 @@ extension Desk {
             let processLocal = route == .local
             let comparison = processLocal && goal.lowercased().hasPrefix("compare ")
             let prompt = try Self.sourcePrompt(goal, sources: tabs, comparison: comparison)
-            async let analysis: String? = processLocal ? try await SkyVision.local(prompt: prompt, frame: nil) : nil
+            async let analysis: String? = processLocal ? try await SkyVision.local(prompt: prompt, frame: nil, comparison: comparison) : nil
             for countBack in stride(from: count - 1, through: 1, by: -1) {
                 let page = try await currentPage(pid, scope: scope)
                 guard page == visited[countBack] else { throw SkyDipBlock.changed }
@@ -141,7 +141,7 @@ extension Desk {
         let comparison = route == .local && goal.lowercased().hasPrefix("compare ")
         let prompt = try Self.sourcePrompt(goal, sources: sources, comparison: comparison)
         let value: String
-        if route == .local { value = try await SkyVision.local(prompt: prompt, frame: nil) }
+        if route == .local { value = try await SkyVision.local(prompt: prompt, frame: nil, comparison: comparison) }
         else { value = try await reasonWithModel(prompt, goal: goal, target: nil, scope: scope, frame: nil) }
         try guardCurrent(scope)
         try showReadOnly(value, comparison: comparison)

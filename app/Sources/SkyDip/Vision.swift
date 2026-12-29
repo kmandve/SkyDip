@@ -202,6 +202,15 @@ enum SkyVision {
 
     #if compiler(>=6.2) && canImport(FoundationModels)
     @available(macOS 26.0, *)
+    private static func comparisonSchema() throws -> GenerationSchema {
+        typealias Schema = DynamicGenerationSchema
+        let text = Schema(type: String.self)
+        return try GenerationSchema(root: Schema(name: "Comparison", properties: [
+            .init(name: "facts", schema: text), .init(name: "answer", schema: text)
+        ]), dependencies: [])
+    }
+
+    @available(macOS 26.0, *)
     private static func decisionSchema(_ actions: Set<SkyDipChoice.Action>) throws -> GenerationSchema {
         typealias Schema = DynamicGenerationSchema
         var alternatives = [Schema]()
@@ -215,7 +224,7 @@ enum SkyVision {
         let text = Schema.Property(name: "text", schema: Schema(type: String.self))
         add("EnterText", [.fill], [id, text])
         add("PressControl", [.choose], [id])
-        add("Respond", [.answer, .clarify, .wait], [text])
+        add("Respond", [.answer, .clarify, .wait, .draft], [text])
         add("Navigate", [.down, .up, .next, .previous], [])
         add("VisualTarget", [.point], [.init(name: "x", schema: Schema(type: Int.self)),
                                       .init(name: "y", schema: Schema(type: Int.self)), text])
@@ -223,16 +232,18 @@ enum SkyVision {
     }
     #endif
 
-    static func local(prompt: String, frame: Captured?, actions: Set<SkyDipChoice.Action>? = nil) async throws -> String {
+    static func local(prompt: String, frame: Captured?, actions: Set<SkyDipChoice.Action>? = nil,
+                      comparison: Bool = false) async throws -> String {
         #if compiler(>=6.2) && canImport(FoundationModels)
         if #available(macOS 26.0, *), SystemLanguageModel.default.availability == .available {
             try Task.checkCancellation()
             let session = await PreparedModel.take()
+            let schema = try comparison ? comparisonSchema() : actions.map(decisionSchema)
             #if compiler(>=6.4)
             let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 384)
             if #available(macOS 27.0, *), let frame, SystemLanguageModel.default.capabilities.contains(.vision) {
-                if let actions {
-                    return try await session.respond(schema: decisionSchema(actions), options: options) {
+                if let schema {
+                    return try await session.respond(schema: schema, options: options) {
                         prompt
                         Attachment(frame.image)
                     }.content.jsonString
@@ -246,8 +257,8 @@ enum SkyVision {
             #else
             let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: 384)
             #endif
-            if let actions {
-                return try await session.respond(to: prompt, schema: decisionSchema(actions), options: options).content.jsonString
+            if let schema {
+                return try await session.respond(to: prompt, schema: schema, options: options).content.jsonString
             }
             return try await session.respond(to: prompt, options: options).content
         }

@@ -207,15 +207,19 @@ extension Desk {
         // long rows can occur anywhere in the candidate list.
         var controls = [String](), offered = [Int]()
         var available = 4300
+        let relationships = GoalEvidence.relations(page.lines)
         for id in proposals.keys.sorted() {
             let c = items[id - 1]
-            let row = "\(id) \(proposals[id] == .fill ? "fill" : "choose") \(c.role) \(String(c.label.prefix(68)))"
+            var row = "\(id) \(proposals[id] == .fill ? "fill" : "choose") \(c.role) \(String(c.label.prefix(68)))"
+            if let labels = relationships[c.key] {
+                row += " [listed as " + labels.prefix(2).joined(separator: ", ") + "]"
+            }
             guard !SkyVision.containsURL(row), row.utf8.count + 4 <= available else { continue }
             controls.append(row)
             offered.append(id)
             available -= row.utf8.count + 4
         }
-        let lines = route == .local && GoalEvidence.comparison(goal) ? GoalEvidence.sums(page.lines) : page.lines
+        let lines = GoalEvidence.annotated(page.lines, for: job.adjustments.last ?? goal)
         var packet: JSONObject = [
             "goal": goal, "corrections": job.adjustments, "verified": Array(job.history.suffix(10)),
             "controls": controls, "visible": condensed(GoalEvidence.prioritized(lines, for: goal, bytes: 2300), bytes: 2300)
@@ -244,7 +248,7 @@ extension Desk {
                 {"facts":"option values and eligibility","answer":"result"}
                 \(String(decoding: data, as: UTF8.self))
                 """
-                let result = try await SkyVision.local(prompt: query, frame: page.image)
+                let result = try await SkyVision.local(prompt: query, frame: page.image, comparison: true)
                 try guardCurrent(scope)
                 let answer = try SkyDipSources.comparisonAnswer(result)
                 let value = try JSONSerialization.data(withJSONObject: ["action": "answer", "text": answer])
