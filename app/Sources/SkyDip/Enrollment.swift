@@ -27,7 +27,7 @@ enum CloudEnrollment {
 
     /// Never accept a key in argv, a URL, or the process environment. The
     /// input pipe must close before the Python child is launched.
-    @MainActor static func enrollSail() async throws {
+    @MainActor static func readSail() async throws -> CloudAccess {
         guard isatty(STDIN_FILENO) == 0 else { throw SkyError("Provide the Sail key through a private pipe.") }
         var input = Data()
         defer { input.resetBytes(in: 0..<input.count) }
@@ -38,9 +38,13 @@ enum CloudEnrollment {
         guard let raw = String(data: input, encoding: .utf8) else { throw SkyDipBlock.invalid }
         let service = Service()
         defer { service.stop() }
-        let access = try await CloudAccess.check(.sail, raw) { method, packet in
+        return try await CloudAccess.check(.sail, raw) { method, packet in
             try await service.call(method, packet)
         }
+    }
+
+    @MainActor static func enrollSail() async throws {
+        let access = try await readSail()
         if let existing = Credentials.get(Route.sail.id, CloudAccess.account), existing != access.key {
             throw SkyError("A different Sail key is already saved. Use Settings to change it.")
         }

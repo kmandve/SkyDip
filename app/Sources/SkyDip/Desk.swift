@@ -19,8 +19,9 @@ struct Review: Identifiable {
 @MainActor
 final class Desk: ObservableObject {
     let input: SkyDipInput
-    init(input: SkyDipInput = SkyDipInput()) {
+    init(input: SkyDipInput = SkyDipInput(), service: Service? = nil) {
         self.input = input
+        self.service = service ?? Service()
         Task.detached(priority: .utility) { SkyDipApplications.warm() }
     }
     @Published var displayName = UserDefaults.standard.string(forKey: "DisplayName") ?? NSFullUserName() {
@@ -47,7 +48,7 @@ final class Desk: ObservableObject {
     var progressExpiry: Task<Void, Never>?
     var testSurface: ((SkyDipTarget) async throws -> SkyDipView)?
     var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
-    let service = Service()
+    let service: Service
     let voice = SkyDipSpeech()
     let output = SpeechOutputEngine()
     let signposts = OSSignposter(subsystem: "io.github.kmandve.SkyDip", category: "interaction")

@@ -18,14 +18,23 @@ enum SkyDipApp {
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        if CommandLine.arguments.contains("--connect-sail") {
+        if CommandLine.arguments.contains("--connect-sail") || CommandLine.arguments.contains("--evaluate-sail") {
+            app.setActivationPolicy(.prohibited)
             guard CommandLine.arguments.count == 3,
                   CommandLine.arguments.contains("--starter-only") else {
                 fputs("Use --connect-sail --starter-only with free Starter credit and billing disabled.\n", stderr)
                 exit(2)
             }
             Task { @MainActor in
-                do { try await CloudEnrollment.enrollSail(); exit(0) }
+                do {
+                    if CommandLine.arguments.contains("--evaluate-sail") {
+                        let access = try await CloudEnrollment.readSail()
+                        let evaluation = SyntheticEvaluation()
+                        try await evaluation.run(fresh: false, access: access)
+                        try await evaluation.run(fresh: true, access: access)
+                    } else { try await CloudEnrollment.enrollSail() }
+                    exit(0)
+                }
                 catch let error as SkyError {
                     fputs("Sail setup failed. \(error.message)\n", stderr)
                     exit(1)
