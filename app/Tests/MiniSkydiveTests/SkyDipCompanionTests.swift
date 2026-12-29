@@ -96,6 +96,8 @@ struct SkyDipCompanionTests {
         let old = UserDefaults.standard.object(forKey: "DisplayName")
         defer { UserDefaults.standard.set(old, forKey: "DisplayName"); desk.privacyPause() }
         desk.displayName = "Keiran Bell"
+        desk.holdShortcut = .standard
+        desk.holdShortcutAvailable = true
         desk.drive = true
         desk.direct = true
         func draw<V: View>(_ name: String, _ root: V, width: CGFloat, scheme: ColorScheme) async throws {
@@ -147,8 +149,26 @@ struct SkyDipCompanionTests {
             let writing = try #require(WritingReview(.draft("Take the express train at 9:15."), in: editor))
             desk.review = Review(title: writing.title, details: "", accept: writing.verb, writing: writing)
             try await draw("writing", bar, width: Companion.width, scheme: scheme)
+            desk.review = Review(title: "Allow “Delete sample” once?", details: "Practice · Travel notes\n\nThis can remove data. Check the selection first.", accept: "Confirm once", note: "Click to confirm. Voice cannot approve this.", impact: .destructive)
+            try await draw("protect", bar, width: Companion.width, scheme: scheme)
             desk.review = nil
             desk.working = false
+            let entries = [("Notes", "Weekend itinerary"), ("Safari", "Train times"),
+                           ("Preview", "Map.pdf"), ("Safari", "Museum opening hours")].enumerated().map { i, row in
+                SkyDipWindow(target: .init(pid: -Int32(i + 1), bundleID: "org.example.app", windowTitle: row.1,
+                                           bounds: .zero), app: row.0, minimized: i == 2)
+            }
+            desk.windowOffer = WindowOffer(entries: entries, origin: entries[0].target, pid: -1, expires: .infinity)
+            try await draw("windows", bar, width: Companion.width, scheme: scheme)
+            desk.windowOffer = nil
+            desk.listening = true
+            desk.caption = "Compare the train times in both windows"
+            desk.answer = ""
+            desk.status = "Listening"
+            desk.level = 0.42
+            try await draw("voice", bar, width: Companion.width, scheme: scheme)
+            desk.listening = false
+            desk.level = 0
             for tab in [0, 1, 2, 5] {
                 try await draw("settings-\(tab)", OptionsView(desk: desk, tab: tab), width: OptionsView.width, scheme: scheme)
             }

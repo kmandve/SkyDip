@@ -71,9 +71,7 @@ struct OptionsView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
-                if let image = NSApplication.shared.applicationIconImage {
-                    Image(nsImage: image).resizable().frame(width: 38, height: 38)
-                }
+                SkyDipMark().frame(width: 36, height: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("SkyDip").font(.system(size: 16, weight: .semibold))
                     Text(desk.paused ? "Paused" : (desk.route == .local || !desk.consent ? "On this Mac" : "DeepSeek · " + desk.route.rawValue))
@@ -131,7 +129,7 @@ struct OptionsView: View {
                     }
                 Toggle("Direct control", isOn: $desk.direct).disabled(!desk.drive)
                     .onChange(of: desk.direct) { _ in desk.stop("Control mode changed."); desk.rememberPreferences() }
-                note("Direct control skips review for ordinary clicks, tab and window closes, and empty fields. Press Esc to stop.")
+                note("Skip review for ordinary clicks, tab and window closes, and empty fields. Sensitive actions still need a click. Esc stops the task.")
             } header: { Text("Desktop control") }
             Section {
                 TextField("My profile name", text: $desk.displayName, prompt: Text("Name on the profile"))

@@ -42,8 +42,10 @@ struct WindowPicker: View {
                                     .monospacedDigit().foregroundStyle(MSDesign.indigoHi)
                                     .frame(width: 26, height: 24)
                                     .background(MSDesign.indigo.opacity(0.11), in: RoundedRectangle(cornerRadius: 6))
-                                if let icon = NSRunningApplication(processIdentifier: row.target.pid)?.icon {
+                                if row.target.pid > 0, let icon = NSRunningApplication(processIdentifier: row.target.pid)?.icon {
                                     Image(nsImage: icon).resizable().frame(width: 23, height: 23)
+                                } else {
+                                    Image(systemName: "macwindow").foregroundStyle(.secondary).frame(width: 23, height: 23)
                                 }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(verbatim: row.target.windowTitle.isEmpty ? row.app : row.target.windowTitle)

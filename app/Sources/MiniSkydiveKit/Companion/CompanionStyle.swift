@@ -36,11 +36,11 @@ package struct CompanionVoicePill: View {
     }
 
     package var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
             ZStack {
                 Circle()
-                    .fill(active ? color.opacity(0.18) : Color.primary.opacity(0.08))
-                    .frame(width: 30, height: 30)
+                    .fill(active ? color.opacity(0.17) : Color.clear)
+                    .frame(width: 24, height: 24)
                 if active {
                     BarWaveform(speaking: speaking, level: level, color: color)
                 } else {
@@ -50,23 +50,24 @@ package struct CompanionVoicePill: View {
                 }
             }
             Text(label)
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundStyle(active ? color : .secondary)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(active ? color : Color.primary.opacity(0.78))
                 .lineLimit(1)
                 .frame(maxWidth: 116, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.trailing, 4)
         }
-        .padding(.leading, 3)
+        .padding(.leading, 5)
         .padding(.trailing, 6)
-        .frame(height: 36)
-        .background(Capsule().fill(active ? color.opacity(0.15) : Color.primary.opacity(0.08)))
-        .overlay(Capsule().strokeBorder(active ? color.opacity(0.72) : Color.primary.opacity(0.30), lineWidth: 1.2))
+        .frame(height: 32)
+        .background(Capsule().fill(active ? color.opacity(0.13) : Color.primary.opacity(0.055)))
+        .overlay(Capsule().strokeBorder(active ? color.opacity(0.5) : Color.primary.opacity(0.13), lineWidth: 0.75))
         .clipShape(Capsule())
     }
 }
 
 package struct CompanionTool: View {
+    @State private var over = false
     let icon: String
     let active: Bool
     let help: String
@@ -83,11 +84,13 @@ package struct CompanionTool: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(active ? MSDesign.indigo : .secondary)
+                .foregroundStyle(active ? MSDesign.indigoHi : (over ? Color.primary : Color.secondary))
                 .frame(width: 28, height: 28)
-                .background(Circle().fill(active ? MSDesign.indigo.opacity(0.14) : Color.clear))
+                .background(Circle().fill(active ? MSDesign.indigo.opacity(0.14) : Color.primary.opacity(over ? 0.08 : 0)))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .onHover { over = $0 }
         .help(help)
         .accessibilityLabel(help)
     }
@@ -105,20 +108,20 @@ private struct CompanionCapsule: ViewModifier {
         .background(
             Capsule()
                 .fill(reduceTransparency ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.regularMaterial))
-                .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
+                .shadow(color: Color.black.opacity(0.18), radius: 7, y: 3)
         )
         .overlay(
             Capsule()
-                .stroke(
+                .strokeBorder(
                     LinearGradient(
                         colors: [
-                            (highlighted ? MSDesign.sky : MSDesign.indigo).opacity(highlighted ? 0.95 : 0.72),
-                            (highlighted ? MSDesign.indigo : MSDesign.sky).opacity(highlighted ? 0.90 : 0.60),
+                            highlighted ? MSDesign.indigoHi : Color.primary.opacity(0.23),
+                            highlighted ? MSDesign.sky : Color.primary.opacity(0.12),
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: highlighted ? 1.8 : 1.5
+                    lineWidth: highlighted ? 1.3 : 0.8
                 )
         )
     }
@@ -138,7 +141,7 @@ private struct BarWaveform: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.08, paused: reduceMotion)) { ctx in
+        TimelineView(.animation(minimumInterval: 0.08, paused: reduceMotion || !speaking)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2.2) {
                 ForEach(0..<4, id: \.self) { i in

@@ -91,7 +91,7 @@ struct Companion: View {
                 else { desk.listen() }
             } label: {
                 CompanionVoicePill(active: desk.listening, speaking: desk.level > 0.06,
-                    label: phase.label.uppercased(), level: Double(desk.level), color: phase.color)
+                    label: phase.label, level: Double(desk.level), color: phase.color)
             }.buttonStyle(.plain)
                 .help(desk.paused ? "Resume SkyDip" : "Toggle continuous voice (⌃⌥⌘V)")
                 .accessibilityLabel(desk.listening ? "Mute microphone" : (desk.paused ? "Resume" : "Start listening"))
@@ -139,6 +139,12 @@ struct Companion: View {
                         if !desk.aloud { desk.output.stop() }
                         desk.rememberPreferences()
                     }
+                    if desk.drive && !desk.working && desk.review == nil {
+                        CompanionTool("macwindow.on.rectangle", active: desk.windowOffer != nil, help: "Switch windows") {
+                            if desk.windowOffer != nil { desk.clearWindows(); desk.caption = ""; desk.status = Desk.welcome }
+                            else { typing = false; desk.run("Show windows") }
+                        }.disabled(hasText)
+                    }
                     CompanionTool("list.bullet.rectangle", active: activity, help: "Current task") { activity.toggle() }
                 }
                 CompanionTool("gearshape", help: "Settings (⌘,)", action: desk.showSettings)
@@ -163,9 +169,9 @@ struct Companion: View {
     private var holdButton: some View {
         Text(held ? "Release" : "Hold to talk")
             .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(held ? MSDesign.indigo : Color.primary)
+            .foregroundStyle(held ? Color.white : MSDesign.adaptive(0x2441C7, 0xB0BCFF))
             .padding(.horizontal, 10).frame(height: 30)
-            .background(held ? MSDesign.indigo.opacity(0.18) : Color.primary.opacity(0.07), in: Capsule())
+            .background(held ? MSDesign.indigo : MSDesign.indigo.opacity(0.12), in: Capsule())
             .contentShape(Capsule()).fixedSize()
             .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
                 if !held { held = true; typing = false; desk.listen(hold: true) }
