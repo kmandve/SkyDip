@@ -144,6 +144,11 @@ struct SkyDipAXTabTests {
         let median = (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
         let p95 = sorted[Int(ceil(Double(sorted.count) * 0.95)) - 1]
         print("pid_targeted_control_tab_to_ax_verified n=\(sorted.count) warmups=3 median_ms=\(median) p95_ms=\(p95) samples_ms=\(times)")
+        for choice in [SkyDipTabChoice.position(1), .title("two"), .last] {
+            try #require(Self.ready() && focused() && permit.active)
+            let selected = SkyDipDesktop.perform(.selectTab(choice), target, permit)
+            try #require(selected.verified, "Could not select \(choice) in native tab fixture: \(selected.message)")
+        }
     }
 }
 #endif

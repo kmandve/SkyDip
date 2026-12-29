@@ -87,6 +87,9 @@ public final class SkyDipInput: @unchecked Sendable {
         fixtureApps = []
         observe = { _ in SkyDipDesktop.target(matching: scopedPID) }
         perform = { command, target, permit in
+            if case .openApp(let bundle) = command, target == nil {
+                return SkyDipDesktop.activate(bundle, permit, existingPID: scopedPID)
+            }
             guard let target, target.pid == scopedPID else { return .stale }
             switch command {
             case .openApp, .calculate, .quitApp: return .unavailable
@@ -214,6 +217,8 @@ public final class SkyDipInput: @unchecked Sendable {
             else { return .unavailable }
         case .scroll(let count):
             guard count != 0, (-5...5).contains(count) else { return .unavailable }
+        case .selectTab(let choice):
+            guard choice.valid else { return .unavailable }
         case .nextTab, .previousTab, .newTab, .closeTab: break
         }
         let action: SkyDipCommand
@@ -253,7 +258,7 @@ public final class SkyDipInput: @unchecked Sendable {
         case .selectProfile: return bundle == "com.google.Chrome"
         case .closeWindow(let id): return (id == nil || id == bundle) && SkyDipControls.allows(bundle)
         case .quitApp(let id): return id == bundle && bundle != "com.apple.finder" && SkyDipControls.allows(bundle)
-        case .nextTab, .previousTab: return browser || bundle == "com.apple.finder"
+        case .nextTab, .previousTab, .selectTab: return browser || bundle == "com.apple.finder"
         case .press, .fill, .replace, .tap, .gesture: return SkyDipControls.allows(bundle)
         case .draft:
             // Only apps with a plain, local document editor. In particular,

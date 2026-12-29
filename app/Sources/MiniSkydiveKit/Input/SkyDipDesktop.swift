@@ -132,6 +132,8 @@ enum SkyDipDesktop {
         switch command {
         case .nextTab, .previousTab, .newTab:
             return tab(command, expected, window, permit)
+        case .selectTab(let choice):
+            return selectTab(choice, expected, window, permit)
         case .closeWindow, .closeTab, .quitApp:
             return close(command, expected, window, permit)
         case .selectProfile(let profile, let owner):
@@ -190,13 +192,17 @@ enum SkyDipDesktop {
         }
     }
 
-    private static func activate(_ bundle: String, _ permit: SkyDipPermit) -> SkyDipResult {
+    static func activate(_ bundle: String, _ permit: SkyDipPermit, existingPID: pid_t? = nil) -> SkyDipResult {
         guard SkyDipApplications.allowed(bundle),
               let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle),
               Bundle(url: url)?.bundleIdentifier == bundle else {
             return SkyDipResult(.denied, "That app isn't installed.")
         }
-        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundle ||
+        if let existingPID {
+            // A PID-scoped caller may verify its own foreground process but
+            // can never ask Launch Services to open a second, personal copy.
+            guard target(matching: existingPID)?.bundleID == bundle else { return .stale }
+        } else if NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundle ||
             (AXIsProcessTrusted() && target() == nil) {
             let options = NSWorkspace.OpenConfiguration()
             options.activates = true
@@ -207,6 +213,7 @@ enum SkyDipDesktop {
         let name = url.deletingPathExtension().lastPathComponent
         return verify(permit, seconds: 4, message: "\(name) is in front.") {
             guard let app = NSWorkspace.shared.frontmostApplication,
+                  existingPID == nil || app.processIdentifier == existingPID,
                   app.bundleIdentifier == bundle, !app.isHidden, app.isFinishedLaunching else { return false }
             guard AXIsProcessTrusted() else { return true }
             let application = AXUIElementCreateApplication(app.processIdentifier)
@@ -327,6 +334,57 @@ enum SkyDipDesktop {
             return before != nil
         }
         return before
+    }
+
+    private static func selectTab(_ choice: SkyDipTabChoice, _ expected: SkyDipTarget,
+                                  _ window: AXUIElement, _ permit: SkyDipPermit) -> SkyDipResult {
+        guard let before = tabStrip(window) else {
+            return .init(.denied, "I can’t see the tab bar in this window. Try “next tab”.")
+        }
+        func label(_ tab: AXUIElement) -> String {
+            let info = AX.attributes(tab, ["AXTitle", "AXDescription"])
+            for key in ["AXTitle", "AXDescription"] {
+                if let title = info[key] as? String, !title.isEmpty { return title }
+            }
+            return ""
+        }
+        var names = [String](repeating: "", count: before.tabs.count)
+        if case .title = choice {
+            let until = ProcessInfo.processInfo.systemUptime + 0.22
+            for index in before.tabs.indices {
+                guard permit.active else { return .stopped }
+                guard ProcessInfo.processInfo.systemUptime < until else {
+                    return .init(.denied, "I couldn’t check every title. Try a tab number.")
+                }
+                names[index] = label(before.tabs[index])
+            }
+        }
+        let index: Int
+        do { index = try choice.resolve(names) }
+        catch SkyDipBlock.ambiguous {
+            return .init(.denied, "I can’t identify a single tab by that name. Say its number instead.")
+        } catch {
+            return .init(.denied, "No matching tab here. There are \(before.tabs.count) tabs in this window.")
+        }
+        let selected = before.tabs[index]
+        guard AX.inWindow(selected, expected),
+              let role = AX.value(selected, "AXRole") as? String, ["AXRadioButton", "AXTab"].contains(role),
+              names[index].isEmpty || label(selected) == names[index],
+              let current = tabs(before.group), current.tabs.count == before.tabs.count,
+              current.selected == before.selected, CFEqual(current.tabs[index], selected),
+              target(matching: expected.pid) == expected else { return .stale }
+        if index == current.selected { return .init(.verified, "Already on tab \(index + 1).") }
+        var status = AXError.failure
+        guard permit.issue({ status = AXUIElementPerformAction(selected, kAXPressAction as CFString) }) else {
+            return .stopped
+        }
+        // A timed-out AX press can still have reached the browser. Inspect
+        // selection and never send a speculative shortcut after that press.
+        guard status == .success || status == .cannotComplete else { return .unavailable }
+        return verify(permit, message: "Switched to tab \(index + 1).") {
+            guard stillFocused(expected), let after = tabs(before.group) else { return false }
+            return CFEqual(after.tabs[after.selected], selected)
+        }
     }
 
     private static func tab(_ command: SkyDipCommand, _ expected: SkyDipTarget,

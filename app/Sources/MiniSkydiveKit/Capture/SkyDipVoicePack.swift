@@ -52,10 +52,10 @@ protocol SkyDipVoiceChecking: AnyObject {
     func decode(_ pcm: Data, reply: @escaping @MainActor (String?) -> Void) -> Bool {
         guard !busy, !pcm.isEmpty, pcm.count <= Self.maxBytes else { return false }
         busy = true
-        worker.queue.async { [weak self, worker] in
+        worker.queue.async { [self, worker] in
             let text = worker.transcribe(pcm)
-            DispatchQueue.main.async {
-                self?.busy = false
+            DispatchQueue.main.async { [self] in
+                self.busy = false
                 reply(text)
             }
         }

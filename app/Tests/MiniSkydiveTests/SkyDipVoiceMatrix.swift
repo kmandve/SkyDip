@@ -86,7 +86,8 @@ struct SkyDipVoiceMatrix {
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("scripts/skydip_voice.py")
-        return try #require(SkyDipVoicePack(root: URL(fileURLWithPath: root), script: script))
+        let pack: SkyDipVoicePack = try #require(SkyDipVoicePack(root: URL(fileURLWithPath: root), script: script))
+        return pack
     }
 
     static func recognize(voice: String, phrase: String, factory: @escaping SkyDipSpeech.Factory,

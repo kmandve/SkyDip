@@ -196,7 +196,7 @@ public struct SkyDipJob {
         for item in units {
             guard let command = SkyDipCommand.parse(item.trimmingCharacters(in: CharacterSet(charactersIn: ", "))) else { return nil }
             switch command {
-            case .nextTab, .previousTab, .newTab, .scroll: commands.append(command)
+            case .nextTab, .previousTab, .newTab, .selectTab, .scroll: commands.append(command)
             default: return nil
             }
         }

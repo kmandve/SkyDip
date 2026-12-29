@@ -6,6 +6,7 @@ import Foundation
 public enum SkyDipCommand: Equatable, Sendable {
     case stop, pause, clearMarks
     case nextTab, previousTab, newTab
+    case selectTab(SkyDipTabChoice)
     case closeTab, closeWindow(String?), quitApp(String)
     case selectProfile(SkyDipProfile, String)
     case find(String)
@@ -98,6 +99,11 @@ public enum SkyDipCommand: Equatable, Sendable {
         case "close this tab", "close the tab", "close tab", "close the current tab",
              "close current tab", "close this browser tab": return .closeTab
         default: break
+        }
+        if let tab = SkyDipTabChoice.parse(lower) { return .selectTab(tab) }
+        if !lower.contains(" then "), !lower.contains(" and "),
+           ["tab ", "go to tab ", "switch to tab ", "select tab ", "jump to tab "].contains(where: lower.hasPrefix) {
+            return .blocked("Try “switch to tab three” or “go to the Calendar tab”.")
         }
         if lower.hasPrefix("find ") {
             let query = String(phrase.dropFirst(5))

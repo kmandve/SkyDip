@@ -414,6 +414,7 @@ public final class SkyDipSpeech {
     static func pauseFrames(for text: String) -> Int {
         switch SkyDipCommand.parse(SkyDipIntent.canonical(text)) {
         case .nextTab, .previousTab, .newTab, .stop, .pause, .clearMarks: return shortPause
+        case .selectTab: return 240 * 16
         case .openApp, .closeWindow, .closeTab: return 340 * 16
         case .scroll(let count) where abs(count) > 1: return shortPause
         case nil where text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?"):

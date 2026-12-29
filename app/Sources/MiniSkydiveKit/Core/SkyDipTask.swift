@@ -44,7 +44,7 @@ public enum SkyDipStep: Equatable, Sendable {
             // The Task button must not turn a shortcut into an inference.
             if let command = SkyDipCommand.parse(goal) {
                 switch command {
-                case .nextTab, .previousTab, .newTab, .closeTab, .closeWindow, .quitApp, .scroll: return [.key(command)]
+                case .nextTab, .previousTab, .newTab, .selectTab, .closeTab, .closeWindow, .quitApp, .scroll: return [.key(command)]
                 case .openApp(let bundle): return [.switchTo(bundle)]
                 case .blocked: throw SkyDipBlock.unauthorized
                 default: break
@@ -154,7 +154,7 @@ public enum SkyDipStep: Equatable, Sendable {
                 result.append(.consult(part))
             } else if let cmd = SkyDipCommand.parse(part) {
                 switch cmd {
-                case .nextTab, .previousTab, .newTab, .scroll, .find, .closeTab, .closeWindow, .quitApp:
+                case .nextTab, .previousTab, .newTab, .selectTab, .scroll, .find, .closeTab, .closeWindow, .quitApp:
                     result.append(.key(cmd))
                 default: throw SkyDipBlock.unauthorized
                 }
@@ -330,6 +330,7 @@ public struct SkyDipProgress: Sendable {
             case .nextTab?: replacementSteps = [.key(.nextTab)]
             case .previousTab?: replacementSteps = [.key(.previousTab)]
             case .newTab?: replacementSteps = [.key(.newTab)]
+            case .selectTab(let choice)?: replacementSteps = [.key(.selectTab(choice))]
             case .scroll(let count)?: replacementSteps = [.key(.scroll(count))]
             default: replacementSteps = try SkyDipStep.steps(replacement)
             }

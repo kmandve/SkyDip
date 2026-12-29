@@ -42,10 +42,13 @@ struct SkyDipChromeFixture {
         defer { UserDefaults.standard.set(old, forKey: "DisplayName"); desk.stop(); desk.mute() }
         desk.displayName = "Keiran Bell"
         let factory = try #require(await SkyDipSpeech.installedAnalyzer(name: desk.displayName))
+        let verifier = try SkyDipVoiceMatrix.voicePack()
+        defer { verifier?.retire(immediate: true) }
         func speak(_ phrase: String) async throws -> String {
             try #require(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
             let start = ContinuousClock.now
-            let replay = try await SkyDipVoiceMatrix.recognize(voice: "Samantha", phrase: phrase, factory: factory, desk: desk)
+            let replay = try await SkyDipVoiceMatrix.recognize(voice: "Samantha", phrase: phrase, factory: factory,
+                                                              desk: desk, verifier: verifier)
             try #require(replay.transcripts.count == 1)
             let deadline = ContinuousClock.now.advanced(by: .seconds(6))
             while desk.working, ContinuousClock.now < deadline, desk.review == nil {
@@ -58,6 +61,8 @@ struct SkyDipChromeFixture {
             print("CHROME voice=\(replay.transcripts[0]) final_ms=\(replay.ms) result_ms=\(elapsed) total_with_synthesis=\(start.duration(to: .now)) status=\(desk.status)")
             return desk.status
         }
+        let front = try await speak("Open Chrome")
+        #expect(front.hasSuffix("Chrome is in front."))
         let selected = try await speak("Click on the profile with my name on it")
         try #require(selected == "Opened Keiran Bell.")
         let browser = try #require(await input.target())
@@ -69,6 +74,8 @@ struct SkyDipChromeFixture {
                 let switched = try await speak(attempt == 1 ? "Go to the previous tab" : "Switch to the next tab")
                 #expect(switched == "Switched tab.")
             }
+            let last = try await speak("Go to the last tab")
+            #expect(last == "Switched to tab 2." || last == "Already on tab 2.")
             let closed = try await speak("Close this tab")
             #expect(closed == "Closed the tab.")
         }
