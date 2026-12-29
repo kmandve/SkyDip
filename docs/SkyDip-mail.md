@@ -26,7 +26,7 @@ Open Mail first. Say **search mail from Mira about briefing** or open the Mail t
 
 ## Work in visible webmail
 
-Keep the inbox in front, enable **Control the foreground app** and try a command in the floating bar.
+Keep the inbox in front, enable **Control apps and windows** and try a command in the floating bar.
 
 - **Open email from Mira Chen about Project briefing**
 - **Click link View agenda**

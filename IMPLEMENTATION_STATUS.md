@@ -1,8 +1,18 @@
 # SkyDip development record
 
-## Companion rebuild in progress
+## SkyDip 0.6.0 for Apple silicon · 2026-12-29
 
-Work continues on `skydip/rebuild`. The last installed release is 0.5.1. Use synthetic voices and disposable test windows. Never commit credentials, raw screen captures, contact names or speech recordings.
+The [release measurements](docs/SkyDip-0.6.md) separate native desktop effects from replayed speech and staged model work. See the [qualification record](docs/qualification.md) for current gaps and the [build guide](docs/SkyDip-build.md) for installation, permissions, optional local voice packs, free-provider requirements and rollback. Keep credentials, recordings and private documents out of issue reports.
+
+The production source is [40f424b](https://github.com/kmandve/SkyDip/commit/40f424b). It includes a compact cross-app controller, a visible click-through cursor, hold and hands-free speech, a separate quiet-speech decoder, guided input checks, protected-action reviews, and optional DeepSeek routing. Everyday commands work without an account. Setup and ratings are separate from the normal command bar.
+
+**Release checks** ran on an Apple M5 with 16 GiB, macOS 27.3.1 and Swift 6.4.4. The arm64 release suite ran 269 tests successfully and skipped 19 opt-in tests across 57 suites. No compiler warnings were reported. The Python suite on Linux passed 736 tests with 3 skips. A focused run passed 35 provider, cancellation and fallback checks. The [desktop measurements](docs/SkyDip-0.6.md#real-browser-readback) use the earlier, named revisions. The final speech changes did not have fresh foreground or independent generalization trials.
+
+The 0.6.0 (6) package was installed from the verified local build of `40f424b` on the evaluation Mac. The checks compared the signed binary before and after installation. The verified 0.5.1 bundle remained available in the rollback slot. The subsequent speech measurement harness is test-only. No two machines need to have identical ad hoc signatures.
+
+### Rebuild history
+
+These notes describe specific intermediate revisions. The release measurements supersede their counts and limits.
 
 - Baseline on Apple M5, 16 GiB, macOS 27.3.1. The [voice matrix](app/Tests/MiniSkydiveTests/SkyDipVoiceMatrix.swift) at 2a89c33 returned 40/40 single finals, 31/40 exact normalized transcripts. End of speech to final was 516.5 ms median and 537 ms p95. These are transcription measurements. Every voice transcribed “Close Chrome” correctly while the app lacked an action for it.
 - ccc56e1 accepts a verified Sail promotional balance including starter bonuses. A single key replaces the manual account, price and date form. Release Swift tests passed 113 enabled and 11 skipped. The 125 targeted Python tests passed. Three live [synthetic checks](scripts/skydip_sail_smoke.py) from Linux answered text, identified an item from one frame and located it after a swap in a second frame. The estimated total cost was $0.00015147 in promotional credit.
@@ -14,13 +24,13 @@ Work continues on `skydip/rebuild`. The last installed release is 0.5.1. Use syn
 - b9f31b7 passed 149 active release Swift tests on the Mac with 13 opt-in tests skipped. The Python provider and session suite passed 107 tests. The UI at 97a9c1c adds compact receipts, copy and edit, clearer provider state and a separate shortcut list.
 - With the optional Parakeet TDT second pass and Apple Dictation, 5179aa5 recognized 128/130 intents in the real-time synthetic five-voice replay, 120/130 exact. It left all 40 negatives alone. Both errors were “Next tab” sounding like “Next time”. Automatic endpoint latency to final was 478 ms median and 499 ms p95. Push-to-talk at f69b7e1 delivered 39/40 on the diagnostic subset and 77/78 on three additional voices at 211 wpm. The faster set took 67.5 ms median and 135 ms p95 and missed one literal draft.
 - On bd5d976 the unforced Chrome profile picker persisted the expected disposable profile before a user takeover interrupted further testing. At 5179aa5 Linux pytest passed 702 tests with 3 skips. At 347e2e3 the Mac passed 177 enabled release tests with 14 opt-in skips. The second set of 12 artificial goals was frozen before first evaluation. Record its first score separately from reruns.
-- Still to verify before promotion are the full held speech replay, new browser and adaptive screen paths, foreground fixtures, signed packaging, installation and Keychain readback. Run foreground exercises only when the Mac is available. Keep staged timing separate from cold launch and from real desktop completion. No live microphone or personal email is used in these tests.
+- At that stage the remaining checks included the full held speech replay, new browser and adaptive screen paths, foreground fixtures, signed packaging, installation and Keychain readback. Run foreground exercises only when the Mac is available. Keep staged timing separate from cold launch and from real desktop completion. No live microphone or personal email is used in these tests.
 
 ## Historical 0.5.x notes
 
 **SkyDip 0.5.1 for Apple silicon · 2026-12-29.** The app is installable from source. Default interaction is local. Keep experimental cloud profiles disabled for ordinary regression tests. See [first run](README.md#your-first-minute) and [recovery](docs/SkyDip-build.md#restore-or-remove). Check the [desktop exercise](examples/skydip/controls.html) and [workbook example](docs/SkyDip-sheets.md) when resuming work.
 
-## What ships
+### What shipped in 0.5.x
 
 1. **Isolation and control.** SkyDip has its own bundle identifier, preferences, Keychain namespace and runtime. Only the native executor can act. Cancellation invalidates queued work and stale replies. The Python service authenticates a private loopback session and handles reasoning, CSV reconciliation, saved email parsing and Excel workbook processing.
 2. **Speech and reasoning.** Apple speech, typed input, caption previews, push-to-talk, continuous listening and optional speech output run on the Mac. Native commands bypass inference. For other requests the app uses an on-device model or an explicitly selected experimental route. A structured proposal is gated by the original request, current foreground app and evidence. Model-proposed changes normally require review. Direct Control allows ordinary clicks and empty-field entries without a per-action prompt. Draft insertions and each cloud request still need review.
@@ -31,13 +41,13 @@ The base is [MiniSkydive 6b1879a](https://github.com/MiG-NJU/MiniSkydive/commit/
 
 ## SkyDip 0.5.1 · Vercel setup
 
-[Connect DeepSeek through Vercel](docs/SkyDip-build.md#connect-deepseek-through-vercel) with one AI Gateway key. The [access check](app/Sources/SkyDip/VercelSetup.swift) sends only authenticated metadata requests. Enrollment requires a separate confirmation of free billing conditions. **Test with sample** requests review before sharing a fixed question. The app starts locally and does not switch to another cloud provider on failure.
+[Connect DeepSeek through Vercel](docs/SkyDip-build.md#other-routes) with one AI Gateway key. The [access check](https://github.com/kmandve/SkyDip/blob/475766f846d0df853304460cd7f3f87803d068cc/app/Sources/SkyDip/VercelSetup.swift) sends only authenticated metadata requests. Enrollment requires a separate confirmation of free billing conditions. **Test with sample** requests review before sharing a fixed question. The app starts locally and does not switch to another cloud provider on failure.
 
 The automatic profile uses the same local [credit ledger](src/skydive_agent/skydip/ledger.py) across key rotations. It limits confirmed and estimated charges to $4.50 in a rolling 32-day window, reserves for unresolved attempts and checks available credit before each attempt. The credits API cannot distinguish every source of funds. Keep the team on the free tier with auto top-up off.
 
 - Build 5 for arm64 passed the installed self-test and idle shutdown check with external networking, microphone and camera blocked. Its executable matched the tested package. The bundled Python modules matched [999da6c](https://github.com/kmandve/SkyDip/commit/999da6cb8f73a7e9b8b766cf990ace0dec063924). The installed 0.5.1 app and the 0.5.0 rollback both passed ad hoc signature verification.
 - The packaged service made three simulated metadata requests and no inference during the access check. A simulated stream recorded its expected charge. A zero balance prevented a second inference.
-- The Mac release run passed 111 enabled Swift tests in 25 suites, including four [Vercel setup tests](app/Tests/MiniSkydiveTests/SkyDipVercelTests.swift). Ten opt-ins were gated. The existing weak capture warning in the upstream view model remains.
+- The Mac release run passed 111 enabled Swift tests in 25 suites, including four [Vercel setup tests](https://github.com/kmandve/SkyDip/blob/475766f846d0df853304460cd7f3f87803d068cc/app/Tests/MiniSkydiveTests/SkyDipVercelTests.swift). Ten opt-ins were gated. The existing weak capture warning in the upstream view model remains.
 - Linux under Xvfb passed 675 Python tests with three skips and 44 warnings in 53.04 s. The 114 targeted provider, session and ledger checks used synthetic responses. They exercised malformed credentials, unavailable models, changing rates, exhausted credit, delayed balances, concurrent requests, replay across restarts and a streamed answer.
 - Public [Particle endpoint metadata](https://ai-gateway.vercel.sh/v1/models/deepseek/deepseek-v4.1-flash-1214/endpoints) matched the configured rates, privacy flag and three reasoning settings on 2026-12-29. The account fields were simulated. No live key, private account or paid inference was used. Real team eligibility and the end-to-end cloud sample remain unverified.
 
@@ -195,7 +205,7 @@ The Linux skips require a cached SenseVoice model, prebuilt Windows installers o
 
 **Upstream behavior.** The inherited parser could match the first app name in a partial request such as “Open Chrome … actually Safari.” The SkyDip path waits for committed text and tests that only the last app can be launched. In a scripted stock loop, eight clicks produced ten model requests with 54 cumulative image attachments. SkyDip shortcuts skip the decision model. The tab comparison route batches visible excerpts into one request. The workloads differ, so no latency or cost reduction percentage is inferred.
 
-## Reproduce
+## Reproduce earlier measurements
 
 Run from the repository root. These commands use synthetic inputs. The default Swift tests leave hardware-dependent benchmarks disabled. Set `DEVELOPER_DIR` to the Xcode developer directory when command-line tools alone are selected.
 
@@ -230,7 +240,7 @@ The model check needs a ready system model. The speech checks need an installed 
 
 For Linux, use CPython 3.12 and the [desktop libraries from CI](.github/workflows/ci.yml), including Xvfb, Tk, xauth, xdotool and PortAudio. Install `mss` in the virtual environment and run `xvfb-run -a .venv/bin/python -m pytest -q -rs --tb=short`. Run Graphify locally with `graphify update .` and `graphify explain SkyDipInput`.
 
-## Boundaries and next tests
+## Historical boundaries and follow-up tests
 
 - [Mail search](docs/SkyDip-mail.md) has three distinct paths. The native adapter uses the installed Mail dictionary and synthetic Apple Event tests. No live inbox was read. The HTML and MIME parser was tested with synthetic files. The webmail runner needs one matching accessible label and an exposed link destination. Real Gmail, Outlook and Apple Mail accounts have not been tested.
 - Only English synthetic speech has been timed. Live microphone performance, room noise, device changes, permission recovery, multi-display use and latency in actual browsers remain open. The installed app is ad hoc signed. There is no notarized binary.

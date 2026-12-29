@@ -18,6 +18,43 @@ Both modes create a private Python environment at `~/Library/Application Support
 
 The build checks the executable architecture, service imports, app identity and local signature. It does not launch the app, change macOS permissions, read cloud credentials or alter MiniSkydive registration. Run `open "$HOME/Applications/SkyDip.app"` after installation. macOS may ask again for permissions when an ad hoc signed build changes.
 
+### Install the exact local build you checked
+
+If you have already built and tested `app/build/SkyDip.app`, keep the SHA-256 of its signed executable when you test it. Use that recorded value to install it without running the compiler or signing again. This avoids accidentally switching to a new binary after validation. The command checks the digest and signatures on the source and its staged copy before swapping the installed app.
+
+```bash
+# Run on your Mac after a local build
+app=app/build/SkyDip.app
+exe="$app/Contents/MacOS/SkyDip"
+tested=$(shasum -a 256 "$exe" | cut -d ' ' -f1)
+codesign --verify --deep --strict "$app" &&
+  SKYDIP_LOCAL_ONLY=1 "$exe" --self-test &&
+  SKYDIP_LOCAL_ONLY=1 "$exe" --startup-test &&
+  bash app/scripts/skydip-build.sh --install-verified "$tested"
+```
+
+Quit SkyDip before installing. A digest obtained from an unfamiliar download does not establish its source. This workflow is for a build you compiled yourself.
+
+## Prepare an offline reinstall
+
+For a fresh runtime the installer checks every wheel against [version and SHA-256 pins](../app/scripts/skydip-runtime.txt). Existing working runtimes stay in place during an upgrade. Use the same native Python version and Apple silicon architecture to fill the cache and install it. Pick a private, empty folder outside the repository.
+
+```bash
+export SKYDIP_PYTHON="$(command -v python3)"
+export SKYDIP_WHEELHOUSE="$HOME/Library/Caches/SkyDip/arm64"
+mkdir -p "$SKYDIP_WHEELHOUSE"
+"$SKYDIP_PYTHON" -I -m pip --isolated download --require-hashes --only-binary=:all: \
+  -d "$SKYDIP_WHEELHOUSE" -r app/scripts/skydip-runtime.txt
+# Optional, includes the 482 MB speech model archive
+"$SKYDIP_PYTHON" -I -B scripts/skydip_voice.py --cache "$SKYDIP_WHEELHOUSE"
+
+# With the same variables set later, including while offline
+bash app/scripts/skydip-build.sh --install
+"$SKYDIP_PYTHON" -I -B scripts/skydip_voice.py --install --wheelhouse "$SKYDIP_WHEELHOUSE"
+```
+
+The source checkout, Xcode and system language assets are separate prerequisites. With `SKYDIP_WHEELHOUSE` set, the installers disable the Python index and pip cache. An absent speech archive fails before extraction. Use `--archive` with an explicit file path if the verified archive has another name. A broken pack is never marked ready. Quit SkyDip, move an incomplete `Voice` directory aside and rerun the installer. To reclaim download space, remove the cache you created after installation.
+
 ## Restore or remove
 
 ```bash
@@ -30,30 +67,74 @@ bash app/scripts/skydip-build.sh --remove
 
 There is one backup slot at `~/Applications/.SkyDip.previous`. An update or removal replaces the prior backup. After removal, `--rollback` restores the removed app. The helper refuses unrelated items, symbolic links and damaged signatures. Move an unexpected item aside after reviewing it.
 
-To uninstall permanently, move the app, its hidden backup and the dedicated `Runtime` directory to the Trash in Finder. The scripts preserve preferences, Keychain entries and credit accounting. Keep the ledger for any unresolved charges. No administrator privileges or Gatekeeper changes are needed.
+To uninstall permanently, move the app, its hidden backup and the dedicated `Runtime` directory and any optional `Voice` and `Quiet` directories to the Trash in Finder. The scripts preserve preferences, Keychain entries and credit accounting. Keep the ledger for any unresolved charges. No administrator privileges or Gatekeeper changes are needed.
+
+## Voice and quiet rooms
+
+In **… → Settings → Voice → Input**, select the built-in microphone if you want to keep listening through headphones. Leave **System default** selected to follow the Mac. A chosen microphone has to be available. If you disconnect it, reconnect it or switch to System default.
+
+For hands-free use, click the mic once and wait for **Listening**. Pause between instructions. Click the mic again to mute. Hands-free uses Apple speech with an optional lightweight check. It does not require a wake phrase and can pick up voices in the room. Muting and privacy pause stop capture.
+
+For very soft speech, enable **Whisper mode** from the bar’s **…** menu. Hold **⌃ ⌥ ⌘ Space**, wait for the waveform, speak, then release after the final sound. SkyDip waits briefly for audio still in transit and discards samples beyond key release. The app sends a clear request straight through the normal control and safety checks. If you see two conflicting versions, hold the shortcut again and repeat your intended request. Alternatively click a reading or use **⌥1** or **⌥2** while the bar has focus, edit the text and press Return. If the second opinion is unavailable or a hold lasts over eight seconds, Apple recognition handles the request. When Apple and Qwen hear the same direction but disagree over a tab, app or window, SkyDip can consult the installed Parakeet pack for up to 900 ms using the existing short audio buffer. This requires the local verifier to be enabled and available. Only the two original navigation requests are eligible. A conflicting name, amount or draft still needs clarification. **Names and spellings** accepts short comma-separated hints. A hint never grants permission.
+
+Use **Check my voice** for a silent practice session. **Hold to talk** and **Hands-free** let you rate what you heard and save numeric results. **Ambient** counts possible commands for up to an hour with execution disabled. **Samples** is a separate, optional recorder for troubleshooting. It saves identifiable prompts and speech only after you click **Save samples**. These files stay in `~/Library/Application Support/SkyDip/VoiceSamples`. Use **Delete recordings** in the same view to remove them. Never attach those files to an issue.
+
+## Optional English voice pack
+
+Apple's built-in speech recognition works by itself. To add a local verifier for short, ambiguous English commands, quit the app after your first installation and run this from the repository root.
+
+```bash
+"$HOME/Library/Application Support/SkyDip/Runtime/bin/python" -I -B scripts/skydip_voice.py --install
+open "$HOME/Applications/SkyDip.app"
+```
+
+The installer uses a checksum-pinned 482 MB [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) conversion of [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). It checks the archive, model components and Python wheels, then runs a load check. Apple silicon wheels are pinned for CPython 3.11–3.15. Allow room for the download, extracted model and isolated environment. The finished pack used about 761 MiB on our test Mac.
+
+Use **Settings → Voice → Double-check similar sounds with Parakeet** to enable or disable it when muted. A separate local process checks short audio snippets in memory. It exits 15 seconds after muting, or immediately on privacy pause. To remove it, quit SkyDip and move only `~/Library/Application Support/SkyDip/Voice` to the Trash.
+
+## Optional Qwen check for whispers
+
+On Apple silicon, this heavier second opinion can use names and local vocabulary during short holds. It has no network client at runtime. Installation downloads approximately 1.88 GB, verifies pinned source and weights, builds the CPU decoder with Accelerate and signs it locally. The private folder is `~/Library/Application Support/SkyDip/Quiet`. A warm decoder used about 2.8 GB peak resident memory in the reference run. Normal commands can keep using Apple with Parakeet. The larger worker is used only for held comparisons, retires after 15 seconds of idle time, and unloads on privacy pause. Under memory pressure SkyDip can fall back to the lighter check or ask you to read the transcript.
+
+```bash
+python="$HOME/Library/Application Support/SkyDip/Runtime/bin/python"
+"$python" -I -B scripts/skydip_quiet.py --install
+```
+
+Quit and reopen SkyDip. In **Settings → Voice** you can disable Qwen independently. To uninstall it, quit SkyDip and move just the `Quiet` folder to the Trash. For an offline reinstall, use a new cache directory and keep the same checkout.
+
+```bash
+cache="$HOME/Downloads/SkyDipQuietPack"
+"$python" -I -B scripts/skydip_quiet.py --cache "$cache"
+"$python" -I -B scripts/skydip_quiet.py --install --source "$cache/source" --model "$cache/model"
+```
+
+The optional [Qwen model](https://huggingface.co/Qwen/Qwen3-ASR-0.6B/tree/5eb144179a02acc5e5ba31e748d22b0cf3e303b0) uses Apache 2.0. [qwen-asr](https://github.com/antirez/qwen-asr/tree/924694251d9e0f18e5d86bbd06aa3ab5f870002d) uses MIT. Both licenses are installed alongside the worker.
 
 ## Optional cloud reasoning
 
-SkyDip starts in **On this Mac**. Speech, shortcuts, the Mail tab and local file tools stay local. Choose Vercel for reasoning, including Task decisions and comparisons. The floating bar previews each cloud request. Review any recognized text, selections and control labels carefully. A pointer crop is optional where offered. Cancel to keep that request on the Mac. Providers may retain shared content.
+Choose **On this Mac** for local work. The other choices use DeepSeek V4.1 Flash. The provider can see everything you agree to share. Use a dedicated free account with billing, automatic purchases, provider keys and paid extras disabled. Eligibility can change. A local cap cannot establish what a provider will bill on a differently configured account.
 
-### Connect DeepSeek through Vercel
+### Connect Sail
 
-1. **Choose a free-tier team.** [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/getting-started) requires a valid payment method for free credits. The [free allowance](https://vercel.com/docs/ai-gateway/pricing) is $5 per month for eligible models, including [DeepSeek V4.1 Flash 1214](https://vercel.com/ai-gateway/models/deepseek/deepseek-v4.1-flash-1214) at the time of testing. Each request consumes credit. Purchasing credits ends the monthly free allowance for that team. Keep auto top-up off and skip purchases, Token Pass, paid add-ons and upstream provider keys. Use a dedicated team. Stay local if you cannot confirm these conditions.
-2. **Create an AI Gateway key.** Go to [AI Gateway → API Keys](https://vercel.com/d?title=AI+Gateway+API+Keys&to=%2F%5Bteam%5D%2F~%2Fai-gateway%2Fapi-keys). Select **Create API Key**, name it **SkyDip**, and start with a **$1 monthly budget**. Copy the key when it appears. A [key budget](https://vercel.com/docs/ai-gateway/observability-and-spend/budgets) is a spending limit. A request can finish above that limit. You need no Vercel deployment, project, separate DeepSeek account or developer token.
-3. **Check the key.** In SkyDip, open **Settings → Reasoning → Vercel**. Paste the key beginning with `vck_` into the secure field and click **Check access**. This contacts Vercel for metadata only. It checks account access, model eligibility, available balance, the Particle route and its rates. It sends no model prompt, image, audio or conversation. No balance or renewal date entry is needed. The [credits API](https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api) cannot certify that the balance is entirely free.
-4. **Test a real request.** After checking your team settings, tick the free-only confirmation and choose **Test with sample**. Read the fixed Blue vs Green question in the floating bar and click **Share once**. Expect **Vercel answered Green. Sample passed.** This spends a small amount of credit. A successful sample verifies one request. It does not guarantee future prices, free-tier access or task accuracy.
-5. **Optionally save the key.** Choose **Save to Keychain** to keep it on this Mac. Otherwise it stays in memory for the session. On subsequent launches, select **Vercel → Check saved key** and reconfirm the free-only settings. **Change key** clears the current access check. **Remove saved key** deletes this app's saved entry. Revoke the key in Vercel to invalidate it everywhere. Never share it in chat, a screenshot or a repository.
+1. Check [Starter access and prices](https://docs.sailresearch.com/pricing) and [rate limits](https://docs.sailresearch.com/rate-limits) in your [Sail account](https://app.sailresearch.com/). Use a key with permission to read model and [usage metadata](https://docs.sailresearch.com/usage-endpoints).
+2. Open **Settings → Reasoning → Sail**. Use **Paste** or Command-V in the secure field. Click **Check access**. SkyDip looks up the account from the key and checks model availability, rates and promotional balance. This step sends no prompt or screen data. There is no account ID, balance or renewal date to enter.
+3. If the free-only conditions are true, enable the free-credit switch. Select **Save to Keychain** to reconnect on launch. To use a previously saved entry, leave the field blank and choose **Use saved key**. Select **Change key** to start over. **Remove saved key** removes this app’s entry. Revoke the key in the dashboard to invalidate it elsewhere.
+4. Optionally choose **Test with sample**, review the fixed question, then choose **Share once**. This uses a small amount of credit. The expected choice is Green. **Check access** and this sample serve different purposes.
 
-**If setup stops**
+SkyDip checks the pinned model and rates again on use and limits Sail to $4.50 in promotional usage over the trailing 32 days on this Mac, subject to remaining balance. A positive balance must be marked promotional. An expired key, changed rate, missing balance or missing permission stops the cloud request. Keep **Use the on-device model if the service is unavailable** on for local fallback during rate limits. A Mac without a usable system model may need to wait.
 
-- **Zero balance on a new team** · Vercel says the free credit starts with the first request. Confirm the team and payment method. Only if Vercel shows free-tier access for this exact model, try a short synthetic prompt in the [model playground](https://vercel.com/ai-gateway/models/deepseek/deepseek-v4.1-flash-1214) and check again. A playground request is separate from SkyDip's key budget. Stop if the site asks you to buy credits.
-- **Rejected key or unavailable model** · Check the team, key expiration, budget and eligibility. A rate limit may need a minute to clear. A changed route price requires review before SkyDip will use it. No paid provider switch is automatic.
-- **Lower local limit** · SkyDip caps Vercel use on this Mac at $4.50 over the trailing 32 days and checks available credit before every attempt. Rotating keys and restarting do not refresh this limit. The displayed balance at setup is a snapshot. Vercel's key budget can stop requests sooner.
-- **Pending amounts** · A cancelled or interrupted attempt can still consume credit. SkyDip reserves a conservative upper bound for each attempt, including at most one retry for a transient error. Unresolved amounts stay reserved. Keep the usage ledger intact. The [provider checks](../tests/test_skydip_providers.py) and [ledger tests](../tests/test_skydip_vercel_ledger.py) use simulated responses.
+### Other routes
 
-### Existing Sail profile
+- **Vultr Free** uses the [free Flash model](https://api.vultrinference.com/docs/models/deepseek-v4.1-flash-1214%3Afree) for text only. Use a Vultr Serverless Inference key under **Reasoning → Vultr**. Before each inference, SkyDip requires the catalog to list that exact `deepseek-v4.1-flash-1214:free` ID, zero for every advertised price and no funding requirement. A second check of the outgoing bytes rejects all other names, URLs and fallback fields. A missing or renamed free ID stops the request. SkyDip cannot control a provider's billing system or activity from other clients. Read [data retention](https://api.vultrinference.com/docs/concepts/data-retention) before sharing. The catalog and simulated responses have been checked. An authenticated model response is still unverified.
+- **Vercel AI Gateway** uses an eligible [free team](https://vercel.com/docs/ai-gateway/pricing) and a [gateway key](https://vercel.com/docs/ai-gateway/getting-started) beginning with `vck_`. Avoid Token Pass, paid credits, provider keys and automatic top-ups. Confirm current terms and any payment-method requirement on Vercel. If the team reports no credit, switch to Sail or **On this Mac**. A separate local $4.50 rolling limit applies. The API cannot certify every billing setting.
+- In **Reasoning**, you can opt in to a saved text backup. Review shows the eligible recipients. Only a rate limit before generation begins, or an active cooldown, can move the request to a reviewed backup. An image stays with the primary. A timeout, an interrupted stream or a cancellation does not resend your prompt to a new provider. Free services can still run out or become unavailable.
 
-The optional Sail route is separate. Verify [Starter eligibility and rates](https://docs.sailresearch.com/pricing) before using the [Sail dashboard](https://app.sailresearch.com/). Choose **Settings → Reasoning → Sail** and enter the dedicated account ID, key, verified free USD balance up to $5 and the exact cycle end within 32 days. Keep the same ID and expiry throughout the cycle. Confirm the free-only conditions and displayed Starter ASAP rates. The cycle limit is the lesser of the declared balance and $4.50. Review the sample before sharing. Vultr remains confined to the synthetic benchmark.
+### What the review covers
+
+For a single question **Share once** sends the displayed text. For a task, **Share for this task** can cover later observations from that same window, including content newly visible after navigation. Turn off **Review once per task in the same window** to inspect each request. Changes of app or window end the previous grant. Screenshots require a separate opt-in in Reasoning and an image choice at review. Review text carefully even when images are off. It can include recognized text, controls, previous observations or selections. Audio stays local.
+
+An interrupted request can still consume credit. The local usage database reserves a conservative amount before dispatch and keeps unresolved amounts reserved. Restarting or using another key does not reset the app’s rolling cap. A shared provider account can spend credits elsewhere.
 
 ## Local data and troubleshooting
 
