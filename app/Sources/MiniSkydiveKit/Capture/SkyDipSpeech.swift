@@ -384,6 +384,12 @@ public final class SkyDipSpeech {
         }
     }
 
+    public static func engineName(locale: Locale) async -> String {
+        if await installedAnalyzer(locale: locale, dictation: true) != nil { return "Apple Dictation" }
+        if await installedAnalyzer(locale: locale, dictation: false) != nil { return "Apple Speech" }
+        return "System recognizer"
+    }
+
     static func installedAnalyzer(locale: Locale = Locale(identifier: "en-US"), name: String = "",
                                   dictation: Bool? = nil, shortForm: Bool = false) async -> Factory? {
         // FoundationModels serves only as a macOS 26 SDK availability check.

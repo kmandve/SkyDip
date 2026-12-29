@@ -1,0 +1,265 @@
+import AppKit
+import AVFoundation
+import MiniSkydiveKit
+import SwiftUI
+
+struct OptionsView: View {
+    static let width: CGFloat = 712
+    static let height: CGFloat = 552
+    @ObservedObject var desk: Desk
+    @State var tab: Int
+    @State private var access = AXIsProcessTrusted()
+    @State private var capture = CGPreflightScreenCaptureAccess()
+    @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+    @State private var engine = "Checking on-device speech…"
+
+    private let sections: [(id: Int, title: String, symbol: String)] = [
+        (0, "General", "switch.2"), (2, "Voice", "waveform"), (1, "Reasoning", "brain"),
+        (3, "Privacy", "hand.raised"), (4, "Mail", "envelope")
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            VStack(spacing: 0) {
+                HStack {
+                    Text(sections.first(where: { $0.id == tab })?.title ?? "General")
+                        .font(.system(size: 18, weight: .semibold))
+                    Spacer()
+                    if desk.paused {
+                        Button("Resume", action: desk.resume).buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Back to SkyDip") {
+                            desk.rememberPreferences()
+                            desk.closeMailbox()
+                            NSApp.keyWindow?.orderOut(nil)
+                            NSApp.hide(nil)
+                            desk.showBar()
+                        }.keyboardShortcut(.escape, modifiers: [])
+                    }
+                }.padding(.horizontal, 22).frame(height: 56)
+                Divider()
+                Group {
+                    if desk.paused {
+                        VStack(spacing: 12) {
+                            Image(systemName: "pause.circle").font(.largeTitle).foregroundStyle(.secondary)
+                            Text("Microphone and vision paused").font(.headline)
+                            Text("Resume to use SkyDip again.").foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        switch tab {
+                        case 1: models
+                        case 2: voice
+                        case 3: privacy
+                        case 4: MailboxView(desk: desk)
+                        default: general
+                        }
+                    }
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: Self.width, height: Self.height)
+        .tint(MSDesign.indigo)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refreshPermissions() }
+        .onDisappear { desk.rememberPreferences() }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+                if let image = NSApplication.shared.applicationIconImage {
+                    Image(nsImage: image).resizable().frame(width: 38, height: 38)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("SkyDip").font(.system(size: 16, weight: .semibold))
+                    Text(desk.paused ? "Paused" : (desk.route == .local ? "On this Mac" : "DeepSeek · " + desk.route.rawValue))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }.padding(.horizontal, 4).padding(.top, 10)
+            VStack(spacing: 4) {
+                ForEach(sections, id: \.id) { item in
+                    Button {
+                        if tab == 4 { desk.closeMailbox() }
+                        tab = item.id
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: item.symbol)
+                                .foregroundStyle(tab == item.id ? Color.white : MSDesign.indigoHi)
+                                .frame(width: 20)
+                            Text(item.title).fontWeight(tab == item.id ? .medium : .regular)
+                            Spacer()
+                            if item.id == 0 && !access || item.id == 2 && microphone == .denied {
+                                Image(systemName: "exclamationmark.circle.fill")
+                                    .foregroundStyle(tab == item.id ? Color.white : MSDesign.amber)
+                            }
+                        }.padding(.horizontal, 9).frame(height: 32)
+                            .foregroundStyle(tab == item.id ? Color.white : .primary)
+                            .background(tab == item.id ? MSDesign.indigo : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(tab == item.id ? .isSelected : [])
+                }
+            }
+            Spacer()
+            Divider()
+            VStack(alignment: .leading, spacing: 13) {
+                Button {
+                    if desk.paused { desk.resume() } else { desk.privacyPause() }
+                } label: {
+                    Label(desk.paused ? "Resume" : "Pause privately", systemImage: desk.paused ? "play" : "pause")
+                }
+                Button { NSApp.terminate(nil) } label: { Label("Quit SkyDip", systemImage: "power") }
+            }.font(.callout).buttonStyle(.plain).foregroundStyle(.secondary).padding(.horizontal, 8)
+        }.padding(13).frame(width: 181).background(.bar)
+    }
+
+    private var general: some View {
+        Form {
+            Section {
+                permission("Accessibility", system: "cursorarrow.click.2", granted: access) {
+                    if !AXIsProcessTrusted() { openPrivacy("Accessibility") }
+                }
+                Toggle("Control the active app", isOn: $desk.drive)
+                    .onChange(of: desk.drive) { enabled in
+                        if !enabled { desk.direct = false }
+                        desk.stop(enabled ? "Control enabled." : "Control off.")
+                        desk.rememberPreferences()
+                    }
+                Toggle("Direct control", isOn: $desk.direct).disabled(!desk.drive)
+                    .onChange(of: desk.direct) { _ in desk.stop("Control mode changed."); desk.rememberPreferences() }
+                note("Direct control lets SkyDip click and fill empty fields without asking at every step. Use it in trusted windows. Press Esc to stop.")
+            } header: { Text("Desktop control") }
+            Section {
+                TextField("My profile name", text: $desk.displayName, prompt: Text("Name on the profile"))
+                note("Used on this Mac for “choose the profile with my name on it.” Enter the exact name shown in Chrome.")
+            } header: { Text("Personalization") }
+            Section {
+                shortcut("Show or hide SkyDip", "⌃ ⌥ ⌘ S")
+                shortcut("Toggle listening", "⌃ ⌥ ⌘ V")
+                shortcut("Pause privately", "⌃ ⌥ ⌘ P")
+                shortcut("Stop immediately", "Esc")
+            } header: { Text("Shortcuts") }
+        }.formStyle(.grouped)
+    }
+
+    private var voice: some View {
+        Form {
+            Section {
+                permission("Microphone", system: "mic", granted: microphone == .authorized) {
+                    if microphone == .notDetermined {
+                        AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { refreshPermissions() } }
+                    } else { openPrivacy("Microphone") }
+                }
+                LabeledContent("Recognizer", value: engine)
+                Toggle("Use the Mac’s language for dictation", isOn: $desk.useSystemDictation)
+                    .disabled(desk.listening)
+                note("Speech stays on your Mac. Use English for desktop shortcuts. Continuous listening starts only when you turn it on.")
+            } header: { Text("On-device speech") }
+            Section {
+                Toggle("Speak replies when the microphone is off", isOn: $desk.aloud)
+                    .onChange(of: desk.aloud) { _ in desk.rememberPreferences() }
+                note("Hold the talk button for a single request. For a conversation, click the microphone once to start listening and again to mute.")
+            } header: { Text("Conversation") }
+            Section {
+                example("Open Chrome, then click the profile with my name on it")
+                example("Switch to the next tab")
+                example("Compare these two tabs and tell me which is cheaper")
+            } header: { Text("Try saying") }
+        }.formStyle(.grouped)
+            .task(id: desk.useSystemDictation) {
+                engine = await SkyDipSpeech.engineName(locale: desk.useSystemDictation ? .current : Locale(identifier: "en-US"))
+            }
+    }
+
+    private var models: some View {
+        Form {
+            Section {
+                Picker("Reasoning", selection: $desk.route) {
+                    Text("On this Mac").tag(Route.local)
+                    Text("Sail").tag(Route.sail)
+                    Text("Vercel").tag(Route.vercel)
+                }.pickerStyle(.segmented).labelsHidden()
+                    .disabled(desk.working)
+                    .onChange(of: desk.route) { _ in desk.resetProfile() }
+                note("Everyday commands run locally. Choose a model for questions and tasks that need interpretation.")
+            }
+            if desk.route == .local {
+                Section {
+                    Label("Apple Intelligence", systemImage: "apple.logo")
+                    note("Uses the model installed on your Mac. Availability depends on your system settings and language.")
+                }
+            } else { CloudSettings(desk: desk) }
+        }.formStyle(.grouped)
+    }
+
+    private var privacy: some View {
+        Form {
+            Section {
+                permission("Screen Recording", system: "rectangle.dashed.badge.record", granted: capture) {
+                    if !CGRequestScreenCaptureAccess() { openPrivacy("ScreenCapture") }
+                    refreshPermissions()
+                }
+                Toggle("Read images of the active window", isOn: $desk.images)
+                    .onChange(of: desk.images) { enabled in
+                        if !enabled { desk.shareWindow = false; desk.stop("Window images disabled.") }
+                        desk.rememberPreferences()
+                    }
+                note("SkyDip samples the active window during speech and visual tasks. Images stay local unless you choose to share them in a review.")
+            } header: { Text("Vision") }
+            Section {
+                TextField("Excluded apps", text: $desk.exclusions, prompt: Text("Bundle IDs, separated by commas"))
+                    .onChange(of: desk.exclusions) { _ in desk.stop("Exclusions changed.") }
+                note("Terminals, password managers and System Settings are excluded automatically. Add more apps by bundle ID.")
+            } header: { Text("App access") }
+            Section {
+                Button("Clear conversation and task history") {
+                    desk.stop("History cleared.")
+                    desk.clearConversation()
+                    desk.caption = ""; desk.prompt = ""; desk.answer = ""
+                    desk.awareness.reset()
+                    desk.sources = SkyDipSources()
+                }
+                note("Privacy pause also stops the microphone, clears temporary screen context and disconnects cloud reasoning.")
+            } header: { Text("Memory") }
+        }.formStyle(.grouped)
+    }
+
+    private func permission(_ name: String, system: String, granted: Bool, request: @escaping () -> Void) -> some View {
+        LabeledContent {
+            if granted {
+                Label("Allowed", systemImage: "checkmark.circle.fill")
+                    .font(.callout).foregroundStyle(MSDesign.emerald)
+            } else {
+                Button(name == "Microphone" && microphone == .notDetermined ? "Allow…" : "Open Settings…", action: request)
+                    .controlSize(.small)
+            }
+        } label: { Label(name, systemImage: system) }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func shortcut(_ name: String, _ glyphs: String) -> some View {
+        LabeledContent(name) {
+            Text(glyphs).font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+        }
+    }
+
+    private func example(_ text: String) -> some View {
+        Text("“\(text)”").font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+    }
+
+    private func refreshPermissions() {
+        access = AXIsProcessTrusted()
+        capture = CGPreflightScreenCaptureAccess()
+        microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+    }
+
+    private func openPrivacy(_ pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + pane) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}

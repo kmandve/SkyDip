@@ -46,7 +46,6 @@ final class Desk: ObservableObject {
     var forgetTask: Task<Void, Never>?
     var progressExpiry: Task<Void, Never>?
     var testSurface: ((SkyDipTarget) async throws -> SkyDipView)?
-    var showWorkbook: () -> Void = {}
     var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     let service = Service()
     let voice = SkyDipSpeech()
@@ -54,7 +53,8 @@ final class Desk: ObservableObject {
     let signposts = OSSignposter(subsystem: "io.github.kmandve.SkyDip", category: "interaction")
     @Published var prompt = ""
     @Published var caption = ""
-    @Published var status = "Try “next tab” or type a request."
+    nonisolated static let welcome = "Try “next tab” or type a request."
+    @Published var status = Desk.welcome
     @Published var working = false
     @Published var paused = false
     @Published var listening = false
@@ -85,7 +85,6 @@ final class Desk: ObservableObject {
     }
     @Published var invoices = InvoiceForm()
     var showSettings: () -> Void = {}
-    var showFiles: () -> Void = {}
     var showBar: () -> Void = {}
     var hideMarks: () -> Void = {}
     var mark: (CGRect) -> Void = { _ in }
@@ -311,7 +310,8 @@ final class Desk: ObservableObject {
 
     func resume() {
         paused = false
-        status = "Ready. Enable control when you want to act."
+        restorePreferences()
+        status = drive ? Self.welcome : "Control is off. Change it in Settings."
     }
 
     func resolve(_ accepted: Bool) {

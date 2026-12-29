@@ -112,7 +112,7 @@ final class FloatingPanel: NSPanel {
 @MainActor
 final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let desk = Desk()
-    let bar = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 408, height: 120),
+    let bar = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: Companion.width, height: 76),
                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
     var options: NSWindow?
     var highlighters: [NSPanel] = []
@@ -124,9 +124,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         desk.showBar = { [weak self] in self?.openBar() }
         desk.showSettings = { [weak self] in self?.settings(0) }
-        desk.showFiles = { [weak self] in self?.settings(2) }
         desk.showMail = { [weak self] in self?.settings(4) }
-        desk.showWorkbook = { [weak self] in self?.settings(3) }
         desk.hideMarks = { [weak self] in
             self?.highlighters.forEach { $0.orderOut(nil) }
             self?.highlighters.removeAll()
@@ -138,18 +136,18 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         desk.connect()
         bar.isOpaque = false
         bar.backgroundColor = .clear
-        bar.hasShadow = true
+        bar.hasShadow = false
         bar.isFloatingPanel = true
         bar.hidesOnDeactivate = false
         bar.isReleasedWhenClosed = false
-        bar.isMovableByWindowBackground = true
+        bar.isMovableByWindowBackground = false
         bar.level = .floating
         bar.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         bar.sharingType = .none
         let view = Companion(desk: desk, close: { [weak self] in self?.hideBar() },
                              resize: { [weak self] height in
             DispatchQueue.main.async { self?.resize(height) }
-        })
+        }, move: { [weak self] point in self?.move(to: point) })
         bar.contentView = NSHostingView(rootView: view)
         // Exercise the installed app's normal launch and termination handlers
         // without showing a window or subscribing to global input.
@@ -233,17 +231,30 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func place() {
-        if let frame = NSScreen.main?.visibleFrame {
-            bar.setFrameOrigin(NSPoint(x: frame.midX - 204, y: frame.minY + 32))
+        guard let frame = NSScreen.main?.visibleFrame else { return }
+        if let saved = UserDefaults.standard.string(forKey: "CompanionOrigin") {
+            let origin = NSPointFromString(saved)
+            if let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(origin) }) {
+                bar.setFrameOrigin(CompanionPosition.fit(origin, size: bar.frame.size, on: screen.visibleFrame))
+                return
+            }
         }
+        bar.setFrameOrigin(NSPoint(x: frame.midX - Companion.width / 2, y: frame.minY + 24))
+    }
+
+    func move(to origin: CGPoint) {
+        guard let frame = (bar.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let fitted = CompanionPosition.fit(origin, size: bar.frame.size, on: frame)
+        bar.setFrameOrigin(fitted)
+        UserDefaults.standard.set(NSStringFromPoint(fitted), forKey: "CompanionOrigin")
     }
 
     func resize(_ height: CGFloat) {
         guard height.isFinite, height > 20 else { return }
         var f = bar.frame
-        f.size = NSSize(width: 408, height: ceil(height))
+        f.size = NSSize(width: Companion.width, height: ceil(height))
         if let screen = bar.screen?.visibleFrame {
-            f.origin.y = max(screen.minY, min(f.minY, screen.maxY - f.height))
+            f.origin = CompanionPosition.fit(f.origin, size: f.size, on: screen)
         }
         if bar.frame != f { bar.setFrame(f, display: true) }
     }
@@ -276,9 +287,9 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         desk.mute()
         desk.stop("Choose a setting or return to your app.")
         if options == nil {
-            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 556, height: 538),
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: OptionsView.width, height: OptionsView.height),
                                styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-            win.title = "SkyDip"
+            win.title = "SkyDip Settings"
             win.isReleasedWhenClosed = false
             win.delegate = self
             win.center()
@@ -293,9 +304,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func hideBar() { desk.mute(); desk.stop(); bar.orderOut(nil) }
     @objc func openBar() { NSApp.unhideWithoutActivation(); bar.orderFrontRegardless() }
     @objc func optionsMenu() { settings(0) }
-    @objc func filesMenu() { settings(2) }
     @objc func mailMenu() { settings(4) }
-    @objc func bookMenu() { settings(3) }
     @objc func halt() { desk.mute(); desk.stop() }
     @objc func lock() { desk.privacyPause() }
     @objc func displayChange() { desk.stop("Display changed."); place() }

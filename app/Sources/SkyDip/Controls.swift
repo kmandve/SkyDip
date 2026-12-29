@@ -1,326 +1,286 @@
-import MiniSkydiveKit
 import AppKit
-import AVFoundation
+import MiniSkydiveKit
 import SwiftUI
-import UniformTypeIdentifiers
+
+/// Presentation follows the controller. Starting a recording is always
+/// explicit and an approval is never hidden behind a newer transcript.
+struct CompanionPhase {
+    let label: String
+    let color: Color
+    @MainActor init(_ desk: Desk) {
+        if desk.paused { (label, color) = ("Paused", MSDesign.amber) }
+        else if desk.review != nil { (label, color) = ("Review", MSDesign.amber) }
+        else if desk.working { (label, color) = ("Working", MSDesign.indigoHi) }
+        else if desk.listening { (label, color) = ("Listening", MSDesign.emerald) }
+        else { (label, color) = ("Voice off", .secondary) }
+    }
+}
+
+enum CompanionPosition {
+    static func fit(_ origin: CGPoint, size: CGSize, on frame: CGRect) -> CGPoint {
+        CGPoint(x: max(frame.minX, min(origin.x, frame.maxX - size.width)),
+                y: max(frame.minY, min(origin.y, frame.maxY - size.height)))
+    }
+}
 
 struct Companion: View {
+    static let width: CGFloat = 560
     @ObservedObject var desk: Desk
     var close: () -> Void
     var resize: (CGFloat) -> Void
+    var move: (CGPoint) -> Void = { _ in }
     @FocusState private var typing: Bool
     @State private var held = false
-    @Environment(\.accessibilityReduceTransparency) var solid
-    private func icon(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).frame(width: 22, height: 24).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(title).accessibilityLabel(title)
+    @State private var activity = false
+    @State private var dismissed = false
+    @State private var details = false
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var hasText: Bool { !desk.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var shouldShow: Bool {
+        if desk.paused { return false }
+        if desk.review != nil || desk.working || desk.canContinue || activity { return true }
+        guard !dismissed else { return false }
+        return !desk.caption.isEmpty || !desk.answer.isEmpty || !desk.drive ||
+            (desk.status != Desk.welcome && !desk.status.isEmpty && !desk.listening)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: desk.paused ? "pause.circle.fill" : "paperplane.fill")
-                    .foregroundStyle(desk.paused ? Color.secondary : Color.accentColor)
-                Text(desk.label).font(.system(size: 12, weight: .semibold))
-                if desk.working && desk.review == nil { ProgressView().controlSize(.small) }
-                if desk.screen { Image(systemName: "rectangle.dashed.badge.record").help("Reading the active window") }
-                Spacer()
-                if desk.direct {
-                    Button { desk.direct = false; desk.stop("Direct control off.") } label: {
-                        Label("Direct", systemImage: "cursorarrow.click.2").font(.caption.weight(.medium))
-                    }.buttonStyle(.plain).foregroundStyle(Color.orange).help("Turn off direct control")
-                }
-                Text(desk.route == .local ? "Local" : desk.route.rawValue).font(.caption).foregroundStyle(.secondary)
-                if !desk.paused {
-                    icon("pause.fill", "Privacy pause", desk.privacyPause)
-                }
-                icon("slider.horizontal.3", "Settings", desk.showSettings)
-                icon("minus", "Hide bar", close)
+        VStack(alignment: .center, spacing: 9) {
+            if shouldShow {
+                panel
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
+            bar
+        }
+        .padding(.horizontal, 12).padding(.vertical, 12)
+        .frame(width: Self.width).fixedSize(horizontal: false, vertical: true)
+        .background(GeometryReader { proxy in
+            Color.clear.onAppear { resize(proxy.size.height) }
+                .onChange(of: proxy.size.height) { resize($0) }
+        })
+        .onChange(of: desk.interaction) { _ in dismissed = false; details = false; activity = false }
+        .onChange(of: desk.caption) { _ in dismissed = false }
+        .onChange(of: desk.review?.id) { _ in details = false }
+        .onChange(of: desk.status) { _ in dismissed = false }
+        .onChange(of: desk.paused) { yes in
+            if yes { held = false; activity = false; typing = false }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shouldShow)
+        .tint(MSDesign.indigo)
+    }
+
+    private var bar: some View {
+        let phase = CompanionPhase(desk)
+        return HStack(spacing: 8) {
+            FloatingBarDragHandle(onMove: move).frame(width: 19, height: 40)
+            Button {
+                if desk.paused { desk.resume() }
+                else if desk.listening { desk.mute(); desk.status = Desk.welcome }
+                else { desk.listen() }
+            } label: {
+                CompanionVoicePill(active: desk.listening, speaking: desk.level > 0.06,
+                    label: phase.label.uppercased(), level: Double(desk.level), color: phase.color)
+            }.buttonStyle(.plain)
+                .help(desk.paused ? "Resume SkyDip" : "Toggle continuous voice (⌃⌥⌘V)")
+                .accessibilityLabel(desk.listening ? "Mute microphone" : (desk.paused ? "Resume" : "Start listening"))
+                .disabled(desk.review != nil || desk.checkingAccess)
             if desk.paused {
-                HStack { Text(desk.status).font(.callout); Spacer()
-                    Button("Resume", action: desk.resume)
-                }
-            } else if let review = desk.review {
-                Text(review.title).font(.headline)
-                if let note = review.note { Text(note).font(.caption).foregroundStyle(.secondary) }
-                ScrollView {
-                    Text(verbatim: review.details).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(height: 175)
-                if let crop = review.crop, let image = NSImage(data: crop) {
-                    Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 150)
-                    Toggle("Include current window images", isOn: $desk.includeCrop)
-                        .font(.callout)
-                }
-                HStack {
-                    Button("Cancel") { desk.stop("Cancelled.") }
-                    Spacer()
-                    Button(review.accept) {
-                        guard desk.review?.id == review.id,
-                              let event = NSApp.currentEvent, event.type == .leftMouseUp,
-                              event.cgEvent?.getIntegerValueField(.eventSourceUserData) != MiniSkydiveConstants.syntheticEventTag
-                        else { return }
-                        desk.resolve(true)
-                    }.buttonStyle(.borderedProminent)
-                }
+                Text("Microphone and vision paused").font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 1)
+                Button("Resume", action: desk.resume).buttonStyle(.borderedProminent).controlSize(.small)
             } else {
-                HStack(spacing: 6) {
-                    icon(desk.listening ? "mic.fill" : "mic.slash", desk.listening ? "Mute microphone" : "Start continuous voice") {
-                        desk.listen()
-                    }.foregroundStyle(desk.listening ? Color.accentColor : Color.secondary)
-                    TextField("Ask SkyDip or say “next tab”", text: $desk.prompt)
-                        .textFieldStyle(.plain).font(.system(size: 14))
-                        .focused($typing).onSubmit { submit() }
-                        .onChange(of: desk.prompt) { _ in
-                            desk.prepareReasoning(desk.prompt)
-                            if desk.working && !desk.prompt.isEmpty { desk.stop("Editing request.", preserve: true) }
-                        }
-                    if desk.listening {
-                        Capsule().fill(Color.accentColor).frame(width: 4, height: 5 + 17 * CGFloat(min(1, max(0, desk.level))))
+                TextField(desk.working ? "Correct or pause…" : "Ask SkyDip…", text: $desk.prompt)
+                    .font(.system(size: 13.5)).textFieldStyle(.plain).focused($typing)
+                    .accessibilityLabel("Ask SkyDip")
+                    .onSubmit { if hasText { submit() } }
+                    .onChange(of: desk.prompt) { value in
+                        if desk.working && !value.isEmpty { desk.stop("Editing request.", preserve: true) }
+                        desk.prepareReasoning(value)
                     }
-                    if desk.working {
-                        if desk.activeProgress?.resumable == true {
-                            Button("Pause") { desk.stop("Task paused.", preserve: true) }.controlSize(.small)
-                        }
-                        Button("Stop") { desk.stop() }.tint(.red).buttonStyle(.borderedProminent)
-                    } else if desk.prompt.isEmpty {
-                        Text(held ? "Release" : "Hold to talk")
-                            .font(.caption.weight(.medium)).padding(.horizontal, 9).padding(.vertical, 6)
-                            .background(Color.accentColor.opacity(held ? 0.23 : 0.10), in: Capsule())
-                            .contentShape(Capsule())
-                            .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
-                                if !held { held = true; desk.listen(hold: true) }
-                            }.onEnded { _ in
-                                held = false
-                                if desk.pushing { desk.voice.finish() }
-                            })
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { desk.listen() }
-                    } else {
-                        if desk.drive {
-                            Button("Task") {
-                                let goal = desk.prompt
-                                typing = false
-                                desk.run("Task " + goal)
-                            }.help("Run a goal or a sequence across named apps").controlSize(.small)
-                        }
-                        icon("arrow.up.circle.fill", "Run request", submit).font(.title2).foregroundStyle(Color.accentColor)
+                    .disabled(desk.review != nil || desk.checkingAccess)
+                if desk.working {
+                    Button { desk.stop("Stopped.", preserve: true) } label: {
+                        Label("Stop", systemImage: "stop.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white).padding(.horizontal, 11).frame(height: 30)
+                            .background(MSDesign.rose, in: Capsule())
+                    }.buttonStyle(.plain).help("Stop now (Esc)")
+                } else if hasText {
+                    Button(action: submit) {
+                        Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white).frame(width: 30, height: 30)
+                            .background(MSDesign.indigo, in: Circle())
+                    }.buttonStyle(.plain).accessibilityLabel("Run request").help("Run request (Return)")
+                } else if !desk.listening || held {
+                    holdButton
+                } else {
+                    Text(desk.route == .local ? "On device" : desk.route.rawValue)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                }
+            }
+            Rectangle().fill(.primary.opacity(0.14)).frame(width: 1, height: 18)
+            HStack(spacing: 1) {
+                if !desk.paused {
+                    CompanionTool(desk.aloud ? "speaker.wave.2.fill" : "speaker.slash", active: desk.aloud,
+                                  help: desk.aloud ? "Mute spoken replies" : "Read replies aloud") {
+                        desk.aloud.toggle()
+                        if !desk.aloud { desk.output.stop() }
+                        desk.rememberPreferences()
                     }
-                }.padding(.horizontal, 9).frame(height: 38)
-                 .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+                    CompanionTool("list.bullet.rectangle", active: activity, help: "Current task") { activity.toggle() }
+                }
+                CompanionTool("gearshape", help: "Settings (⌘,)", action: desk.showSettings)
+                CompanionTool("minus", help: "Hide and mute (⌃⌥⌘S)", action: close)
+            }
+        }
+        .companionCapsule(width: Self.width - 24, highlighted: desk.listening || typing || desk.working)
+        .contextMenu {
+            Button("Settings…", action: desk.showSettings)
+            Button(desk.paused ? "Resume" : "Pause microphone and vision") {
+                if desk.paused { desk.resume() } else { desk.privacyPause() }
+            }
+            Divider()
+            Button("Hide SkyDip", action: close)
+            Button("Quit SkyDip") { NSApp.terminate(nil) }
+        }
+    }
+
+    private var holdButton: some View {
+        Text(held ? "Release" : "Hold to talk")
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(held ? MSDesign.indigo : Color.primary)
+            .padding(.horizontal, 10).frame(height: 30)
+            .background(held ? MSDesign.indigo.opacity(0.18) : Color.primary.opacity(0.07), in: Capsule())
+            .contentShape(Capsule()).fixedSize()
+            .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
+                if !held { held = true; typing = false; desk.listen(hold: true) }
+            }.onEnded { _ in
+                held = false
+                if desk.pushing { desk.voice.finish() }
+            })
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { desk.listen() }
+            .help("Hold while speaking. Release to run the command.")
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let review = desk.review { approval(review) }
+            else {
+                HStack(spacing: 7) {
+                    if desk.working { ProgressView().controlSize(.small) }
+                    else {
+                        Image(systemName: desk.canContinue ? "pause.circle" : desk.screen ? "viewfinder" : "waveform")
+                            .foregroundStyle(desk.canContinue ? MSDesign.amber : MSDesign.indigoHi)
+                    }
+                    Text(desk.screen ? "Reading active window" : (desk.working ? "Working" : desk.label))
+                        .font(.system(size: 12, weight: .semibold))
+                    if !desk.stepsDone.isEmpty {
+                        Text("·  \(desk.stepsDone.count) verified").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if desk.working && desk.activeProgress?.resumable == true {
+                        Button("Pause") { desk.stop("Task paused.", preserve: true) }.controlSize(.small)
+                    } else if !desk.working && !desk.canContinue {
+                        CompanionTool("xmark", help: "Dismiss result") { activity = false; dismissed = true }
+                    }
+                }
                 if !desk.caption.isEmpty {
-                    Text(verbatim: desk.caption).lineLimit(2).font(.callout).textSelection(.enabled)
+                    Text(verbatim: desk.caption).font(.system(size: 13, weight: .medium))
+                        .lineLimit(3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                if !desk.answer.isEmpty {
+                    ScrollView {
+                        Text(verbatim: desk.answer).font(.system(size: 14)).lineSpacing(3)
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxHeight: 190).fixedSize(horizontal: false, vertical: true)
+                }
+                if activity {
+                    if desk.stepsDone.isEmpty {
+                        Text("No verified actions in this request.").foregroundStyle(.secondary).font(.callout)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 7) {
+                                ForEach(Array(desk.stepsDone.enumerated()), id: \.offset) { row in
+                                    Label(row.element, systemImage: "checkmark.circle.fill")
+                                        .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(maxHeight: 145)
+                    }
                 }
                 if !desk.sources.entries.isEmpty {
                     HStack {
-                        Text("\(desk.sources.entries.count) selections in memory").font(.caption)
+                        Text("\(desk.sources.entries.count) selections in memory")
                         Spacer()
-                        Button("Compare") { desk.run("Compare selections") }
-                            .disabled(desk.sources.entries.count < 2)
+                        Button("Compare") { desk.run("Compare selections") }.disabled(desk.sources.entries.count < 2)
                         Button("Forget") { desk.run("Forget selections") }
-                    }.buttonStyle(.link).font(.caption)
+                    }.font(.caption).buttonStyle(.link)
                 }
-                if !desk.stepsDone.isEmpty || desk.canContinue {
-                    HStack {
-                        Label("\(desk.stepsDone.count) verified", systemImage: "checkmark.circle")
-                        Text(verbatim: desk.stepsDone.last ?? "").lineLimit(1).foregroundStyle(.secondary)
-                        Spacer()
-                        if desk.canContinue && !desk.working {
-                            Button("Continue") { desk.run("Continue task") }.buttonStyle(.link)
-                        }
-                    }.font(.caption)
+                if !desk.fallbackReason.isEmpty {
+                    Text(desk.fallbackReason).foregroundStyle(.secondary).font(.caption).lineLimit(2)
                 }
-                if desk.canContinue && !desk.working {
-                    HStack {
-                        Text(desk.checkpoint?.uncertain == true ? "Continue checks the result without repeating input." :
-                            "Change the next step with “continue task …”").font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Discard") { desk.stop("Task discarded.") }.buttonStyle(.link).font(.caption)
-                    }
-                }
-                if !desk.answer.isEmpty {
-                    ScrollView { Text(verbatim: desk.answer).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                        .frame(maxHeight: 170)
-                }
-                HStack {
-                    Text(verbatim: desk.status).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                    Spacer()
+                HStack(spacing: 8) {
+                    Text(verbatim: desk.status).font(.callout).foregroundStyle(.secondary)
+                        .textSelection(.enabled).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
                     if !desk.drive {
-                        Button("Set up control", action: desk.showSettings).buttonStyle(.link).font(.caption)
+                        Button("Enable control", action: desk.showSettings).controlSize(.small)
+                    } else if desk.canContinue && !desk.working {
+                        Button("Discard") { desk.stop("Task discarded.") }.controlSize(.small)
+                        Button("Continue") { desk.run("Continue task") }.controlSize(.small).buttonStyle(.borderedProminent)
                     }
                 }
             }
-        }.padding(.horizontal, 15).padding(.vertical, 12)
-            .frame(width: 408).fixedSize(horizontal: false, vertical: true)
-            .background(solid ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.regularMaterial),
-                        in: RoundedRectangle(cornerRadius: 19))
-            .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(.primary.opacity(0.12)))
-            .background(GeometryReader { proxy in
-                Color.clear.onAppear { resize(proxy.size.height) }
-                    .onChange(of: proxy.size.height) { resize($0) }
-            })
+        }
+        .padding(.horizontal, 18).padding(.vertical, 14)
+        .frame(width: Self.width - 42, alignment: .leading)
+        .background(solid ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.regularMaterial),
+                    in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(.primary.opacity(0.12), lineWidth: 0.8))
     }
 
-    func submit() {
+    private func approval(_ review: Review) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(review.title, systemImage: review.note == nil ? "hand.raised" : "lock.shield")
+                .font(.headline)
+            if let note = review.note { Text(note).font(.callout).fixedSize(horizontal: false, vertical: true) }
+            if review.details.hasPrefix("Review the exact text below.") {
+                Text("Includes your request and the text shown in the preview. Your audio stays on this Mac.")
+                    .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
+                DisclosureGroup("Preview text", isExpanded: $details) {
+                    ScrollView { Text(verbatim: review.details).font(.caption).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                        .frame(height: 138)
+                }.font(.callout)
+            } else {
+                ScrollView { Text(verbatim: review.details).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(maxHeight: 175).fixedSize(horizontal: false, vertical: true)
+            }
+            if let crop = review.crop, let image = NSImage(data: crop) {
+                Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 150)
+                Toggle(review.note == nil ? "Include this window image" : "Include images from this window during the task",
+                       isOn: $desk.includeCrop).font(.callout)
+            }
+            HStack {
+                Button("Cancel") { desk.stop("Cancelled.") }
+                Spacer()
+                Button(review.accept) {
+                    guard desk.review?.id == review.id, let event = NSApp.currentEvent,
+                          [.leftMouseUp, .keyDown].contains(event.type),
+                          event.cgEvent?.getIntegerValueField(.eventSourceUserData) != MiniSkydiveConstants.syntheticEventTag
+                    else { return }
+                    desk.resolve(true)
+                }.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: [.command])
+            }
+        }
+    }
+
+    private func submit() {
         let text = desk.prompt
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         typing = false
         desk.run(text)
-    }
-}
-
-struct OptionsView: View {
-    @ObservedObject var desk: Desk
-    @State private var access = AXIsProcessTrusted()
-    @State private var capture = CGPreflightScreenCaptureAccess()
-    @State private var audio = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-
-    private func refreshPermissions() {
-        access = AXIsProcessTrusted()
-        capture = CGPreflightScreenCaptureAccess()
-        audio = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-    }
-    @State var tab: Int
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Image(systemName: "paperplane.circle.fill").font(.largeTitle).foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading) {
-                    Text("SkyDip").font(.title2.weight(.semibold))
-                    Text(desk.paused ? "Privacy pause is active" : "Voice and shortcuts run on your Mac").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(desk.paused ? "Resume" : "Privacy pause") { if desk.paused { desk.resume() } else { desk.privacyPause() } }
-            }
-            TabView(selection: $tab) {
-                general.tabItem { Label("General", systemImage: "slider.horizontal.3") }.tag(0)
-                models.tabItem { Label("Reasoning", systemImage: "brain") }.tag(1)
-                MailboxView(desk: desk).tabItem { Label("Mail", systemImage: "envelope") }.tag(4)
-            }.disabled(desk.paused)
-            HStack {
-                Button("Quit SkyDip") { NSApp.terminate(nil) }
-                Spacer()
-                Button("Back to bar") { desk.closeMailbox(); NSApp.keyWindow?.orderOut(nil); NSApp.hide(nil); desk.showBar() }
-            }
-        }.padding(18).frame(width: 556, height: 538)
-            .onDisappear { desk.rememberPreferences() }
-    }
-
-    var general: some View {
-        Form {
-            Section {
-                TextField("My profile name", text: $desk.displayName)
-                Toggle("Control the foreground app", isOn: $desk.drive)
-                    .onChange(of: desk.drive) { enable in
-                        if !enable { desk.direct = false }
-                        desk.stop(enable ? "Control enabled." : "Control off.")
-                        if enable && !AXIsProcessTrusted() {
-                            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-                            _ = AXIsProcessTrustedWithOptions(options)
-                            desk.status = "Grant Accessibility in System Settings, then switch to the app you want to control."
-                        }
-                    }
-                Text("Allow Accessibility, then focus a browser and say “next tab”. Press Esc to stop. Physical input takes over.").font(.caption)
-                Toggle("Direct Control", isOn: $desk.direct)
-                    .disabled(!desk.drive)
-                    .onChange(of: desk.direct) { _ in desk.stop("Control mode changed.") }
-                Text("Let tasks click and fill fields without reviewing each step. Unlabeled clicks can have unintended effects. Use trusted windows. Esc stops input.").font(.caption)
-                Toggle("Use window images for visual requests", isOn: $desk.images)
-                    .onChange(of: desk.images) { enable in
-                        if enable && !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
-                        if !enable { desk.stop("Window images disabled.") }
-                    }
-                Text("Sample the active window during speech and tasks. Requires Screen Recording. Sharing an image needs separate approval.").font(.caption)
-                Toggle("Use the Mac’s language for dictation", isOn: $desk.useSystemDictation)
-                    .disabled(desk.listening)
-                Text("Uses installed on-device speech. Commands still use English.").font(.caption)
-                Toggle("Read results aloud when the microphone is off", isOn: $desk.aloud)
-            }
-            Section("Permissions on this Mac") {
-                LabeledContent("Accessibility", value: access ? "Allowed" : "Needed for control")
-                LabeledContent("Screen Recording", value: capture ? "Allowed" : "Optional for images")
-                LabeledContent("Microphone", value: audio ? "Allowed" : "Optional for voice")
-                Button("Check again", action: refreshPermissions)
-                Text("Manage access in System Settings → Privacy & Security. Reopen SkyDip after a change if needed.").font(.caption)
-            }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                refreshPermissions()
-            }
-            Section("Exclude apps by bundle ID") {
-                TextField("Comma-separated IDs", text: $desk.exclusions)
-                    .onChange(of: desk.exclusions) { _ in desk.stop("Exclusions changed.") }
-                Text("Terminals, password managers and System Settings are excluded automatically.").font(.caption)
-            }
-            Section {
-                Text("Try “switch to Safari then next tab”, “replace City with Denver” or “hover at 160, 240”. Use “then wait for Results” to check an outcome.").font(.callout)
-            }
-        }.formStyle(.grouped)
-    }
-
-    var models: some View {
-        Form {
-            Picker("Reasoning", selection: $desk.route) {
-                ForEach(Route.allCases, id: \.self) { r in Text(r.rawValue).tag(r) }
-            }.onChange(of: desk.route) { _ in desk.resetProfile() }
-            if desk.route == .local {
-                Text("Use Apple Intelligence when available. Speech and everyday shortcuts always run locally.").font(.callout)
-            } else {
-                CloudSettings(desk: desk)
-            }
-        }.formStyle(.grouped)
-    }
-}
-
-struct FilesView: View {
-    @ObservedObject var desk: Desk
-    var body: some View {
-        Form {
-            Section("Local CSV files · UTF-8 · up to 2 MiB each") {
-                Button(desk.invoices.billName) { pick(bills: true) }
-                Text("Invoices need invoice_id, due_date, amount.").font(.caption)
-                Button(desk.invoices.paymentName) { pick(bills: false) }
-                Text("Payments need invoice_id, amount. Optional paid_date and payment_id.").font(.caption)
-                TextField("As of (YYYY-MM-DD)", text: $desk.invoices.asOf)
-                    .onChange(of: desk.invoices.asOf) { _ in desk.invoices.clearResult() }
-                TextField("Due month (optional YYYY-MM)", text: $desk.invoices.month)
-                    .onChange(of: desk.invoices.month) { _ in desk.invoices.clearResult() }
-                TextField("Exclude IDs, comma separated", text: $desk.invoices.excluded)
-                    .onChange(of: desk.invoices.excluded) { _ in desk.invoices.clearResult() }
-                Text("Use trusted files. Formulas remain in the exported copy. Original files stay untouched.").font(.caption)
-            }.disabled(desk.working)
-            HStack {
-                Button("Compare") { desk.previewCSV() }.disabled(desk.working || desk.invoices.bills == nil || desk.invoices.payments == nil)
-                Button("Save new copy…", action: save).disabled(desk.invoices.output == nil || desk.working)
-                Button("Clear") { desk.stop(); desk.invoices = InvoiceForm() }
-            }
-            Text(desk.invoices.summary).fontWeight(.medium)
-            if !desk.invoices.details.isEmpty { Text(desk.invoices.details).font(.caption).textSelection(.enabled) }
-        }.formStyle(.grouped)
-    }
-    func pick(bills: Bool) {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
-        guard panel.runModal() == .OK, !desk.paused, let url = panel.url else { return }
-        do {
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            guard let bytes = try handle.read(upToCount: 2_097_153), bytes.count <= 2_097_152,
-                  let data = String(data: bytes, encoding: .utf8) else { throw SkyError("Use a UTF-8 CSV file up to 2 MiB.") }
-            desk.invoices.clearResult()
-            if bills { desk.invoices.bills = data; desk.invoices.billName = url.lastPathComponent }
-            else { desk.invoices.payments = data; desk.invoices.paymentName = url.lastPathComponent }
-        } catch { desk.invoices.summary = error.localizedDescription }
-    }
-    func save() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = "SkyDip-reviewed.csv"
-        guard panel.runModal() == .OK, !desk.paused, let csv = desk.invoices.output, let url = panel.url else { return }
-        do {
-            let data = Data(csv.utf8)
-            try data.write(to: url, options: .withoutOverwriting)
-            guard try Data(contentsOf: url) == data else { throw SkyError("Could not verify the saved copy.") }
-            desk.invoices.summary = "Verified the saved copy."
-        } catch { desk.invoices.summary = error.localizedDescription }
     }
 }

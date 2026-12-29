@@ -2,25 +2,6 @@ import AppKit
 import MiniSkydiveKit
 import SwiftUI
 
-// MARK: - MiniSkydive Adaptive Design Tokens (Light/Dark macOS Material + Indigo/Cyan/Emerald Spectrum)
-
-enum MSDesign {
-    static func adaptive(_ lightHex: UInt32, _ darkHex: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
-        Color(nsColor: NSColor(name: nil) { app in
-            let isDark = app.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua]) != nil
-            return isDark ? NSColor(hex: darkHex, alpha: darkAlpha) : NSColor(hex: lightHex, alpha: lightAlpha)
-        })
-    }
-
-    static let indigo = adaptive(0x4F46E5, 0x6366F1)
-    static let indigoHi = adaptive(0x6366F1, 0x818CF8)
-    static let sky = adaptive(0x06B6D4, 0x22D3EE)
-    static let emerald = adaptive(0x059669, 0x10B981)
-    static let amber = adaptive(0xD97706, 0xF59E0B)
-    static let rose = adaptive(0xE11D48, 0xFB7185)
-    static let purple = adaptive(0x7C3AED, 0xA855F7)
-}
-
 struct IndigoSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack {
@@ -193,33 +174,8 @@ struct FloatingCompanionView: View {
                     vm.setLive(true)
                 }
             } label: {
-                HStack(spacing: 7) {
-                    ZStack {
-                        Circle()
-                            .fill(vm.liveEnabled ? info.color.opacity(0.18) : Color.primary.opacity(0.08))
-                            .frame(width: 30, height: 30)
-                        if vm.liveEnabled {
-                            BarWaveform(speaking: vm.isSpeaking, level: Double(vm.micLevel), color: info.color)
-                        } else {
-                            Image(systemName: "mic.slash.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Text(info.label)
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(vm.liveEnabled ? info.color : .secondary)
-                        .lineLimit(1)
-                        .frame(maxWidth: 116, alignment: .leading)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.trailing, 4)
-                }
-                .padding(.leading, 3)
-                .padding(.trailing, 6)
-                .frame(height: 36)
-                .background(Capsule().fill(vm.liveEnabled ? info.color.opacity(0.15) : Color.primary.opacity(0.08)))
-                .overlay(Capsule().strokeBorder(vm.liveEnabled ? info.color.opacity(0.72) : Color.primary.opacity(0.30), lineWidth: 1.2))
-                .clipShape(Capsule())
+                CompanionVoicePill(active: vm.liveEnabled, speaking: vm.isSpeaking,
+                                   label: info.label, level: Double(vm.micLevel), color: info.color)
             }
             .buttonStyle(.plain)
             .help("\(vm.liveEnabled ? String(localized: "Pause") : String(localized: "Resume")) \(String(localized: "voice and screen watching")) (\(vm.shortcut(for: .toggleVoice).displayName))")
@@ -306,39 +262,11 @@ struct FloatingCompanionView: View {
             Divider()
             Button("Quit MiniSkydive (⌘Q)") { NSApp.terminate(nil) }
         }
-        .padding(.horizontal, 9)
-        .frame(width: barWidth, height: 52)
-        .background(
-            Capsule()
-                .fill(.regularMaterial)
-                .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
-        )
-        .overlay(
-            Capsule()
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            (vm.isSpeaking || inputFocused ? MSDesign.sky : MSDesign.indigo).opacity(vm.isSpeaking || inputFocused ? 0.95 : 0.72),
-                            (vm.isSpeaking || inputFocused ? MSDesign.indigo : MSDesign.sky).opacity(vm.isSpeaking || inputFocused ? 0.90 : 0.60),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: vm.isSpeaking || inputFocused ? 1.8 : 1.5
-                )
-        )
+        .companionCapsule(width: barWidth, highlighted: vm.isSpeaking || inputFocused)
     }
 
     private func barIconButton(_ icon: String, active: Bool, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(active ? MSDesign.indigo : .secondary)
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(active ? MSDesign.indigo.opacity(0.14) : Color.clear))
-        }
-        .buttonStyle(.plain)
-        .help(help)
+        CompanionTool(icon, active: active, help: help, action: action)
     }
 
     // MARK: - Connection Alert
@@ -802,27 +730,5 @@ struct FloatingCompanionView: View {
         let f = DateFormatter()
         f.dateFormat = "EEE"
         return f.string(from: date)
-    }
-}
-
-/// Compact 4-bar animated sine-wave + mic-boosted waveform inside the MiniSkydive Floating Bar.
-private struct BarWaveform: View {
-    let speaking: Bool
-    let level: Double
-    let color: Color
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 0.08)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2.2) {
-                ForEach(0..<4, id: \.self) { i in
-                    let w: [Double] = [0.55, 1.0, 0.82, 0.50]
-                    let wave = 0.28 + 0.24 * abs(sin(t * (speaking ? 10.0 : 3.2) + Double(i) * 1.1))
-                    let boost = min(1.0, level * 1.7 + (speaking ? 0.42 : 0.0))
-                    let h = max(4, min(16, (wave + boost * 0.72) * w[i] * 16))
-                    Capsule().fill(color).frame(width: 2.4, height: h)
-                }
-            }
-        }
     }
 }

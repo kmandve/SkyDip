@@ -1,0 +1,87 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import MiniSkydiveKit
+@testable import SkyDip
+
+@MainActor
+struct SkyDipCompanionTests {
+    @Test func safetyStatesAndLiveStatus() {
+        let desk = Desk()
+        #expect(CompanionPhase(desk).label == "Voice off")
+        desk.listening = true
+        #expect(CompanionPhase(desk).label == "Listening")
+        desk.working = true
+        #expect(CompanionPhase(desk).label == "Working")
+        desk.review = Review(title: "Review", details: "Select seat", accept: "Select")
+        #expect(CompanionPhase(desk).label == "Review")
+        desk.privacyPause()
+        #expect(CompanionPhase(desk).label == "Paused")
+        #expect(!desk.working && !desk.listening && !desk.direct)
+    }
+
+    @Test func savedPositionIsScreenBounded() {
+        let display = CGRect(x: -1600, y: 40, width: 1600, height: 960)
+        let size = CGSize(width: 560, height: 520)
+        let position = CompanionPosition.fit(CGPoint(x: -150, y: 910), size: size, on: display)
+        #expect(display.contains(CGRect(origin: position, size: size)))
+        #expect(CompanionPosition.fit(CGPoint(x: -1400, y: 67), size: size, on: display) == CGPoint(x: -1400, y: 67))
+    }
+
+    static nonisolated let snapshots = ProcessInfo.processInfo.environment["SKYDIP_RENDER_DIRECTORY"]
+    @Test(.enabled(if: snapshots != nil))
+    func offscreenPreviews() async throws {
+        let folder = URL(fileURLWithPath: try #require(Self.snapshots), isDirectory: true)
+        _ = NSApplication.shared.setActivationPolicy(.prohibited)
+        let desk = Desk()
+        let old = UserDefaults.standard.object(forKey: "DisplayName")
+        defer { UserDefaults.standard.set(old, forKey: "DisplayName"); desk.privacyPause() }
+        desk.displayName = "Keiran Bell"
+        desk.drive = true
+        desk.direct = true
+        func draw<V: View>(_ name: String, _ root: V, width: CGFloat, scheme: ColorScheme) async throws {
+            let view = NSHostingView(rootView: root.environment(\.colorScheme, scheme))
+            view.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+            view.layoutSubtreeIfNeeded()
+            let size = view.fittingSize
+            #expect(size.width <= width + 1 && size.height > 40 && size.height < 780)
+            view.frame = NSRect(origin: .zero, size: size)
+            let panel = NSPanel(contentRect: view.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.contentView = view
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let data = try #require(rep.representation(using: .png, properties: [:]))
+            let name = name + (scheme == .dark ? "-dark" : "-light")
+            try data.write(to: folder.appendingPathComponent(name + ".png"), options: .withoutOverwriting)
+            print("render \(name) \(Int(size.width)) × \(Int(size.height)) pts")
+            panel.contentView = nil
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            desk.caption = ""
+            desk.answer = ""
+            desk.status = Desk.welcome
+            desk.review = nil
+            desk.listening = false
+            desk.working = false
+            desk.route = .sail
+            let bar = Companion(desk: desk, close: {}, resize: { _ in })
+            try await draw("bar", bar, width: Companion.width, scheme: scheme)
+            desk.caption = "Which train gets me there before noon?"
+            desk.answer = "Take the 9:15 express. It arrives at 11:35, with 25 minutes to spare."
+            desk.status = "Answer ready."
+            try await draw("answer", bar, width: Companion.width, scheme: scheme)
+            desk.working = true
+            desk.review = Review(title: "Share with Sail and DeepSeek?", details: "Compare the departures, ignoring unavailable seats. Return only the earliest arrival.", accept: "Share for this task", note: "Only this task in this window.")
+            try await draw("review", bar, width: Companion.width, scheme: scheme)
+            desk.review = nil
+            desk.working = false
+            for tab in [0, 1, 2] {
+                try await draw("settings-\(tab)", OptionsView(desk: desk, tab: tab), width: OptionsView.width, scheme: scheme)
+            }
+        }
+    }
+}
