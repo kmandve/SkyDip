@@ -130,10 +130,10 @@ public final class SkyDipInput: @unchecked Sendable {
 
     /// The last cancellation check and the native post form one atomic operation.
     /// Keep slow AX reads, launches and verification outside this critical section.
-    fileprivate func issue(_ expected: UInt64, _ send: () -> Void) -> Bool {
+    fileprivate func issue(_ expected: UInt64, before deadline: TimeInterval, _ send: () -> Void) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard expected == epoch else { return false }
+        guard expected == epoch, ProcessInfo.processInfo.systemUptime < deadline else { return false }
         send()
         return true
     }
@@ -149,12 +149,13 @@ public final class SkyDipInput: @unchecked Sendable {
     }
 
     public func execute(_ command: SkyDipCommand, target: SkyDipTarget?, generation: UInt64,
-                        id: UUID = UUID(), observeDispatch: ((SkyDipDispatch) -> Void)? = nil) async -> SkyDipResult {
+                        id: UUID = UUID(), deadline: TimeInterval = .infinity,
+                        observeDispatch: ((SkyDipDispatch) -> Void)? = nil) async -> SkyDipResult {
         let expires = ProcessInfo.processInfo.systemUptime + 1
         return await withTaskCancellationHandler(operation: {
             await withCheckedContinuation { continuation in
                 queue.async {
-                    let permit = SkyDipPermit(owner: self, generation: generation, observe: observeDispatch)
+                    let permit = SkyDipPermit(owner: self, generation: generation, deadline: deadline, observe: observeDispatch)
                     guard permit.active else { return continuation.resume(returning: .stopped) }
                     if self.receiptEpoch != generation {
                         self.receiptEpoch = generation
@@ -298,13 +299,14 @@ public struct SkyDipDispatch: Sendable {
 struct SkyDipPermit {
     let owner: SkyDipInput
     let generation: UInt64
+    var deadline: TimeInterval = .infinity
     var observe: ((SkyDipDispatch) -> Void)? = nil
-    var active: Bool { owner.generation == generation }
+    var active: Bool { owner.generation == generation && ProcessInfo.processInfo.systemUptime < deadline }
 
     func issue(at point: CGPoint? = nil, kind: SkyDipDispatch.Kind = .key, _ send: () -> Void) -> Bool {
-        guard let observe else { return owner.issue(generation, send) }
+        guard let observe else { return owner.issue(generation, before: deadline, send) }
         var timestamp: ContinuousClock.Instant?
-        let sent = owner.issue(generation) {
+        let sent = owner.issue(generation, before: deadline) {
             timestamp = .now
             send()
         }

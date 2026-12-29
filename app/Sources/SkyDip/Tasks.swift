@@ -28,13 +28,14 @@ extension Desk {
     }
 
     func suspend(_ progress: SkyDipProgress) {
-        guard progress.resumable else { return }
+        guard progress.resumable, progress.allowsWork(at: uptime) else { return }
         checkpoint = progress
         canContinue = true
-        continuationDeadline = uptime + 120
+        let left = min(120, max(0, progress.deadline - uptime))
+        continuationDeadline = min(progress.deadline, uptime + left)
         progressExpiry?.cancel()
         progressExpiry = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(120)) } catch { return }
+            do { try await Task.sleep(for: .seconds(left)) } catch { return }
             self?.clearProgress()
         }
     }
@@ -442,6 +443,7 @@ extension Desk {
     }
 
     func startSteps(_ steps: [SkyDipStep], scope: UUID, generation: UInt64, pid: pid_t?) async throws -> String {
+        let started = uptime
         guard drive, requireAccess() else { throw SkyError("Enable control in SkyDip settings.") }
         try guardCurrent(scope)
         // An explicit launch can start on an empty desktop or in an excluded app.
@@ -452,7 +454,7 @@ extension Desk {
             guard steps.count > 1 else { return message }
             guard let target = await input.target(), target.bundleID == bundle else { throw SkyDipBlock.changed }
             try guardCurrent(scope)
-            var progress = SkyDipProgress(start: target, steps: steps)
+            var progress = SkyDipProgress(start: target, steps: steps, started: started)
             try progress.begin("open " + bundle)
             try progress.arrived(target, bundle: bundle)
             try progress.verify(.init(.verified, message))
@@ -462,7 +464,7 @@ extension Desk {
               !SkyVision.isExcluded(start.bundleID, exclusions: exclusions) else {
             throw SkyError("Focus the window you want me to use.")
         }
-        return try await runSteps(SkyDipProgress(start: start, steps: steps),
+        return try await runSteps(SkyDipProgress(start: start, steps: steps, started: started),
                                   scope: scope, generation: generation, pid: pid)
     }
 
@@ -470,7 +472,7 @@ extension Desk {
         var job = initial
         defer { if interaction == scope { activeProgress = nil } }
         var refreshes = 0
-        let deadline = uptime + SkyDipProgress.timeLimit
+        let deadline = job.deadline
         stepsDone = job.history
         do {
             try guardCurrent(scope)
@@ -478,12 +480,12 @@ extension Desk {
             while let step = job.current {
                 try guardCurrent(scope)
                 activeProgress = job
+                guard job.allowsWork(at: uptime) else { throw SkyDipBlock.limit }
                 if job.uncertain {
                     try await verifyPending(&job, scope: scope)
                     stepsDone = job.history
                     continue
                 }
-                guard uptime < deadline else { throw SkyDipBlock.limit }
                 status = "Step \(job.index + 1) of \(job.steps.count) · \(job.history.count) verified"
                 var next: SkyDipCommand
                 var page: TaskPage

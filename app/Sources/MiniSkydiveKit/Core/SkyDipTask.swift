@@ -260,6 +260,10 @@ public struct SkyDipProgress: Sendable {
     public static let maxDecisions = 48
     public static let maxEffects = 96
     public static let timeLimit: TimeInterval = 720
+    public let deadline: TimeInterval
+    public func allowsWork(at now: TimeInterval) -> Bool {
+        now.isFinite && deadline.isFinite && now < deadline
+    }
     public private(set) var start: SkyDipTarget
     public private(set) var steps: [SkyDipStep]
     public private(set) var index = 0
@@ -309,9 +313,10 @@ public struct SkyDipProgress: Sendable {
     }
     private var completedControls = [SkyDipCandidate]()
 
-    public init(start: SkyDipTarget, steps: [SkyDipStep]) {
+    public init(start: SkyDipTarget, steps: [SkyDipStep], started: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         self.start = start
         self.steps = steps
+        deadline = started + Self.timeLimit
     }
     public var current: SkyDipStep? { steps.indices.contains(index) ? steps[index] : nil }
 

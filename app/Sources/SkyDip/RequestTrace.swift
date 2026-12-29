@@ -85,7 +85,9 @@ extension Desk {
         let step = UUID()
         measuring?.enqueue(step)
         let scope = interaction
-        let result = await input.execute(command, target: target, generation: generation, id: step) { [weak self] event in
+        let deadline = activeProgress?.deadline ?? .infinity
+        let result = await input.execute(command, target: target, generation: generation, id: step,
+                                         deadline: deadline) { [weak self] event in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.interaction == scope, self.input.generation == generation,
                       self.measuring?.id == request, !self.paused else { return }

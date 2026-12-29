@@ -39,6 +39,23 @@ struct SkyDipTaskTests {
         #expect(state.current == nil)
     }
 
+    @Test func correctingAndResumingCannotRefillTheTaskClock() throws {
+        var state = SkyDipProgress(start: target, steps: [.goal("Read the best option")], started: 20)
+        try state.decision()
+        try state.revise("exclude shipping")
+        let resumed = state
+        #expect(resumed.deadline == 20 + SkyDipProgress.timeLimit && resumed.decisions == 1)
+        #expect(resumed.allowsWork(at: resumed.deadline - 0.01))
+        #expect(!resumed.allowsWork(at: resumed.deadline))
+        #expect(!resumed.allowsWork(at: .nan))
+        let input = SkyDipInput()
+        var count = 0
+        let permit = SkyDipPermit(owner: input, generation: input.generation, deadline: 0)
+        #expect(!permit.active)
+        let sent = permit.issue { count += 1 }
+        #expect(!sent && count == 0)
+    }
+
     @Test func mailAndLinkCommandsNeverBecomeGoals() throws {
         let combined = "open email from Mira Chen about Project briefing then click link View agenda"
         for request in [combined, "Please \(combined).", "Task: \(combined)", "Task \(combined)"] {
