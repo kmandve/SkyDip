@@ -9,7 +9,7 @@ struct SkyDipEnrollmentTests {
         let domain = "SkyDip-test-\(UUID().uuidString)"
         let prefs = try #require(UserDefaults(suiteName: domain))
         defer { prefs.removePersistentDomain(forName: domain) }
-        let desk = Desk()
+        let desk = Desk(service: Service(localOnly: false))
         let access = CloudAccess(route: .sail, key: "sk-test-no-network", balance: "4")
         desk.route = .sail
         desk.cloudAccess = access
@@ -37,7 +37,7 @@ struct SkyDipEnrollmentTests {
         CloudEnrollment.remember(access, approved: true, defaults: prefs)
         #expect(CloudEnrollment.selected(prefs) == .sail)
         #expect(!String(describing: prefs.persistentDomain(forName: domain)).contains(key))
-        let desk = Desk()
+        let desk = Desk(service: Service(localOnly: false))
         try desk.restoreCloud(prefs) { route in
             #expect(route == .sail)
             return key
@@ -56,7 +56,7 @@ struct SkyDipEnrollmentTests {
         defer { prefs.removePersistentDomain(forName: domain) }
         let access = CloudAccess(route: .sail, key: "sk-mock", balance: "3")
         CloudEnrollment.remember(access, approved: true, defaults: prefs)
-        let desk = Desk()
+        let desk = Desk(service: Service(localOnly: false))
         try desk.restoreCloud(prefs) { _ in nil }
         #expect(desk.route == .local && desk.cloudAccess == nil && !desk.working)
         #expect(!desk.listening && !desk.consent)

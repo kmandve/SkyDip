@@ -219,8 +219,9 @@ struct OptionsView: View {
                     Text("Vultr").tag(Route.vultr)
                     Text("Vercel").tag(Route.vercel)
                 }.pickerStyle(.segmented).labelsHidden()
-                    .disabled(desk.working || desk.checkingAccess)
-                note("Everyday commands run locally. Choose a model for questions and tasks that need interpretation.")
+                    .disabled(desk.service.localOnly || desk.working || desk.checkingAccess)
+                note(desk.service.localOnly ? SkyDipPolicy.blocked :
+                    "Everyday commands run locally. Choose a model for questions and tasks that need interpretation.")
             }
             if desk.route == .local {
                 Section {

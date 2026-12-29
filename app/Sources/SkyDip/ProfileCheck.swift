@@ -9,6 +9,7 @@ extension Desk {
     """
 
     func checkCloudProfile() {
+        guard !service.localOnly else { return }
         guard !paused, !working, review == nil, route != .local, consent else { return }
         mute()
         let scope = UUID()
@@ -20,7 +21,8 @@ extension Desk {
             defer { if interaction == scope { working = false; task = nil } }
             do {
                 try guardCurrent(scope)
-                let raw = try await remote(Self.sampleQuestion, effort: "none", target: nil, scope: scope)
+                let raw = try await remote(Self.sampleQuestion, effort: "none", target: nil, scope: scope,
+                                           allowBackups: false)
                 try guardCurrent(scope)
                 // Never display or execute a tool proposal from a connection test.
                 let reply = try SkyDipChoice.decode(raw)

@@ -5,9 +5,24 @@ import MiniSkydiveKit
 enum CloudEnrollment {
     private static let last = "RememberedFreeRoute"
     private static let remaining = "LastBalance"
+    private static let secondary = "ApprovedTextBackups.v1"
+
+    static func approvedBackups(_ defaults: UserDefaults = .standard) -> [Route] {
+        let providers = Set(defaults.stringArray(forKey: secondary) ?? [])
+        // Try the zero-price route before spending promotional credit.
+        return [Route.vultr, .sail, .vercel].filter { providers.contains($0.id) && $0 != selected(defaults) }
+    }
+
+    static func allowBackup(_ provider: Route, enabled: Bool, defaults: UserDefaults = .standard) {
+        guard provider != .local, provider != selected(defaults) else { return }
+        var allowed = Set(approvedBackups(defaults).map(\.id))
+        if enabled { allowed.insert(provider.id) } else { allowed.remove(provider.id) }
+        defaults.set(allowed.sorted(), forKey: secondary)
+    }
 
     static func remember(_ access: CloudAccess, approved: Bool, defaults: UserDefaults = .standard) {
         guard approved, access.route != .local else { clear(defaults); return }
+        if selected(defaults) != access.route { defaults.removeObject(forKey: secondary) }
         defaults.set(access.route.id, forKey: last)
         defaults.set(access.balance, forKey: remaining)
     }
@@ -21,6 +36,7 @@ enum CloudEnrollment {
     }
 
     static func clear(_ defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: secondary)
         defaults.removeObject(forKey: last)
         defaults.removeObject(forKey: remaining)
     }
@@ -28,6 +44,7 @@ enum CloudEnrollment {
     /// Never accept a key in argv, a URL, or the process environment. The
     /// input pipe must close before the Python child is launched.
     @MainActor static func readSail() async throws -> CloudAccess {
+        guard !SkyDipPolicy.localOnly else { throw SkyError(SkyDipPolicy.blocked) }
         guard isatty(STDIN_FILENO) == 0 else { throw SkyError("Provide the Sail key through a private pipe.") }
         var input = Data()
         defer { input.resetBytes(in: 0..<input.count) }
@@ -61,13 +78,16 @@ extension Desk {
     /// Privacy pause discards the active credential. Only a deliberate
     /// change in Settings should edit the user's saved enrollment.
     func changeConsent(_ enabled: Bool, defaults: UserDefaults = .standard) {
-        guard !paused, let access = cloudAccess, access.route == route, enabled != consent else { return }
+        guard !service.localOnly, !paused, let access = cloudAccess,
+              access.route == route, enabled != consent else { return }
         consent = enabled
         if enabled {
             if access.id == savedAccessID { CloudEnrollment.remember(access, approved: true, defaults: defaults) }
             status = "DeepSeek ready via \(route.rawValue)."
         } else {
             CloudEnrollment.clear(defaults)
+            backups.removeAll()
+            taskSharing = nil
             stop("Cloud disabled.")
         }
     }
@@ -76,13 +96,45 @@ extension Desk {
                       read: (Route) -> String? = { Credentials.get($0.id, CloudAccess.account) }) throws {
         // This restores an explicitly remembered account. Recheck actual
         // rates and balance before each paid-in-credits call in the service.
-        guard !paused, let provider = CloudEnrollment.selected(defaults), let saved = read(provider) else { return }
+        guard !service.localOnly, !paused, let provider = CloudEnrollment.selected(defaults),
+              let saved = read(provider) else { return }
         let key = try CloudAccess.validated(saved, for: provider)
         route = provider
         cloudAccess = CloudAccess(route: provider, key: key, balance: CloudEnrollment.balance(defaults))
         savedAccessID = cloudAccess?.id
         consent = true
         cloudMessage = "Saved in Keychain. Free access is checked before each request."
+        backups = CloudEnrollment.approvedBackups(defaults).compactMap { backup in
+            guard let raw = read(backup), let key = try? CloudAccess.validated(raw, for: backup) else {
+                cloudMessage = "No usable \(backup.rawValue) key. Other connections remain available."
+                return nil
+            }
+            return CloudAccess(route: backup, key: key, balance: "—")
+        }
+    }
+
+    func setBackup(_ backup: Route, enabled: Bool, defaults: UserDefaults = .standard,
+                   read: (Route) -> String? = { Credentials.get($0.id, CloudAccess.account) }) {
+        guard !service.localOnly, !working, !paused, review == nil, consent, !checkingAccess,
+              let access = cloudAccess, access.route == route, savedAccessID == access.id,
+              CloudEnrollment.selected(defaults) == route, backup != .local, backup != route else { return }
+        if enabled {
+            guard let saved = read(backup), let key = try? CloudAccess.validated(saved, for: backup) else {
+                cloudMessage = "Connect and save \(backup.rawValue) first, then return here to enable it."
+                return
+            }
+            backups.removeAll { $0.route == backup }
+            backups.append(CloudAccess(route: backup, key: key, balance: "—"))
+        } else {
+            backups.removeAll { $0.route == backup }
+            service.stop()
+        }
+        taskSharing = nil
+        CloudEnrollment.allowBackup(backup, enabled: enabled, defaults: defaults)
+        let order = CloudEnrollment.approvedBackups(defaults)
+        backups = order.compactMap { route in backups.first { $0.route == route } }
+        cloudMessage = enabled ? "Added \(backup.rawValue) for text after a rate limit." :
+            "Removed \(backup.rawValue) from backups. Its saved key is unchanged."
     }
 
     func restorePreferences(_ prefs: UserDefaults = .standard) {

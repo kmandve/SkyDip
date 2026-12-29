@@ -69,6 +69,7 @@ extension Desk {
     }
 
     func checkAccess() {
+        guard !service.localOnly else { cloudMessage = SkyDipPolicy.blocked; return }
         guard route != .local, !paused, !working, review == nil else { return }
         mute()
         let selected = route
@@ -80,6 +81,8 @@ extension Desk {
         }
         consent = false
         cloudAccess = nil
+        backups.removeAll()
+        taskSharing = nil
         cloudMessage = ""
         spending = ""
         let scope = UUID()
@@ -184,6 +187,20 @@ struct CloudSettings: View {
                 }
                 Toggle("Use the on-device model if the service is unavailable", isOn: $desk.localFallback)
                 if !desk.spending.isEmpty { Text(verbatim: desk.spending).font(.caption).textSelection(.enabled) }
+            }
+            if desk.consent, desk.savedAccessID == desk.cloudAccess?.id {
+                Section {
+                    DisclosureGroup(desk.backups.isEmpty ? "Text backups" :
+                        "Text backups · " + desk.backups.map { $0.route.rawValue }.joined(separator: ", ")) {
+                        Text("After a rate limit, try a saved account in this order. Only enable accounts with paid billing and top-ups off. Reviews name each destination. Images never switch providers.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        ForEach([Route.vultr, .sail, .vercel].filter { $0 != desk.route }, id: \.id) { other in
+                            Toggle(other == .vultr ? "Vultr · Free model only" : "\(other.rawValue) · Free credits only",
+                                   isOn: Binding(get: { desk.backups.contains { $0.route == other } },
+                                                 set: { desk.setBackup(other, enabled: $0) }))
+                        }
+                    }.disabled(desk.working || desk.review != nil || desk.paused)
+                }
             }
         }
     }

@@ -19,6 +19,7 @@ enum Credentials {
          kSecAttrAccount as String: account]
     }
     static func get(_ provider: String, _ account: String) -> String? {
+        guard !SkyDipPolicy.localOnly else { return nil }
         var args = query(provider, account)
         args[kSecReturnData as String] = true
         var value: CFTypeRef?
@@ -27,6 +28,7 @@ enum Credentials {
         return String(data: data, encoding: .utf8)
     }
     static func save(_ key: String, provider: String, account: String) throws {
+        guard !SkyDipPolicy.localOnly else { throw SkyError(SkyDipPolicy.blocked) }
         let query = query(provider, account)
         let values = [kSecValueData as String: Data(key.utf8)] as [String: Any]
         var status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
@@ -38,6 +40,7 @@ enum Credentials {
         if status != errSecSuccess { throw SkyError("Keychain unavailable. You can keep the key in memory.") }
     }
     static func remove(_ provider: String, _ account: String) throws {
+        guard !SkyDipPolicy.localOnly else { throw SkyError(SkyDipPolicy.blocked) }
         let status = SecItemDelete(query(provider, account) as CFDictionary)
         if status != errSecSuccess && status != errSecItemNotFound { throw SkyError("Could not remove the key.") }
     }
@@ -45,8 +48,17 @@ enum Credentials {
 
 typealias JSONObject = [String: Any]
 
+/// A per-launch switch for offline use and qualification. A user can
+/// keep their saved enrollment while running with no provider access.
+enum SkyDipPolicy {
+    static let localOnly = ProcessInfo.processInfo.environment["SKYDIP_LOCAL_ONLY"] == "1"
+    static let blocked = "Local only. Provider requests are disabled for this launch."
+}
+
 @MainActor
 final class Service {
+    let localOnly: Bool
+    init(localOnly: Bool = SkyDipPolicy.localOnly) { self.localOnly = localOnly }
     private var child: Process?
     private var stdinPipe: Pipe?
     private var socket: URLSessionWebSocketTask?
@@ -97,6 +109,7 @@ final class Service {
         process.arguments = ["-I", "-B", "-u", entry.path]
         process.environment = ["PATH": "/usr/bin:/bin", "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
                                "LANG": "en_US.UTF-8"]
+        if localOnly || SkyDipPolicy.localOnly { process.environment?["SKYDIP_LOCAL_ONLY"] = "1" }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -140,6 +153,10 @@ final class Service {
     }
 
     func call(_ method: String, _ payload: JSONObject) async throws -> JSONObject {
+        if (localOnly || SkyDipPolicy.localOnly) &&
+            !["reconcile", "mail.inspect", "workbook.inspect", "workbook.preview"].contains(method) {
+            throw SkyError(SkyDipPolicy.blocked)
+        }
         guard active == nil else { throw SkyError("The local service is busy.") }
         idle?.cancel()
         let epoch = generation, id = UUID()

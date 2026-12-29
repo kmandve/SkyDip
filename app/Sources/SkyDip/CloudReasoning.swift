@@ -10,6 +10,7 @@ struct TaskSharing {
     let target: SkyDipTarget
     let images: Bool
     let start: TimeInterval
+    var alternativeIDs: [UUID] = []
 
     func allows(scope: UUID, profile: UUID, target: SkyDipTarget?, images: Bool, now: TimeInterval) -> Bool {
         guard let target, now >= start, now - start < SkyDipProgress.timeLimit,
@@ -67,14 +68,19 @@ extension Desk {
         try guardCurrent(scope)
         let request = measuring?.id
         measuring?.record(.model)
-        if route != .local, consent, cloudAccess?.route == route {
+        if allowsRemoteReasoning, route != .local, consent, cloudAccess?.route == route {
             let image = frame
             let jpeg: Data?
-            if images && shareWindow && route.permitsWindow && image != nil {
+            let waiting = cooldown.remaining(route, now: uptime) > 0
+            let wantsImage = images && shareWindow && route.permitsWindow && image != nil
+            if wantsImage && !waiting {
                 jpeg = await Task.detached(priority: .userInitiated) { image?.windowJPEG() }.value
             } else { jpeg = nil }
             try guardCurrent(scope)
             do {
+                if waiting && wantsImage && taskSharing?.images == true {
+                    throw SkyError("The image provider is busy. Keeping this window on your Mac.")
+                }
                 let response = try await remote(prompt, effort: ReasoningEffort.select(goal, history: history),
                                                 target: target, scope: scope, crop: jpeg)
                 // No coordinate can be used unless its exact reference frame was shared.
@@ -90,7 +96,7 @@ extension Desk {
                 fallbackReason = error.localizedDescription
                 status = "Using the on-device model…"
             }
-        } else if route != .local {
+        } else if allowsRemoteReasoning && route != .local {
             guard localFallback else {
                 throw SkyError("Connect \(route.rawValue) in Settings → Reasoning or choose On this Mac.")
             }
@@ -114,71 +120,116 @@ extension Desk {
         return raw
     }
 
-    func remote(_ prompt: String, effort: String, target: SkyDipTarget?, scope: UUID, crop: Data? = nil) async throws -> String {
+    var allowsRemoteReasoning: Bool {
+        !service.localOnly || (testSurface != nil && syntheticReason != nil)
+    }
+
+    private func alternatives(for primary: CloudAccess, allowed: Bool) -> [CloudAccess] {
+        guard allowed else { return [] }
+        var seen: Set<Route> = [.local, primary.route]
+        return backups.filter { seen.insert($0.route).inserted }
+    }
+
+    /// One review names every eligible recipient. Only a conclusive 429
+    /// before any generation, or its active cooldown, can advance the list.
+    func remote(_ prompt: String, effort: String, target: SkyDipTarget?, scope: UUID,
+                crop: Data? = nil, allowBackups: Bool = true) async throws -> String {
         try guardCurrent(scope)
-        guard consent, let access = cloudAccess, access.route == route, route != .local else {
+        guard allowsRemoteReasoning else { throw SkyError(SkyDipPolicy.blocked) }
+        guard consent, let primary = cloudAccess, primary.route == route, route != .local else {
             throw SkyError("Connect \(route.rawValue) in Settings → Reasoning or choose On this Mac.")
         }
         sentImage = false
-        let provider = route.id
-        let waiting = cooldown.remaining(route, now: uptime)
-        if waiting > 0 {
-            throw SkyError("\(route.rawValue) is at its request limit. Try again in \(waiting) seconds.", retryAfter: waiting)
-        }
-        let permitsImages = images && shareWindow && route.permitsWindow && crop != nil
+        let options = alternatives(for: primary, allowed: allowBackups)
+        let ids = options.map(\.id)
+        let routes = [primary] + options
         let grant = taskSharing
-        let covered = grant?.allows(scope: scope, profile: access.id, target: target,
-                                    images: false, now: uptime) == true
+        let covered = reviewPerTask && grant?.alternativeIDs == ids &&
+            grant?.allows(scope: scope, profile: primary.id, target: target, images: false, now: uptime) == true
+        let permitsImages = images && shareWindow && route.permitsWindow && crop != nil
+        let onlyPrimary = permitsImages && covered && grant?.images == true
+        let available = (onlyPrimary ? [primary] : routes).filter { cooldown.remaining($0.route, now: uptime) == 0 }
+        guard let first = available.first else {
+            let seconds = (onlyPrimary ? [primary] : routes).map { cooldown.remaining($0.route, now: uptime) }.min() ?? 1
+            throw SkyError("The selected providers are busy. Try again in \(seconds) seconds.", retryAfter: seconds)
+        }
         var sendPixels = false
-        if covered && reviewPerTask {
+        if covered {
             sendPixels = permitsImages && grant?.images == true
         } else {
             let task = target != nil && reviewPerTask && activeProgress != nil
-            let details = "Review the exact text below. No audio is sent.\n\n" + prompt
+            let recipients = options.map { $0.route.rawValue }.joined(separator: ", ")
+            let backupNote = options.isEmpty ? "" :
+                " If \(primary.route.rawValue) reaches its limit, text can go to \(recipients). Images stay with \(primary.route.rawValue)."
+            let details = "Review the exact text below. No audio is sent." + backupNote + "\n\n" + prompt
             let explanation = task ? "Further observations of this window can be shared until this task stops or changes windows." : nil
-            guard await ask(Review(title: "Share with \(route.rawValue) and DeepSeek?",
+            guard await ask(Review(title: "Share with \(first.route.rawValue) and DeepSeek?",
                                    details: details, accept: task ? "Share for this task" : "Share once",
-                                   crop: permitsImages ? crop : nil, note: explanation)) else { throw CancellationError() }
+                                   crop: permitsImages && first.id == primary.id ? crop : nil, note: explanation))
+            else { throw CancellationError() }
             try guardCurrent(scope)
-            sendPixels = permitsImages && includeCrop
+            sendPixels = permitsImages && includeCrop && first.id == primary.id
             includeCrop = false
             if task, let target {
-                taskSharing = TaskSharing(scope: scope, profile: access.id, target: target,
-                                          images: sendPixels, start: uptime)
+                taskSharing = TaskSharing(scope: scope, profile: primary.id, target: target,
+                                          images: sendPixels, start: uptime, alternativeIDs: ids)
             }
         }
-        guard route == access.route, cloudAccess?.id == access.id, consent else { throw SkyDipBlock.changed }
-        if let target {
-            guard drive, !SkyVision.isExcluded(target.bundleID, exclusions: exclusions),
-                  await input.target() == target else { throw SkyDipBlock.changed }
+
+        let attachment = sendPixels ? crop : nil
+        func validate() async throws {
+            try guardCurrent(scope)
+            if let target {
+                guard drive, !SkyVision.isExcluded(target.bundleID, exclusions: exclusions),
+                      await input.target() == target else { throw SkyDipBlock.changed }
+            }
+            try guardCurrent(scope)
+            guard allowsRemoteReasoning, route == primary.route, cloudAccess?.id == primary.id, consent,
+                  alternatives(for: primary, allowed: allowBackups).map(\.id) == ids,
+                  !sendPixels || (images && shareWindow && route.permitsWindow) else {
+                throw SkyDipBlock.changed
+            }
+            if covered {
+                guard let grant, taskSharing?.start == grant.start, reviewPerTask,
+                      grant.allows(scope: scope, profile: primary.id, target: target, images: sendPixels, now: uptime)
+                else { throw SkyDipBlock.changed }
+            }
         }
-        try guardCurrent(scope)
-        let attachment = sendPixels && images && shareWindow && route.permitsWindow ? crop : nil
-        let profile: JSONObject = [
-            "provider": provider, "consent": true, "dedicated_free": true,
-            "auto_billing": false, "allow_images": attachment != nil,
-            "api_key": access.key, "automatic_" + provider: true
-        ]
-        status = "Thinking with DeepSeek…"
-        var packet: JSONObject = ["profile": profile, "prompt": prompt, "effort": effort, "confirmed": true]
-        if let attachment { packet["jpeg"] = attachment.base64EncodedString() }
-        let reply: JSONObject
-        do {
-            if testSurface != nil, let syntheticReason { reply = try await syntheticReason(packet) }
-            else { reply = try await service.call("reason", packet) }
-        } catch let error as SkyError {
-            if let seconds = error.retryAfter { cooldown.record(access.route, seconds: seconds, now: uptime) }
-            throw error
+
+        var limited: SkyError?
+        for access in attachment == nil ? available : [primary] {
+            let provider = access.route.id
+            let profile: JSONObject = [
+                "provider": provider, "consent": true, "dedicated_free": true,
+                "auto_billing": false, "allow_images": attachment != nil,
+                "api_key": access.key, "automatic_" + provider: true
+            ]
+            var packet: JSONObject = ["profile": profile, "prompt": prompt, "effort": effort, "confirmed": true]
+            if let attachment { packet["jpeg"] = attachment.base64EncodedString() }
+            try await validate()
+            status = "Thinking with DeepSeek · \(access.route.rawValue)…"
+            let reply: JSONObject
+            do {
+                if testSurface != nil, let syntheticReason { reply = try await syntheticReason(packet) }
+                else { reply = try await service.call("reason", packet) }
+            } catch let error as SkyError {
+                try await validate()
+                guard let seconds = error.retryAfter, seconds > 0 else { throw error }
+                cooldown.record(access.route, seconds: seconds, now: uptime)
+                limited = error
+                continue
+            }
+            try await validate()
+            guard let value = reply["answer"] as? String else { throw SkyDipBlock.invalid }
+            sentImage = attachment != nil
+            responseRoute = access.route
+            if access.route == .vultr {
+                spending = "Vultr Free · Text only"
+            } else if let b = reply["budget"] as? [String: String] {
+                spending = "\(access.route.rawValue) free credits remaining in SkyDip · $\(b["remaining"] ?? "—")"
+            }
+            return value
         }
-        try guardCurrent(scope)
-        sentImage = attachment != nil
-        responseRoute = route
-        if route == .vultr {
-            spending = "Vultr Free · Text only"
-        } else if let b = reply["budget"] as? [String: String] {
-            spending = "Free credits remaining in SkyDip · $\(b["remaining"] ?? "—")"
-        }
-        guard let value = reply["answer"] as? String else { throw SkyDipBlock.invalid }
-        return value
+        throw limited ?? SkyError("The selected providers are busy.")
     }
 }

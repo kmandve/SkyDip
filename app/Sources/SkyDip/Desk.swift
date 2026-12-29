@@ -110,6 +110,7 @@ final class Desk: ObservableObject {
     var answerExpires: TimeInterval = 0
     @Published var route: Route = .local
     @Published var cloudAccess: CloudAccess?
+    @Published var backups: [CloudAccess] = []
     @Published var savedAccessID: UUID?
     @Published var cloudMessage = ""
     @Published var checkingAccess = false
@@ -424,6 +425,8 @@ final class Desk: ObservableObject {
         taskSharing = nil
         shareWindow = false
         cloudAccess = nil
+        savedAccessID = nil
+        backups.removeAll()
         cloudMessage = ""
         consent = false
         route = .local
@@ -495,6 +498,8 @@ final class Desk: ObservableObject {
         taskSharing = nil
         shareWindow = false
         cloudAccess = nil
+        savedAccessID = nil
+        backups.removeAll()
         cloudMessage = ""
         consent = false
         spending = "No cloud requests"

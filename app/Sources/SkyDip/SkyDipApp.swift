@@ -6,6 +6,12 @@ import MiniSkydiveKit
 @main
 enum SkyDipApp {
     @MainActor static func main() {
+        if SkyDipPolicy.localOnly && CommandLine.arguments.contains(where: {
+            $0.hasPrefix("--connect-") || $0.hasPrefix("--check-saved-") || $0.hasPrefix("--evaluate-sail")
+        }) {
+            fputs(SkyDipPolicy.blocked + "\n", stderr)
+            exit(1)
+        }
         if CommandLine.arguments.contains("--permissions") {
             let flags = ["accessibility": AXIsProcessTrusted(),
                          "screenCapture": CGPreflightScreenCaptureAccess(),
