@@ -355,3 +355,112 @@ def test_cancelled_stream_never_retries_or_releases_balance(tmp_path):
     asyncio.run(run())
     assert D(Ledger(path, profile().validate()).budget()["pending"]) > 0
     assert len(service.posts) == 1
+
+
+def test_vercel_access_is_metadata_only(tmp_path, monkeypatch):
+    from skydive_agent.skydip.server import Session, Invalid
+
+    gateway = Service()
+    key = "vck_fixture"
+
+    async def dispatch(client, request, **kwargs):
+        assert not client.trust_env and not client.follow_redirects
+        assert request.url.host == "ai-gateway.vercel.sh" and request.method == "GET" and not request.content
+        assert request.headers["Authorization"] == "Bearer " + key
+        return await gateway(request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", dispatch)
+
+    async def exercise():
+        session = Session(tmp_path / "ledger")
+        data = {"api_key": key}
+        for field in ("prompt", "jpeg", "account", "model", "url"):
+            with pytest.raises(Invalid):
+                await session.handle("vercel.check", {**data, field: "private fixture"})
+        assert not gateway.gets
+        result = await session.handle("vercel.check", data)
+        assert result == {"model": VERCEL, "balance": "4.50"}
+        assert session.provider is None and session._profile is None
+        assert {r.url.raw_path.decode() for r in gateway.gets} == {
+            "/v1/credits", "/v1/models?include_availability", f"/v1/models/{VERCEL}/endpoints"}
+        assert not gateway.posts and not list(tmp_path.iterdir())
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("code", [401, 402, 403, 429, 503, 307])
+def test_vercel_access_failure_never_echoes_upstream_or_key(code):
+    from skydive_agent.skydip.providers import check_vercel
+
+    def reject(request):
+        assert request.url.host == "ai-gateway.vercel.sh"
+        return httpx.Response(code, headers={"Location": "https://example.invalid/"},
+                              text="vck_private_fixture - never show this")
+
+    with pytest.raises(ProviderError) as error:
+        asyncio.run(check_vercel("vck_private_fixture", transport=httpx.MockTransport(reject)))
+    assert "fixture" not in str(error.value) and "never show" not in str(error.value)
+
+
+@pytest.mark.parametrize("problem", ["zero", "token_pass", "high", "none", "ineligible", "price", "unavailable", "excess"])
+def test_vercel_check_rejects_unusable_team(problem):
+    from skydive_agent.skydip.providers import check_vercel
+
+    gateway = Service()
+    if problem == "zero":
+        gateway.credits["balance"] = "0"
+    if problem == "token_pass":
+        gateway.credits["token_pass"] = {"remaining": "0"}
+    if problem in ("high", "none"):
+        gateway.endpoints["data"]["reasoning"]["supported_efforts"].remove(problem)
+    if problem == "ineligible":
+        gateway.catalog["data"][0]["model_eligibility"]["status"] = "ineligible"
+    if problem == "price":
+        gateway.endpoints["data"]["endpoints"][0]["pricing"]["internal_reasoning"] = "0.001"
+    if problem == "unavailable":
+        gateway.catalog["request_context_availability"]["http"] = "unknown"
+    if problem == "excess":
+        gateway.credits["balance"] = "5.10"
+    with pytest.raises(ProviderError):
+        asyncio.run(check_vercel("vck_fixture", transport=httpx.MockTransport(gateway)))
+    assert not gateway.posts
+
+
+def test_vercel_automatic_session_end_to_end(tmp_path, monkeypatch):
+    from skydive_agent.skydip.server import Session, Invalid
+
+    gateway = Service(events=chunks(text='{"action":"answer","text":"Green"}'))
+    data = {"profile": {"api_key": "vck_fixture", "automatic_vercel": True, "provider": "vercel",
+                        "allow_images": False, "consent": True, "dedicated_free": True, "auto_billing": False},
+            "confirmed": True, "prompt": "synthetic fixture", "effort": "none"}
+
+    async def dispatch(client, request, **kwargs):
+        result = await gateway(request)
+        result.request = request
+        return result
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", dispatch)
+
+    async def exercise():
+        session = Session(tmp_path / "ledger")
+        try:
+            for override in [{"account": "bypass"}, {"cycle_end": EXPIRY}, {"free_usd": "5"},
+                             {"consent": False}, {"provider": "sail"}, {"automatic_vercel": 1}]:
+                with pytest.raises(Invalid):
+                    await session.handle("reason", {**data, "profile": {**data["profile"], **override}})
+            with pytest.raises(Invalid):
+                await session.handle("reason", {**data, "confirmed": False})
+            assert not gateway.posts and not gateway.gets
+            reply = await session.handle("reason", data)
+            assert json.loads(reply["answer"]) == {"action": "answer", "text": "Green"}
+            assert D(reply["budget"]["remaining"]) == D("4.4996")
+            request, = gateway.posts
+            assert json.loads(request.content)["model"] == VERCEL
+            gateway.credits["balance"] = "0"
+            with pytest.raises(Invalid, match="No credit"):
+                await session.handle("reason", data)
+            assert len(gateway.posts) == 1
+        finally:
+            await session.close()
+
+    asyncio.run(exercise())

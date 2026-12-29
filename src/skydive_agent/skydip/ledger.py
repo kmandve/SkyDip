@@ -30,6 +30,11 @@ def dollars(value: object) -> Decimal:
 
 
 _SCALE = 10**12
+_CAP = Decimal("4.50")
+_WINDOW = 32 * 86400
+# One persistent, non-expiring cycle keeps pending attempts and overrun
+# suspensions intact. Dated profiles cannot open a parallel cycle for it.
+_ROLLING_CYCLE = 2**63 - 1
 
 
 def _units(usd: Decimal) -> int:
@@ -41,8 +46,15 @@ def _units(usd: Decimal) -> int:
 class Account:
     provider: str
     account: str
-    expires: int
+    expires: int | None
     cap: Decimal
+
+    def __post_init__(self) -> None:
+        if self.expires is None and (
+            self.provider != "vercel" or self.account != "SkyDip"
+            or not isinstance(self.cap, Decimal) or dollars(self.cap) != _CAP
+        ):
+            raise ProviderError("Unexpected automatic credit settings.")
 
     @property
     def scope(self) -> str:
@@ -57,10 +69,10 @@ class Ledger:
         self.path = Path(path)
         self.account = account
         self.scope = account.scope
-        self.cycle = account.expires
+        self.cycle = _ROLLING_CYCLE if account.expires is None else account.expires
         self.session = uuid.uuid4().hex
         self.max_units = None if max_usd is None else int(dollars(max_usd) * _SCALE)
-        self.cap = int(min(dollars(account.cap), Decimal("4.50")) * _SCALE)
+        self.cap = int(min(dollars(account.cap), _CAP) * _SCALE)
         try:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if str(self.path) == ":memory:":
@@ -79,6 +91,9 @@ class Ledger:
                 reserved INTEGER NOT NULL, charged INTEGER NOT NULL,
                 status TEXT NOT NULL, generation TEXT)""")
             db.execute("CREATE INDEX IF NOT EXISTS by_cycle ON attempts(scope, cycle)")
+            if account.expires is None:
+                db.execute("""CREATE TABLE IF NOT EXISTS vercel_balances(
+                    attempt TEXT PRIMARY KEY, ceiling INTEGER NOT NULL, settled REAL)""")
             previous = db.execute(
                 "SELECT cycle FROM cycles WHERE scope=? ORDER BY cycle DESC LIMIT 1",
                 (self.scope,),
@@ -98,25 +113,50 @@ class Ledger:
         except sqlite3.Error:
             raise ProviderError("Free credit ledger unavailable. Stay local.") from None
 
-    def _totals(self, db: sqlite3.Connection) -> dict[str, int]:
+    def _totals(self, db: sqlite3.Connection, now: float) -> tuple[dict[str, int], int]:
         cap, blocked = db.execute(
             "SELECT cap,blocked FROM cycles WHERE scope=? AND cycle=?",
             (self.scope, self.cycle),
         ).fetchone()
-        totals = dict.fromkeys(("confirmed", "estimated", "pending"), 0)
-        totals.update(db.execute("""SELECT status,sum(charged) FROM attempts
-            WHERE scope=? AND cycle=? GROUP BY status""", (self.scope, self.cycle)))
-        remaining = min(cap, self.cap) - sum(totals.values())
+        remaining = min(cap, self.cap)
+        if self.account.expires is None:
+            # Count every unresolved attempt, then count actual charges for
+            # 32 days from settlement, including late reconciliations.
+            cutoff = now - _WINDOW
+            confirmed, estimated, pending, lifetime, ceiling, incomplete = db.execute("""
+                SELECT coalesce(sum(charged) FILTER (WHERE status='confirmed' AND settled>?),0),
+                       coalesce(sum(charged) FILTER (WHERE status='estimated' AND settled>?),0),
+                       coalesce(sum(charged) FILTER (WHERE status='pending'),0),
+                       coalesce(sum(charged),0),
+                       min(ceiling) FILTER (WHERE started>?),
+                       count(*) FILTER (WHERE ceiling IS NULL OR (status!='pending' AND settled IS NULL))
+                FROM attempts LEFT JOIN vercel_balances ON attempt=id
+                WHERE scope=? AND cycle=?""",
+                (cutoff, cutoff, cutoff, self.scope, self.cycle)).fetchone()
+            if incomplete:
+                raise ProviderError("Incomplete free credit ledger. Stay local.")
+            totals = {"confirmed": confirmed, "estimated": estimated, "pending": pending}
+            settled = lifetime - pending
+            remaining -= sum(totals.values())
+            if ceiling is not None:
+                remaining = min(remaining, ceiling - lifetime)
+        else:
+            totals = dict.fromkeys(("confirmed", "estimated", "pending"), 0)
+            totals.update(db.execute("""SELECT status,sum(charged) FROM attempts
+                WHERE scope=? AND cycle=? GROUP BY status""", (self.scope, self.cycle)))
+            settled = totals["confirmed"] + totals["estimated"]
+            remaining -= sum(totals.values())
         if self.max_units is not None:
             spent, = db.execute("SELECT coalesce(sum(charged),0) FROM attempts WHERE session=?",
                                 (self.session,)).fetchone()
             remaining = min(remaining, self.max_units - spent)
-        totals["remaining"] = 0 if blocked or time.time() >= self.cycle else max(0, remaining)
-        return totals
+        totals["remaining"] = 0 if blocked or now >= self.cycle else max(0, remaining)
+        return totals, settled
 
     def budget(self) -> dict[str, str]:
         with self._transaction() as db:
-            return {k: format(Decimal(v) / _SCALE, "f") for k, v in self._totals(db).items()}
+            totals, _ = self._totals(db, time.time())
+            return {k: format(Decimal(v) / _SCALE, "f") for k, v in totals.items()}
 
     def reserve(self, upper: Decimal, balance: Decimal, *, seconds: float) -> str:
         amount = _units(upper)
@@ -124,7 +164,8 @@ class Ledger:
             now = time.time()
             if now + seconds >= self.cycle:
                 raise ProviderError("Reconfirm the free balance and reset time.")
-            totals = self._totals(db)
+            totals, settled = self._totals(db, now)
+            attempt = uuid.uuid4().hex
             if self.account.provider == "vultr":
                 # The free-only endpoint throttles by account, including retries.
                 calls, active = db.execute("""SELECT count(*),coalesce(sum(status='pending'),0)
@@ -132,15 +173,23 @@ class Ledger:
                 if calls >= 30 or active >= 4:
                     raise ProviderError("Vultr free request limit reached.")
             else:
-                available = int(dollars(balance) * _SCALE)
+                verified = dollars(balance)
+                if self.account.expires is None and verified > 5:
+                    raise ProviderError("Balance exceeds the free allowance.")
+                available = int(verified * _SCALE)
                 if not amount or amount > totals["remaining"] or amount + totals["pending"] > available:
                     raise ProviderError("Insufficient verified free credits. Stay local.")
                 # Provider balance reads can lag previously completed attempts.
                 # Don't let several successful calls each spend the same snapshot.
-                ceiling = available + totals["confirmed"] + totals["estimated"]
-                db.execute("UPDATE cycles SET cap=min(cap,?) WHERE scope=? AND cycle=?",
-                           (ceiling, self.scope, self.cycle))
-            attempt = uuid.uuid4().hex
+                ceiling = available + settled
+                if self.account.expires is None:
+                    # Express each balance as a limit on lifetime charges so
+                    # older spend aging out cannot release a newer balance.
+                    db.execute("INSERT INTO vercel_balances(attempt,ceiling) VALUES(?,?)",
+                               (attempt, ceiling))
+                else:
+                    db.execute("UPDATE cycles SET cap=min(cap,?) WHERE scope=? AND cycle=?",
+                               (ceiling, self.scope, self.cycle))
             db.execute("""INSERT INTO attempts
                 (id,scope,cycle,session,started,reserved,charged,status)
                 VALUES(?,?,?,?,?,?,?,'pending')""",
@@ -167,6 +216,9 @@ class Ledger:
                 raise ProviderError("Invalid or already settled provider attempt.")
             db.execute("UPDATE attempts SET charged=?,status=? WHERE id=?",
                        (actual, "estimated" if estimated else "confirmed", attempt))
+            if self.account.expires is None:
+                db.execute("UPDATE vercel_balances SET settled=? WHERE attempt=?",
+                           (time.time(), attempt))
             if actual > row[0]:
                 db.execute("UPDATE cycles SET blocked=1 WHERE scope=? AND cycle=?",
                            (self.scope, self.cycle))

@@ -48,6 +48,7 @@ class Profile:
     auto_billing: bool = True
     allow_images: bool = False
     sail_rates_verified: bool = False
+    automatic_vercel: bool = False
 
     def validate(self) -> Account:
         # Admission APIs don't distinguish every billing source. Enrollment
@@ -58,6 +59,11 @@ class Profile:
         if (not isinstance(self.account, str) or not self.account.strip() or
                 not isinstance(self.api_key, str) or not re.fullmatch(r"[!-~]{1,4096}", self.api_key)):
             raise ProviderError("Missing provider account or key.")
+        if self.automatic_vercel is not False:
+            if (self.automatic_vercel is not True or self.provider != "vercel" or
+                    self.account != "SkyDip" or self.cycle_end != 0 or self.free_usd != "0"):
+                raise ProviderError("Unexpected automatic credit settings.")
+            return Account("vercel", "SkyDip", None, Decimal("4.50"))
         if self.provider == "sail" and self.sail_rates_verified is not True:
             raise ProviderError("Confirm Sail Starter ASAP pricing and no surcharges.")
         if (type(self.cycle_end) is not int or
@@ -98,9 +104,11 @@ def _verify_particle(catalog: dict, endpoints: dict, model: str, effort: str) ->
     availability = catalog["request_context_availability"]["http"]
     if isinstance(availability, dict):
         availability = availability["status"]
+    if availability != "available":
+        raise ProviderError("Vercel access unavailable. Check team verification, payment method and quota.")
     eligibility = _row(catalog["data"], "id", model)["model_eligibility"]
-    _check(availability == "available" and eligibility["status"] == "eligible" and
-           eligibility["evaluated_runtime"] == "http")
+    if eligibility["status"] != "eligible" or eligibility["evaluated_runtime"] != "http":
+        raise ProviderError("DeepSeek V4.1 Flash 1214 is unavailable for this team. Stay local.")
     data = endpoints["data"]
     _check(data["id"] == model and effort in data["reasoning"]["supported_efforts"])
     endpoint = _row(data["endpoints"], "provider_name", "particle")
@@ -109,10 +117,72 @@ def _verify_particle(catalog: dict, endpoints: dict, model: str, effort: str) ->
            endpoint["context_length"] <= _CONTEXT)
     prices = endpoint["pricing"]
     for key, expected in zip(("prompt", "input_cache_read", "completion"), _PARTICLE):
-        _check(dollars(prices[key]) * _MILLION == expected)
+        if dollars(prices[key]) * _MILLION != expected:
+            raise ProviderError("The Vercel route price changed. Check for a SkyDip update.")
     for key, value in prices.items():
         if key not in ("prompt", "input_cache_read", "completion"):
             _check(dollars(value) == 0)
+
+
+async def _read_metadata(client: httpx.AsyncClient, path: str) -> dict:
+    response = await client.get(path)
+    if response.status_code != 200:
+        if response.request.url.host == "ai-gateway.vercel.sh":
+            reasons = {
+                401: "Vercel rejected the key. Use an active AI Gateway API key.",
+                402: "No Vercel credit available. Check the free tier in AI Gateway.",
+                403: "Vercel denied access. Check the key, team and free tier in AI Gateway.",
+                429: "Vercel rate limit reached. Wait a minute before checking again.",
+            }
+            if response.status_code in reasons:
+                raise ProviderError(reasons[response.status_code])
+        raise ProviderError(f"Unable to verify free eligibility (HTTP {response.status_code}).")
+    result = json.loads(response.content, parse_float=Decimal, object_pairs_hook=_unique_object)
+    _check(isinstance(result, dict))
+    return result
+
+
+async def _vercel_metadata(client: httpx.AsyncClient, cached: tuple[float, dict, dict] | None,
+                           effort: str) -> tuple[Decimal, tuple[float, dict, dict]]:
+    _, model = _MODELS["vercel"]
+    if cached is None or time.monotonic() >= cached[0]:
+        catalog, endpoints, credits = await asyncio.gather(
+            _read_metadata(client, "/v1/models?include_availability"),
+            _read_metadata(client, f"/v1/models/{model}/endpoints"),
+            _read_metadata(client, "/v1/credits"),
+        )
+        cached = (time.monotonic() + 30, catalog, endpoints)
+    else:
+        credits = await _read_metadata(client, "/v1/credits")
+    if credits.get("token_pass") is not None:
+        raise ProviderError("Token Pass detected. Use a dedicated free-tier team.")
+    balance = dollars(credits["balance"])
+    if balance == 0:
+        raise ProviderError("No credit yet. Check the free tier in Vercel. For first use try the free-tier Playground, then recheck.")
+    if balance > 5:
+        raise ProviderError("Balance exceeds the free allowance. Use a dedicated free-tier team.")
+    _verify_particle(cached[1], cached[2], model, effort)
+    return balance, cached
+
+
+async def check_vercel(api_key: str, *, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, str]:
+    """Metadata only. No enrollment, inference, spending ledger, or desktop data."""
+    if not isinstance(api_key, str) or not re.fullmatch(r"vck_[!-~]{1,1020}", api_key):
+        raise ProviderError("Use an AI Gateway key starting with vck_ and no spaces.")
+    origin, model = _MODELS["vercel"]
+    try:
+        async with asyncio.timeout(12), httpx.AsyncClient(
+            base_url=origin, transport=transport, trust_env=False, follow_redirects=False,
+            headers={"Authorization": "Bearer " + api_key}, timeout=httpx.Timeout(10, connect=3),
+        ) as client:
+            balance, metadata = await _vercel_metadata(client, None, "low")
+            for effort in ("none", "high"):
+                _verify_particle(metadata[1], metadata[2], model, effort)
+            return {"model": model, "balance": format(balance, "f")}
+    except (TimeoutError, httpx.HTTPError):
+        raise ProviderError("Cannot reach Vercel. Check the connection and try again.") from None
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        raise ProviderError("Vercel returned unexpected access or pricing information. Stay local.") from None
 
 
 async def _events(response: httpx.Response) -> AsyncIterator[dict]:
@@ -207,35 +277,16 @@ class Provider:
             result["remaining"] = format(min(dollars(result["remaining"]), available), "f")
         return result
 
-    async def _get(self, path: str) -> dict:
-        response = await self._client.get(path)
-        if response.status_code != 200:
-            raise ProviderError(f"Unable to verify free eligibility (HTTP {response.status_code}).")
-        result = json.loads(response.content, parse_float=Decimal, object_pairs_hook=_unique_object)
-        _check(isinstance(result, dict))
-        return result
-
     async def _preflight(self, effort: str) -> Decimal:
         provider = self._profile.provider
         if provider == "vercel":
-            if self._verified is None or time.monotonic() >= self._verified[0]:
-                catalog, endpoints, credits = await asyncio.gather(
-                    self._get("/v1/models?include_availability"),
-                    self._get(f"/v1/models/{self._model}/endpoints"),
-                    self._get("/v1/credits"),
-                )
-                self._verified = (time.monotonic() + 30, catalog, endpoints)
-            else:
-                credits = await self._get("/v1/credits")
-            _verify_particle(self._verified[1], self._verified[2], self._model, effort)
-            _check(credits.get("token_pass") is None)
-            balance = dollars(credits["balance"])
+            balance, self._verified = await _vercel_metadata(self._client, self._verified, effort)
         elif provider == "sail":
-            summary = await self._get("/v2/usage/summary")
+            summary = await _read_metadata(self._client, "/v2/usage/summary")
             _check(summary["available"] is True and summary["balance_unavailable"] is False)
             balance = dollars(summary["balance"]) / 100
         else:
-            row = _row((await self._get("/v1/models?format=openrouter"))["data"], "id", self._model)
+            row = _row((await _read_metadata(self._client, "/v1/models?format=openrouter"))["data"], "id", self._model)
             _check(row["requires_funding"] is False and
                    all(dollars(row["pricing"][k]) == 0 for k in ("prompt", "completion")))
             limits = row["rate_limits"]["text"]
@@ -327,6 +378,8 @@ class Provider:
                 except ValueError:
                     delay = math.inf
                 raise _Transient(delay)
+            if self._profile.provider == "vercel" and status in (401, 402, 403):
+                raise ProviderError(f"Vercel refused the request (HTTP {status}). Check the key budget, model access and free balance.")
             if status != 200:
                 raise ProviderError(f"Inference rejected (HTTP {status}). Check free eligibility.")
             return await self._read(response, attempt)
@@ -366,7 +419,7 @@ class Provider:
         count = 0
         try:
             for attempt, gen in self._ledger.outstanding(limit=4):
-                data = (await self._get(f"/v1/generation?id={gen}"))["data"]
+                data = (await _read_metadata(self._client, f"/v1/generation?id={gen}"))["data"]
                 _check(data["id"] == gen and data.get("provider_name") == "particle" and
                        data.get("model") == self._model and data.get("is_byok") is False)
                 self._ledger.settle(attempt, dollars(data["gateway_cost"]))

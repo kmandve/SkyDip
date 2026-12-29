@@ -120,6 +120,14 @@ class Session:
             return await asyncio.to_thread(_mail, data)
         if method in ("workbook.inspect", "workbook.preview"):
             return await asyncio.to_thread(_workbook, method, data)
+        if method == "vercel.check":
+            from .providers import check_vercel, ProviderError
+            if set(data) != {"api_key"}:
+                raise Invalid("The access check only accepts a Vercel AI Gateway key.")
+            try:
+                return await check_vercel(_text(data, "api_key", 1024))
+            except ProviderError as e:
+                raise Invalid(str(e)[:200]) from None
         if method != "reason":
             raise Invalid("Unknown method.")
         from .providers import Profile, Provider, ProviderError
@@ -132,7 +140,14 @@ class Session:
             raise Invalid("Only a dedicated free account with billing disabled is allowed.")
         if provider == "sail" and options.get("sail_rates_verified") is not True:
             raise Invalid("Confirm Sail Starter ASAP pricing and no surcharges.")
-        if type(options.get("cycle_end")) is not int or data.get("confirmed") is not True:
+        automatic = options.get("automatic_vercel", False)
+        if automatic is not False and (
+            automatic is not True or provider != "vercel" or
+            set(options) != {"provider", "api_key", "consent", "dedicated_free", "auto_billing",
+                             "allow_images", "automatic_vercel"}
+        ):
+            raise Invalid("Invalid automatic Vercel profile.")
+        if (not automatic and type(options.get("cycle_end")) is not int) or data.get("confirmed") is not True:
             raise Invalid("Confirm this request and the free credit period.")
         prompt = _text(data, "prompt", MAX_TEXT)
         images = ()
@@ -152,9 +167,11 @@ class Session:
         try:
             if self._profile != options:
                 await self.close()
-                profile = Profile(provider=provider, account=_text(options, "account", 128),
+                profile = Profile(provider=provider, automatic_vercel=automatic,
+                                  account="SkyDip" if automatic else _text(options, "account", 128),
                                   api_key=_text(options, "api_key", 1024),
-                                  cycle_end=options["cycle_end"], free_usd=_text(options, "free_usd", 18),
+                                  cycle_end=0 if automatic else options["cycle_end"],
+                                  free_usd="0" if automatic else _text(options, "free_usd", 18),
                                   enabled=True, dedicated_free=True, auto_billing=False,
                                   allow_images=options.get("allow_images") is True,
                                   sail_rates_verified=options.get("sail_rates_verified") is True)
