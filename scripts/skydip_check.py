@@ -48,7 +48,7 @@ def distribution(values):
 
 
 def clean_environment():
-    allowed = {"HOME", "USER", "LOGNAME", "TMPDIR", "PATH", "LANG", "DEVELOPER_DIR", "LC_ALL", "SDKROOT"}
+    allowed = {"HOME", "CFFIXED_USER_HOME", "USER", "LOGNAME", "TMPDIR", "PATH", "LANG", "DEVELOPER_DIR", "LC_ALL", "SDKROOT"}
     env = {k: v for k, v in os.environ.items() if k in allowed}
     env["SKYDIP_LOCAL_ONLY"] = "1"
     env["NO_COLOR"] = "1"

@@ -113,6 +113,7 @@ final class VoicePractice: ObservableObject {
         let challenge: Bool
         let quiet: Bool
         let pack: Bool
+        let retried: Bool
         let route: VoiceReadback.Kind?
         let goal: Int
         let releaseToFinalMS: Int?
@@ -132,6 +133,9 @@ final class VoicePractice: ObservableObject {
     @Published private(set) var rows = [Row]()
     @Published private(set) var index = 0
     @Published private(set) var attempts = 0
+    @Published private(set) var retries = 0
+    @Published private(set) var skipped = 0
+    private var repeatingGoal = false
     @Published private(set) var protectedAttempts = 0
     @Published private(set) var interpretations = 0
     @Published private(set) var observationSeconds = 0
@@ -218,6 +222,12 @@ final class VoicePractice: ObservableObject {
     func heard(_ text: String, final: Bool) {
         guard active else { return }
         if mode == .ambient {
+            let interrupt = VoiceInterruption.detect(text, final: final)
+            if interrupt == .stop || interrupt == .privacy {
+                stop()
+                note = "Listening stopped."
+                return
+            }
             guard final else { return }
             let kind = VoiceReadback(text).kind
             switch kind {
@@ -253,14 +263,24 @@ final class VoicePractice: ObservableObject {
             return Int(((ended - start) * 1000).rounded())
         }
         rows.append(Row(mode: mode, correct: outcome == nil ? .missed : score,
-                        challenge: challenge, quiet: usedBoost, pack: usedPack, route: outcome?.kind,
+                        challenge: challenge, quiet: usedBoost, pack: usedPack, retried: repeatingGoal, route: outcome?.kind,
                         goal: index % Self.goals.count, releaseToFinalMS: delta(release), voiceEndToFinalMS: delta(lastVoice)))
         index += 1
+        repeatingGoal = false
+        clearPending()
+    }
+
+    func retry() {
+        guard unrated, !active, mode != .ambient else { return }
+        retries += 1
+        repeatingGoal = true
         clearPending()
     }
 
     func skip() {
         guard !active, !unrated else { return }
+        skipped += 1
+        repeatingGoal = false
         index += 1
         clearPending()
     }
@@ -294,18 +314,30 @@ final class VoicePractice: ObservableObject {
         note = ""
     }
 
-    func close() {
+    func restart() {
         stop()
         clearPending()
+        elapsed = 0
+        index = 0
+        retries = 0
+        skipped = 0
+        observationSeconds = 0
+        protectedAttempts = 0
+        attempts = 0
+        interpretations = 0
+        repeatingGoal = false
         rows.removeAll()
     }
+
+    func close() { restart() }
 
     /// Explicit export only. No audio, text, name, input device or window.
     func saveMetrics() {
         guard !active else { return }
         struct Report: Encodable {
-            let version = 1
+            let version = 2
             let trials: [Row]
+            let retries, skipped: Int
             let ambientSeconds, attempted, sensitive, interpretations: Int
         }
         do {
@@ -314,7 +346,8 @@ final class VoicePractice: ObservableObject {
             let directory = base.appendingPathComponent("SkyDip/Reports", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                      attributes: [.posixPermissions: 0o700])
-            let report = Report(trials: rows, ambientSeconds: observationSeconds, attempted: attempts,
+            let report = Report(trials: rows, retries: retries, skipped: skipped,
+                                ambientSeconds: observationSeconds, attempted: attempts,
                                 sensitive: protectedAttempts, interpretations: interpretations)
             let url = directory.appendingPathComponent("practice-\(UUID().uuidString).json")
             let data = try JSONEncoder().encode(report)

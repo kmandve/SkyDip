@@ -8,18 +8,33 @@ struct VoicePracticeView: View {
     var standalone = false
     @State private var held = false
     @State private var agreed = false
+    @State private var confirmingRestart = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Label(session.device, systemImage: "mic").lineLimit(1)
                     .font(.callout.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
+                Button {
+                    if session.rows.isEmpty && session.observationSeconds == 0 {
+                        restart()
+                    } else {
+                        confirmingRestart = true
+                    }
+                } label: {
+                    Label("Restart", systemImage: "arrow.counterclockwise")
+                }.help("Start over without changing any saved reports")
+                    .disabled(session.active)
+                    .confirmationDialog("Start a fresh voice check?", isPresented: $confirmingRestart) {
+                        Button("Start over", role: .destructive) { restart() }
+                        Button("Keep going", role: .cancel) {}
+                    } message: { Text("This clears the current practice ratings. Saved reports stay on your Mac.") }
                 Button("Done") {
                     if standalone { NSApp.keyWindow?.close() } else { desk.endPractice() }
                 }
-            }
+            }.buttonStyle(.plain).font(.callout.weight(.medium))
             Picker("Voice check", selection: $session.mode) {
                 Text("Hold to talk").tag(VoicePractice.Mode.held)
                 Text("Hands-free").tag(VoicePractice.Mode.handsFree)
@@ -32,30 +47,41 @@ struct VoicePracticeView: View {
             }
             Spacer(minLength: 0)
             HStack {
-                Text(session.mode == .ambient ? "One hour per session" :
-                    "\(session.rows.filter { $0.correct == .right }.count) of \(session.rows.count) understood")
+                Text(session.mode == .ambient ? "One hour per session" : session.rows.isEmpty ?
+                    "Practice at your pace" : "\(session.rows.filter { $0.correct == .right }.count) of \(session.rows.count) understood")
                     .fontWeight(.medium).monospacedDigit()
                 Spacer()
                 Button("Save metrics", action: session.saveMetrics)
                     .disabled(session.active || (session.rows.isEmpty && session.observationSeconds == 0))
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
                     .help("Save ratings, counts and timing to Application Support/SkyDip/Reports.")
             }
-            Text("Silent practice on this Mac. No desktop actions, cloud requests or recordings. Leaving clears unsaved results.")
+            Text("Practice stays on this Mac. Nothing runs or plays aloud. Only ratings and timing can be saved.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 24).padding(.vertical, 18)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: session.unrated)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.9), value: session.unrated)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: session.mode)
+        .onChange(of: session.active) { if !$0 { held = false } }
+        .onChange(of: session.mode) { _ in agreed = false }
+    }
+
+    private func restart() {
+        held = false
+        agreed = false
+        session.restart()
     }
 
     private var meter: some View {
         HStack(spacing: 3) {
-            ForEach(0..<20, id: \.self) { index in
+            ForEach(0..<18, id: \.self) { index in
                 Capsule()
-                    .fill(session.ready && Double(index) < min(20, sqrt(Double(session.level)) * 25)
-                          ? MSDesign.indigo : Color.secondary.opacity(0.16))
-                    .frame(width: 4, height: 12)
+                    .fill(session.ready && Double(index) < min(18, sqrt(Double(session.level)) * 24)
+                          ? MSDesign.emerald : Color.secondary.opacity(0.16))
+                    .frame(width: 3, height: index % 3 == 1 ? 14 : 9)
             }
-        }.accessibilityElement().accessibilityLabel("Microphone level")
+        }.animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: session.level)
+            .accessibilityElement().accessibilityLabel("Microphone level")
             .accessibilityValue("\(Int(session.level * 100)) percent")
     }
 
@@ -63,23 +89,29 @@ struct VoicePracticeView: View {
         Group {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Text(session.unrated ? "You said" : "In your own words")
-                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Text(session.unrated ? (session.outcome == nil ? "Try once more" : "You said") :
+                        session.ready ? "Listening" : "In your own words")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(session.ready ? MSDesign.emerald : Color.secondary)
                     Spacer()
                     meter
                 }
                 Text(verbatim: session.preview.isEmpty ? session.goal : session.preview)
-                    .font(.system(size: 19, weight: .medium)).lineLimit(3)
+                    .font(.system(size: 20, weight: .semibold, design: .rounded)).lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                 if let result = session.outcome {
                     Label(result.title, systemImage: "arrow.turn.down.right")
                         .foregroundStyle(MSDesign.indigoHi).lineLimit(2).font(.callout.weight(.medium))
                 }
-                Text(session.note.isEmpty ? "Try a whisper or a different way of asking." : session.note)
+                Text(session.note.isEmpty ? "Try a whisper or a different way of asking." :
+                      session.note == "Listening" ? (session.mode == .held ? "Release when you’re done." : "Pause briefly when you’re done.") : session.note)
                     .font(.callout).foregroundStyle(.secondary).lineLimit(3)
-            }.padding(18).frame(maxWidth: .infinity, minHeight: 130, alignment: .leading)
-                .background(.background, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+            }.padding(21).frame(maxWidth: .infinity, minHeight: 143, alignment: .leading)
+                .background(MSDesign.adaptive(0xEDF2FA, 0x2B2D33), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(session.ready ? MSDesign.emerald.opacity(0.55) : Color.primary.opacity(0.04), lineWidth: 1))
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: session.ready)
             HStack {
                 if session.unrated {
                     if session.outcome != nil {
@@ -88,6 +120,8 @@ struct VoicePracticeView: View {
                     } else {
                         Button("Count as missed") { session.rate(.missed) }
                     }
+                    Button("Try again", action: session.retry)
+                        .help("Repeat this prompt. The retry is counted separately.")
                 } else if session.mode == .held {
                     hold
                     if standalone {
@@ -102,7 +136,7 @@ struct VoicePracticeView: View {
                 }
                 Spacer()
                 if !session.active && !session.unrated { Button("Skip goal", action: session.skip) }
-            }.frame(height: 35)
+            }.buttonBorderShape(.capsule).frame(height: 35)
             HStack(spacing: 20) {
                 if session.mode == .held {
                     Toggle("Quiet boost", isOn: $desk.quietSpeech)
@@ -186,9 +220,16 @@ final class VoicePracticeHost: NSObject, NSWindowDelegate {
         window.center()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+                     NSWorkspace.screensDidSleepNotification] {
+            workspace.addObserver(self, selector: #selector(privacyStop), name: name, object: nil)
+        }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(privacyStop),
+            name: Notification.Name("com.apple.screenIsLocked"), object: nil)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self, weak session] event in
             guard let self, let session, self.window.isKeyWindow else { return event }
-            if event.keyCode == 53 { session.stop(); return nil }
+            if event.keyCode == 53 && session.active { session.stop(); return nil }
             guard session.mode == .held, event.keyCode == 49, !session.unrated,
                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return event }
             if !event.isARepeat {
@@ -198,10 +239,16 @@ final class VoicePracticeHost: NSObject, NSWindowDelegate {
             return nil
         }
     }
+    @objc private func privacyStop() {
+        desk.practice?.stop()
+        if desk.practice?.unrated == true { desk.practice?.retry() }
+    }
     func windowDidResignKey(_ notification: Notification) {
         if let session = desk.practice, session.mode != .ambient, session.ready { session.stop() }
     }
     func windowWillClose(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
         desk.endPractice()
         if let monitor { NSEvent.removeMonitor(monitor) }
         NSApp.terminate(nil)
