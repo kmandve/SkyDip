@@ -385,16 +385,16 @@ public final class SkyDipSpeech {
     }
 
     static func installedAnalyzer(locale: Locale = Locale(identifier: "en-US"), name: String = "",
-                                  dictation: Bool = false) async -> Factory? {
+                                  dictation: Bool? = nil, shortForm: Bool = false) async -> Factory? {
         // FoundationModels serves only as a macOS 26 SDK availability check.
         #if compiler(>=6.2) && canImport(FoundationModels)
-        if #available(macOS 26.0, *), dictation {
+        if #available(macOS 26.0, *), dictation != false {
             let installed = await DictationTranscriber.installedLocales
             if let tag = SkyDipLanguages.match(locale, among: installed.map(\.identifier).sorted()),
                let match = installed.first(where: { $0.identifier == tag }) {
-                return { AnalyzerRecognition(locale: match, hints: hints(name: name), dictation: true, report: $0) }
+                return { AnalyzerRecognition(locale: match, hints: hints(name: name), dictation: true, shortForm: shortForm, report: $0) }
             }
-            return nil
+            if dictation == true { return nil }
         }
         if #available(macOS 26.0, *), SpeechTranscriber.isAvailable {
             let installed = await SpeechTranscriber.installedLocales
@@ -666,13 +666,13 @@ private final class AnalyzerRecognition: SkyDipRecognition {
     private let report: SkyDipSpeech.Report
     private var frames: Int64 = 0
 
-    init(locale: Locale, hints: [String], dictation: Bool = false, report: @escaping SkyDipSpeech.Report) {
+    init(locale: Locale, hints: [String], dictation: Bool = false, shortForm: Bool = false, report: @escaping SkyDipSpeech.Report) {
         self.report = report
         typealias Receiver = @MainActor (CMTimeRange, AttributedString, Bool, [AttributedString]) -> Void
         let consume: @MainActor (@escaping Receiver) async throws -> Void
         let module: any SpeechModule
         if dictation {
-            let recognizer = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [],
+            let recognizer = DictationTranscriber(locale: locale, contentHints: shortForm ? [.shortForm] : [], transcriptionOptions: [],
                 reportingOptions: [.volatileResults, .alternativeTranscriptions], attributeOptions: [.audioTimeRange])
             module = recognizer
             consume = { receive in

@@ -13,15 +13,25 @@ struct SkyDipVoiceMatrix {
 
     @Test(.enabled(if: enabled))
     func phrases() async throws {
-        let dictation = ProcessInfo.processInfo.environment["SKYDIP_MATRIX_ENGINE"] == "dictation"
-        let factory = try #require(await SkyDipSpeech.installedAnalyzer(name: "Keiran Bell", dictation: dictation))
-        let cases = ["Open Chrome", "Close Chrome", "Click on the profile with my name on it",
+        let env = ProcessInfo.processInfo.environment
+        let engine = env["SKYDIP_MATRIX_ENGINE"] ?? "auto"
+        let dictation: Bool? = engine == "auto" ? nil : engine != "speech"
+        let factory = try #require(await SkyDipSpeech.installedAnalyzer(name: "Keiran Bell",
+                                     dictation: dictation, shortForm: engine == "short"))
+        var cases = ["Open Chrome", "Close Chrome", "Click on the profile with my name on it",
                      "Click the profile for Keiran Bell", "Switch to the next tab", "Don't open Chrome",
                      "Can you open Google Chrome please", "Open Chrome then close Chrome"]
+        if env["SKYDIP_EXTENDED_SPEECH"] == "1" {
+            cases += ["Can you go to the previous tab", "Open a new tab", "Scroll down twice",
+                      "Could you bring Safari to the front", "Click on the settings button", "Do not close this tab",
+                      "Type the words open Chrome", "Please switch to Finder", "Close this window",
+                      "Can you open Chrome and click on the profile with my name on it", "Stop", "Next tab"]
+        }
         let voices = ["Samantha", "Daniel", "Karen", "Rishi", "Tessa"]
         for voice in voices {
             for (index, phrase) in cases.enumerated() {
-                let replay = try await Self.recognize(voice: voice, phrase: phrase, factory: factory)
+                let replay = try await Self.recognize(voice: voice, phrase: phrase, factory: factory,
+                                                      hold: env["SKYDIP_MATRIX_HOLD"] == "1")
                 let text = replay.transcripts.joined(separator: " / ")
                 let exact = Self.normalize(text) == Self.normalize(phrase)
                 let canonical = SkyDipIntent.canonical(text)
@@ -37,6 +47,15 @@ struct SkyDipVoiceMatrix {
                         actionable = try SkyDipIdentity(name: "Keiran Bell").index(for: name, among: ["Alex Parker", "Keiran Bell"]) == 1
                     } else { actionable = false }
                 case (7, _): actionable = steps == [.switchTo("com.google.Chrome"), .key(.closeWindow("com.google.Chrome"))]
+                case (8, .previousTab), (9, .newTab), (10, .scroll(2)), (11, .openApp("com.apple.Safari")),
+                     (13, .blocked), (15, .openApp("com.apple.finder")), (16, .closeWindow(nil)),
+                     (18, .stop), (19, .nextTab): actionable = true
+                case (12, _):
+                    let button = SkyDipCandidate(label: "Settings", role: "AXButton", bounds: .zero)
+                    actionable = canonical.lowercased().hasPrefix("click ") &&
+                        SkyDipIntent.matches(String(canonical.dropFirst(6)), in: [button]) == [button]
+                case (14, .draft(let draft)): actionable = Self.normalize(draft) == "open chrome"
+                case (17, _): actionable = (try? SkyDipIntent.plan(text)) == [.switchTo("com.google.Chrome"), .profile(.owner)]
                 default: actionable = false
                 }
                 print("VOICE \(voice) \(index) exact=\(exact) local=\(actionable) ms=\(replay.ms) segments=\(replay.transcripts.count) transcript=\(text)")
