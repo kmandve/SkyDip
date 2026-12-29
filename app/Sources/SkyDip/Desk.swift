@@ -69,6 +69,7 @@ final class Desk: ObservableObject {
     @Published var working = false
     @Published var paused = false
     @Published var listening = false
+    @Published private(set) var startingVoice = false
     @Published var pushing = false
     @Published var holdShortcutAvailable = false
     private(set) var keyboardHold = false
@@ -161,6 +162,7 @@ final class Desk: ObservableObject {
 
     var label: String {
         if paused { return "Paused" }
+        if startingVoice { return "Starting microphone…" }
         if review != nil { return "Awaiting confirmation" }
         if listening && !working { return pushing ? "Push to talk" : "Listening" }
         if working { return "Working" }
@@ -190,6 +192,10 @@ final class Desk: ObservableObject {
     }
 
     func connect() {
+        voice.onInputReady = { [weak self] ready in
+            guard let self, self.listening, !self.paused else { return }
+            self.startingVoice = !ready
+        }
         voice.onLevel = { [weak self] value in self?.level = value }
         voice.onActivity = { [weak self] in
             guard let self, self.listening, !self.paused else { return }
@@ -310,6 +316,7 @@ final class Desk: ObservableObject {
         holdTimeout = nil
         keyboardHold = false
         listening = false
+        startingVoice = false
         interrupting = false
         awareness.cancelPreview()
         origin = nil

@@ -32,6 +32,9 @@ public final class SkyDipSpeech {
     public var onEmptyUtterance: (() -> Void)?
     public var onError: ((String) -> Void)?
     public var onLevel: ((Float) -> Void)?
+    /// Recording is ready only after the first converted microphone block,
+    /// including after an input route change.
+    public var onInputReady: ((Bool) -> Void)?
 
     typealias Report = @MainActor (SkyDipSpeechEvent) -> Void
     typealias Factory = @MainActor (@escaping Report) -> SkyDipRecognition
@@ -149,6 +152,7 @@ public final class SkyDipSpeech {
     private var inputTask: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
     private var factory: Factory?
+    private var prepared: (locale: String, name: String, make: Factory, time: TimeInterval)?
     private var recognition: SkyDipRecognition?
     private var generation: UInt64 = 0
     private var utterance: UInt64 = 0
@@ -171,6 +175,15 @@ public final class SkyDipSpeech {
         deadline?.cancel()
         capture?.close()
         if let recognition { Task { @MainActor in recognition.cancel() } }
+    }
+
+    /// Resolve installed assets ahead of the first request without opening
+    /// an audio device, downloading an asset or requesting permission.
+    public func prepare(locale: Locale, name: String) async {
+        let token = generation
+        guard inputTask == nil, let make = await Self.installedAnalyzer(locale: locale, name: name),
+              !Task.isCancelled, generation == token, inputTask == nil else { return }
+        prepared = (locale.identifier, name, make, ProcessInfo.processInfo.systemUptime)
     }
 
     public func start(pushToTalk: Bool) {
@@ -222,6 +235,7 @@ public final class SkyDipSpeech {
         let token = generation
         let requested = locale
         let owner = preferredName
+        onInputReady?(false)
         inputTask = Task { [weak self] in
             do {
                 if afterRouteChange {
@@ -235,7 +249,12 @@ public final class SkyDipSpeech {
                 try Task.checkCancellation()
                 self?.checker?.warm()
                 let make: Factory
-                if let installed = await Self.installedAnalyzer(locale: requested, name: owner) {
+                if let cached = self?.prepared, cached.locale == requested.identifier, cached.name == owner,
+                   ProcessInfo.processInfo.systemUptime - cached.time < 600 {
+                    make = cached.make
+                } else if let installed = await Self.installedAnalyzer(locale: requested, name: owner) {
+                    guard self?.generation == token else { return }
+                    self?.prepared = (requested.identifier, owner, installed, ProcessInfo.processInfo.systemUptime)
                     make = installed
                 } else {
                     try Task.checkCancellation()
@@ -256,8 +275,14 @@ public final class SkyDipSpeech {
                         }
                     }
                 }
+                var ready = false
                 for try await buffer in mic.buffers {
                     guard let self, self.generation == token else { return }
+                    if !ready {
+                        ready = true
+                        self.onInputReady?(true)
+                        guard self.generation == token else { return }
+                    }
                     self.health.received(at: ProcessInfo.processInfo.systemUptime)
                     self.consume(buffer.audio, blockEnd: buffer.end)
                 }

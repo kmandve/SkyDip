@@ -11,6 +11,7 @@ struct CompanionPhase {
         if desk.paused { (label, color) = ("Paused", MSDesign.amber) }
         else if desk.review != nil { (label, color) = ("Review", MSDesign.amber) }
         else if desk.working { (label, color) = ("Working", MSDesign.indigoHi) }
+        else if desk.startingVoice { (label, color) = ("Starting", MSDesign.amber) }
         else if desk.listening { (label, color) = ("Listening", MSDesign.emerald) }
         else { (label, color) = ("Voice off", .secondary) }
     }

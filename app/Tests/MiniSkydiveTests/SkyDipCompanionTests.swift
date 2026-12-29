@@ -39,6 +39,24 @@ struct SkyDipCompanionTests {
         #expect(!desk.working && !desk.listening && !desk.direct)
     }
 
+    @Test func listeningStatusDoesNotPromiseAudioBeforeInputArrives() {
+        let desk = Desk()
+        desk.connect()
+        desk.listening = true
+        desk.voice.onInputReady?(false)
+        #expect(CompanionPhase(desk).label == "Starting")
+        desk.voice.onInputReady?(true)
+        #expect(CompanionPhase(desk).label == "Listening")
+        desk.voice.onInputReady?(false)
+        desk.mute()
+        desk.voice.onInputReady?(true)
+        #expect(CompanionPhase(desk).label == "Voice off")
+        #expect(!desk.startingVoice)
+        desk.privacyPause()
+        desk.voice.onInputReady?(true)
+        #expect(CompanionPhase(desk).label == "Paused")
+    }
+
     @Test func savedPositionIsScreenBounded() {
         let display = CGRect(x: -1600, y: 40, width: 1600, height: 960)
         let size = CGSize(width: 560, height: 520)

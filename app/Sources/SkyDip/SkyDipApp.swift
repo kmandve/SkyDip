@@ -201,6 +201,11 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         desk.restorePreferences()
+        Task { [weak self] in
+            guard let desk = self?.desk, !desk.paused else { return }
+            await desk.voice.prepare(locale: desk.useSystemDictation ? .current : Locale(identifier: "en-US"),
+                                     name: desk.displayName)
+        }
         CompanionMenu.install(settingsAction: #selector(optionsMenu), quitAction: #selector(quit), title: "SkyDip")
         if let monitor = CompanionMenu.monitor(settings: { [weak self] in self?.settings(0) }) {
             monitors.append(monitor)
