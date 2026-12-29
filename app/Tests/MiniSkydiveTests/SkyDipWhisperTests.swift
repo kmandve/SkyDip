@@ -44,7 +44,8 @@ struct SkyDipWhisperTests {
         try #require(Set(input.map(\.id)) == expected && input.count == expected.count)
         let factory = try #require(await SkyDipSpeech.installedAnalyzer(locale: Locale(identifier: "en-US"),
                                    name: "", dictation: nil, shortForm: false))
-        let pack = try #require(SkyDipVoiceMatrix.voicePack())
+        let installed = try SkyDipVoiceMatrix.voicePack()
+        let pack = try #require(installed)
         defer { pack.retire(immediate: true) }
         let speech = SkyDipSpeech()
         speech.boostQuietSpeech = true
