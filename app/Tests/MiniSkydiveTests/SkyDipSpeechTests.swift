@@ -160,6 +160,44 @@ struct SkyDipSpeechTests {
         #expect(r.finals == ["Next tab"])
     }
 
+    @Test func twoDecodersCanEndAnUncertainTabPhraseWithoutExecutingIt() throws {
+        let r = Replay()
+        let verifier = Verifier()
+        r.speech.checker = verifier
+        r.feed(ms: 600, amplitude: 1500)
+        let d = try #require(r.decoders.first)
+        d.report(.partial("Switch to the next time"))
+        r.feed(ms: 140)
+        let first = try #require(verifier.requests.first)
+        first.1("Switch to the next tab.")
+        r.feed(ms: 90)
+        #expect(r.finals.isEmpty && d.finishes == 0)
+        r.feed(ms: 20)
+        #expect(r.finals.isEmpty && d.finishes == 1)
+        d.report(.finished("Switch to the next time"))
+        #expect(r.finals == ["Switch to the next tab."])
+    }
+
+    @Test func independentGuessCannotShortenAContradictoryOrHeldRequest() throws {
+        for held in [false, true] {
+            let r = Replay(ptt: held)
+            let verifier = Verifier()
+            r.speech.checker = verifier
+            r.feed(ms: 550, amplitude: 1500)
+            let d = try #require(r.decoders.first)
+            d.report(.partial("Next time"))
+            r.feed(ms: 150)
+            let first = try #require(verifier.requests.first)
+            first.1(held ? "Next tab." : "Previous tab.")
+            r.feed(ms: 160)
+            #expect(d.finishes == 0 && r.finals.isEmpty)
+            r.feed(ms: 200, amplitude: 1500)
+            d.report(.partial("Next time can we meet"))
+            r.feed(ms: 300)
+            #expect(d.finishes == 0 && r.finals.isEmpty)
+        }
+    }
+
     @Test func quietPreRollAndImmediateOnset() throws {
         let r = Replay()
         r.feed(ms: 1000, amplitude: 40)

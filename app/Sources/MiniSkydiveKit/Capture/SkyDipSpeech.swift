@@ -342,7 +342,8 @@ public final class SkyDipSpeech {
 
     private func checkSpeech(force: Bool = false) {
         guard let checker, !attempted, !captured.isEmpty,
-              force || preview.isEmpty || Self.ambiguous(preview) else { return }
+              force || preview.isEmpty || Self.ambiguous(preview) ||
+              (endpoint == Self.longPause && preview.count <= 80 && Self.needsCheckpoint(preview)) else { return }
         let id = checkID
         attempted = true
         pending = true
@@ -350,10 +351,22 @@ public final class SkyDipSpeech {
             guard let self, self.checkID == id, self.pending else { return }
             self.pending = false
             self.alternate = text
-            if let final = self.waitingForCheck { self.commit(final) }
+            if let final = self.waitingForCheck { self.commit(final); return }
+            self.shortenConfirmedNavigation()
         }) {
             pending = false
             attempted = false
+        }
+    }
+
+    private func shortenConfirmedNavigation() {
+        guard !pushToTalk, !finalizing, let alternate,
+              Self.verified(preview, by: alternate) != preview else { return }
+        switch SkyDipCommand.parse(SkyDipIntent.canonical(alternate)) {
+        case .nextTab, .previousTab, .newTab:
+            endpoint = min(endpoint, 240 * 16)
+            if gate.quietFrames >= endpoint { finalize() }
+        default: break
         }
     }
 
@@ -397,7 +410,10 @@ public final class SkyDipSpeech {
             preRoll.removeAll(keepingCapacity: true)
             preRollFrames = 0
         } else {
-            if attempted && gate.quietFrames < previousQuiet + count { discardCheck() }
+            if attempted && gate.quietFrames < previousQuiet + count {
+                discardCheck()
+                if !pushToTalk { endpoint = Self.pauseFrames(for: preview) }
+            }
             collect(buffer)
             guard recognition?.append(buffer) == true else { return fail("Speech input fell behind. Please try again.") }
         }
@@ -467,6 +483,7 @@ public final class SkyDipSpeech {
             preview = text
             if !pushToTalk {
                 endpoint = Self.pauseFrames(for: text)
+                shortenConfirmedNavigation()
                 if gate.quietFrames >= endpoint { finalize() }
             }
             onText?(text, false)

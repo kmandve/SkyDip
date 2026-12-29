@@ -6,6 +6,7 @@ import hashlib
 import os
 import struct
 import sys
+from array import array
 from pathlib import Path
 from typing import BinaryIO, Callable
 
@@ -35,8 +36,19 @@ def verify(directory: Path) -> None:
         check_file(directory / name, digest)
 
 
+def context(pcm: array) -> array:
+    """Drop only near-silent lead-in. Keep consonants and all original trailing audio."""
+    first = next((i for i in range(min(len(pcm), 5120)) if abs(pcm[i]) > 32), None)
+    if first is None:
+        return pcm
+    trimmed = pcm[max(0, first - 160):]
+    last = next((n for n, sample in enumerate(reversed(trimmed)) if abs(sample) > 32 or n == 3200), 3200)
+    if last < 3200:
+        trimmed.extend(array("h", [0]) * (3200 - last))
+    return trimmed
+
+
 def decoder(directory: Path) -> Callable[[bytes], str]:
-    from array import array
 
     import sherpa_onnx
 
@@ -51,7 +63,7 @@ def decoder(directory: Path) -> Callable[[bytes], str]:
 
     def decode(raw: bytes) -> str:
         stream = recognizer.create_stream()
-        pcm = array("h", raw)
+        pcm = context(array("h", raw))
         stream.accept_waveform(16_000, [v / 32768.0 for v in pcm])
         recognizer.decode_stream(stream)
         return stream.result.text.strip()

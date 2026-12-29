@@ -57,3 +57,15 @@ def test_reject_symlink_even_with_matching_bytes(tmp_path, monkeypatch):
     monkeypatch.setattr(voice, "FILES", {"model": sha256(b"sample").hexdigest()})
     with pytest.raises(ValueError, match="integrity"):
         voice.verify(tmp_path)
+
+
+def test_silence_normalization_never_cuts_onset_or_a_quiet_consonant():
+    from array import array
+
+    phrase = [0] * 4800 + [42, -45, 900, 0, -512] + [0] * 4000
+    handled = voice.context(array("h", phrase))
+    assert handled[160:165].tolist() == [42, -45, 900, 0, -512]
+    assert len(handled) == 165 + 4000
+    assert voice.context(array("h", [5000, -2000])).tolist() == [5000, -2000] + [0] * 3200
+    assert voice.context(array("h", [0] * 500)) == array("h", [0] * 500)
+    assert voice.context(array("h", [1] * 5000 + [900]))[:200] == array("h", [1] * 200)
