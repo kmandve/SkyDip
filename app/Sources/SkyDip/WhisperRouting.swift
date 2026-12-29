@@ -7,7 +7,7 @@ import MiniSkydiveKit
 enum WhisperRouting: Equatable {
     case route(String), repeatRequest, stop, privacy
 
-    init(_ pair: SkyDipSpeechChoice, nicknames: [AppNickname] = []) {
+    @MainActor init(_ pair: SkyDipSpeechChoice, nicknames: [AppNickname] = []) {
         let a = pair.apple
         let b = pair.second ?? ""
         let safety = [a, b].map { VoiceInterruption.detect($0, final: true) }
