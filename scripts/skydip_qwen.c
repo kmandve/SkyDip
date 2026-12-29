@@ -21,7 +21,7 @@ static int send_frame(const char *text) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 1;
+    if (argc != 2 && !(argc == 3 && !strcmp(argv[2], "--vocabulary"))) return 1;
     struct rlimit no_core = {0, 0};
     if (setrlimit(RLIMIT_CORE, &no_core) != 0) return 1;
     qwen_verbose = 0;
@@ -30,6 +30,13 @@ int main(int argc, char **argv) {
     if (!model || qwen_set_force_language(model, "English") != 0) return 1;
     model->segment_sec = 0;
     if (!send_frame("READY")) return 1;
+    if (argc == 3) {
+        char prompt[1025] = {0};
+        uint32_t length;
+        if (fread(&length, 1, 4, stdin) != 4 || !length || length >= sizeof(prompt) ||
+            fread(prompt, 1, length, stdin) != length || strlen(prompt) != length ||
+            qwen_set_prompt(model, prompt) != 0) return 1;
+    }
     // Single, independent holds only. Never prompt with a prior transcript.
     while (1) {
         uint32_t bytes;

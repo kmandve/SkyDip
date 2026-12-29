@@ -93,19 +93,28 @@ def timeout(*args):
 
 
 @contextmanager
-def decoder(executable, model):
+def decoder(executable, model, vocabulary=None):
     old = signal.signal(signal.SIGALRM, timeout)
-    with subprocess.Popen([str(executable.resolve(strict=True)), str(model.resolve(strict=True))],
+    cmd = [str(executable.resolve(strict=True)), str(model.resolve(strict=True))]
+    if vocabulary:
+        cmd.append("--vocabulary")
+    with subprocess.Popen(cmd,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           env={"LC_ALL": "C", "VECLIB_MAXIMUM_THREADS": "4", "OPENBLAS_NUM_THREADS": "4"}) as process:
         try:
             signal.alarm(20)
             if read(process.stdout) != "READY":
                 raise ValueError
+            if vocabulary:
+                raw = vocabulary.encode("utf-8")
+                if len(raw) > 1024:
+                    raise ValueError
+                process.stdin.write(struct.pack("<I", len(raw)) + raw)
+                process.stdin.flush()
             signal.alarm(0)
 
             def transcribe(raw):
-                signal.alarm(12)
+                signal.alarm(45)  # Full-context Whisper can take 15–20 s on a CPU-only host.
                 process.stdin.write(struct.pack("<I", len(raw)) + raw)
                 process.stdin.flush()
                 text = read(process.stdout)
@@ -155,10 +164,21 @@ def main():
     source.add_argument("--samples", type=Path, help="A set explicitly saved by this Mac user")
     args.add_argument("--worker", type=Path, required=True)
     args.add_argument("--model", type=Path, required=True)
+    args.add_argument("--desktop", action="store_true", help="Common app names and desktop terms")
     options = args.parse_args()
     rows = list(corpus(options.fixture or options.samples, bool(options.samples)))
     launch = time.monotonic()
-    with decoder(options.worker, options.model) as recognize:
+    vocab = None
+    if options.desktop:
+        # No corpus-derived terms. Never put the login name in argv, output or environment.
+        import pwd
+        name = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0][:60] if options.samples else ""
+        owner = " ".join(re.findall(r"[^\W_]+", name))
+        vocab = ((owner + ", " if owner else "") +
+                 "Mac, Safari, Chrome, Finder, Notes, Calendar, Mail, Photos, Messages, Zoom, "
+                 "Maps, Music, Preview, Pages, TextEdit, Slack, Settings, SkyDip, Dock, "
+                 "menu, window, profile, tab, link, sidebar, toolbar, folder, shortcut, screen.")
+    with decoder(options.worker, options.model, vocab) as recognize:
         startup = (time.monotonic() - launch) * 1000
         result = score(rows, recognize)
     result["startup_ms"] = round(startup, 2)
