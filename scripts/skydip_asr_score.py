@@ -128,6 +128,39 @@ def decoder(executable, model, vocabulary=None):
                 process.kill()
 
 
+METHODS = ("raw", "padded", "slow", "shelf", "combined", "level")
+
+
+def prepare(pcm, method):
+    """Comparisons for a short quiet utterance. No reference or word hints."""
+    if method not in METHODS or len(pcm) % 2:
+        raise ValueError
+    if method == "raw" or not 8000 <= len(pcm) <= 256000 - 8960:
+        return pcm
+    samples = array("h", pcm)
+    if method in ("shelf", "combined"):
+        # Mild de-emphasis of high-frequency breath noise.
+        y = 0
+        for i, x in enumerate(samples):
+            y = (3*x + y) // 4
+            samples[i] = y
+    if method in ("slow", "combined"):
+        # Interpolate uniformly at 15/16 speed without changing the decoder.
+        n = (len(samples)-1) * 16 // 15 + 1
+        if 2*n + 8960 <= 256000:
+            output = array("h")
+            for t in range(n):
+                i, phase = divmod(15*t, 16)
+                output.append((samples[i]*(16-phase) + samples[min(i+1, len(samples)-1)]*phase) // 16)
+            samples = output
+    if method == "level":
+        peak = max(map(abs, samples))
+        if 0 < peak < 16384:
+            gain = min(12, 16384 / peak)
+            samples = array("h", (int(x * gain) for x in samples))
+    return bytes(5120) + samples.tobytes() + bytes(3840)
+
+
 def score(rows, transcribe):
     total = misses = exact = empty = head = tail = clipped_start = clipped_end = 0
     times, connects, levels = [], [], []
@@ -164,6 +197,7 @@ def main():
     args.add_argument("--worker", type=Path, required=True)
     args.add_argument("--model", type=Path, required=True)
     args.add_argument("--desktop", action="store_true", help="Common app names and desktop terms")
+    args.add_argument("--acoustics", nargs="+", choices=METHODS, help="Compare local PCM variants on the same worker")
     options = args.parse_args()
     if os.name != "posix":
         args.error("The audio worker requires a POSIX host.")
@@ -182,7 +216,12 @@ def main():
                  "menu, window, profile, tab, link, sidebar, toolbar, folder, shortcut, screen.")
     with decoder(options.worker, options.model, vocab) as recognize:
         startup = (time.monotonic() - launch) * 1000
-        result = score(rows, recognize)
+        if options.acoustics:
+            result = {}
+            for method in dict.fromkeys(options.acoustics):
+                result[method] = score(rows, lambda raw: recognize(prepare(raw, method)))
+        else:
+            result = score(rows, recognize)
     result["startup_ms"] = round(startup, 2)
     result["peak_child_rss_native_units"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     print(json.dumps(result, sort_keys=True))

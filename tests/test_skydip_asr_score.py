@@ -25,6 +25,19 @@ def test_score_preserves_denominators_and_redacts_text():
     assert "example" not in json.dumps(metrics) and "other" not in json.dumps(metrics)
 
 
+def test_acoustic_comparisons_are_bounded_and_preserve_clean_edges():
+    pcm = struct.pack("<hhhh", -32768, 0, 32767, 200) * 1000
+    assert scorer.prepare(pcm, "raw") == pcm
+    assert scorer.prepare(pcm, "padded") == bytes(5120) + pcm + bytes(3840)
+    for method in scorer.METHODS:
+        sample = scorer.prepare(pcm, method)
+        assert 8000 <= len(sample) <= 256000
+        assert not any(scorer.prepare(bytes(8000), method))
+        assert scorer.prepare(bytes(256000), method) == bytes(256000)
+    with pytest.raises(ValueError):
+        scorer.prepare(pcm, "unrecognized")
+
+
 @pytest.mark.skipif(os.name != "posix", reason="The private Mac recording store requires POSIX ownership and modes")
 def test_private_scorer_requires_owned_regular_file(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
