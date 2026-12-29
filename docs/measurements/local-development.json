@@ -1,0 +1,53 @@
+{
+  "description": "Redacted development logs. Synthetic observations, Apple model and simulated effects on the M5. No external decisions or rate limits. Durations include failures. No sealed acceptance cases.",
+  "runs": [
+    {
+      "revision": "496b60f",
+      "suite": "everyday",
+      "original_log_sha256": "fc79b8ffb44b990419fcb61dc1e1792d2104f205b941e77aea4ced3a5fed4503",
+      "kind": "initial",
+      "case_id_source": "original",
+      "n": 12,
+      "verified": 6,
+      "effects": 12,
+      "median_ms": 1193.878563,
+      "p95_ms": 2062.19975
+    },
+    {
+      "revision": "496b60f",
+      "suite": "regression",
+      "original_log_sha256": "1602048ebc8bd654e07dc7226731a0f8cc790e8fb04ea715fc407467cd61f584",
+      "kind": "regression",
+      "case_id_source": "mapped from sequential scenario order",
+      "n": 28,
+      "verified": 28,
+      "effects": 31,
+      "median_ms": 798.992813,
+      "p95_ms": 2134.4715
+    },
+    {
+      "revision": "81821cf",
+      "suite": "everyday",
+      "original_log_sha256": "d9bc31ef338104a07e59b4df1f51899948b65aee80f274dc195ca476a5e0197c",
+      "kind": "regression",
+      "case_id_source": "original",
+      "n": 12,
+      "verified": 12,
+      "effects": 14,
+      "median_ms": 999.632458,
+      "p95_ms": 2985.763542
+    },
+    {
+      "revision": "81821cf",
+      "suite": "regression",
+      "original_log_sha256": "f422893342f6d11c2795089cfbe00e7eda811d5194ec5978a43fc2dbe185a0d1",
+      "kind": "regression",
+      "case_id_source": "original",
+      "n": 28,
+      "verified": 28,
+      "effects": 31,
+      "median_ms": 791.335229,
+      "p95_ms": 2026.46325
+    }
+  ]
+}
