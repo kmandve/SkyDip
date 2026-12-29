@@ -100,7 +100,7 @@ struct SkyDipWhisperTests {
     func ordinarySpeech() async throws {
         let env = ProcessInfo.processInfo.environment
         guard env["SKYDIP_LOCAL_ONLY"] == "1",
-              let mode = env["SKYDIP_ORDINARY_MODE"], ["hold", "handsfree"].contains(mode)
+              let mode = env["SKYDIP_ORDINARY_MODE"], ["hold", "handsfree", "quiet"].contains(mode)
         else { throw SkyDipBlock.invalid }
         let hold = mode == "hold", clips = try savedHolds()
         let factory = try #require(await SkyDipSpeech.installedAnalyzer(name: NSFullUserName()))
@@ -108,12 +108,28 @@ struct SkyDipWhisperTests {
         let verifier = try #require(candidate)
         let speech = SkyDipSpeech()
         defer { speech.stop(); speech.unloadVoicePack() }
-        speech.checker = verifier
+        if mode == "quiet" {
+            guard let path = env["SKYDIP_MATRIX_QUIET_ROOT"] else { throw SkyDipBlock.invalid }
+            speech.checker = try #require(SkyDipVoicePack(quiet: URL(fileURLWithPath: path),
+                vocabulary: SkyDipSpeech.desktopTerms(name: NSFullUserName(), vocabulary: "")))
+            speech.navigationChecker = verifier
+            speech.compareContinuous = true
+        } else { speech.checker = verifier }
         speech.boostQuietSpeech = true
         var total = 0, errors = 0, absent = 0, split = 0, exact = 0, equivalent = 0
         var failures = 0, leading = 0, trailing = 0, gate = 0, ambiguous = 0
+        var quietErrors = 0, quietExact = 0, quietMissing = 0, declined = 0
         for clip in clips {
             var finals = [String](), failed = false, detected = false
+            var quietReads = [String](), received = false
+            if mode == "quiet" {
+                speech.onComparison = { pair in
+                    received = true
+                    quietReads.append(pair.second ?? "")
+                    if case .route(let line) = WhisperRouting(pair) { finals.append(line) }
+                    else { declined += 1 }
+                }
+            }
             speech.onError = { _ in failed = true }
             speech.onActivity = { detected = true }
             speech.onText = { if $1 { finals.append($0) } }
@@ -133,28 +149,35 @@ struct SkyDipWhisperTests {
                 if failed { break }
             }
             if hold { speech.finish() }
-            for _ in 0..<120 where finals.isEmpty && !failed && detected {
+            for _ in 0..<400 where finals.isEmpty && !received && !failed && detected {
                 try await Task.sleep(for: .milliseconds(10))
             }
             speech.stop()
             let reference = Self.words(clip.reference)
+            let quietWords = Self.words(quietReads.joined(separator: " "))
+            if quietWords.isEmpty { quietMissing += 1 }
+            if quietReads.count == 1 && quietWords == reference { quietExact += 1 }
+            quietErrors += Self.distance(reference, quietWords)
             let text = finals.joined(separator: " ")
             let actual = Self.words(text)
             if failed { failures += 1 }
             if !detected { gate += 1 }
-            if finals.count > 1 { split += 1 }
+            if max(finals.count, quietReads.count) > 1 { split += 1 }
             if actual.isEmpty { absent += 1 }
             if reference.first != actual.first { leading += 1 }
             if reference.last != actual.last { trailing += 1 }
             if SkyDipSpeech.suggestedTab(for: text) != nil { ambiguous += 1 }
             total += reference.count
             errors += Self.distance(reference, actual)
-            if !failed && finals.count == 1 {
+            if !failed && finals.count == 1 && quietReads.count <= 1 {
                 if reference == actual { exact += 1 }
                 else if Self.matchingAction(clip.reference, text) { equivalent += 1 }
             }
         }
         print("ordinary_result mode=\(mode) n=\(clips.count) words=\(total) errors=\(errors) exact=\(exact) sameAction=\(equivalent) missing=\(absent) split=\(split) first=\(leading) last=\(trailing) inactive=\(gate) uncertainTab=\(ambiguous) failed=\(failures)")
+        if mode == "quiet" {
+            print("quiet_result n=\(clips.count) errors=\(quietErrors) exact=\(quietExact) missing=\(quietMissing) declined=\(declined)")
+        }
         #expect(failures == 0)
     }
 

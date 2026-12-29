@@ -227,15 +227,14 @@ struct OptionsView: View {
                     reloadInputs()
                 }
                 note("Use the built-in mic with AirPods for listening. This changes only SkyDip’s input.")
-                Toggle("Boost quiet speech when holding to talk", isOn: $desk.quietSpeech)
+                Toggle("Boost soft voices on hold or in Whisper mode", isOn: $desk.quietSpeech)
                     .onChange(of: desk.quietSpeech) { _ in desk.rememberPreferences() }
                 Toggle("Whisper mode", isOn: Binding(get: { desk.compareVoice }, set: desk.setWhisper))
                     .disabled(desk.listening || desk.paused || desk.practice != nil || desk.checkingAccess)
                 if desk.compareVoice {
-                    let checked = hasQuietPack && desk.useQuietPack || hasVoicePack && desk.useVoicePack
-                    note(checked ?
-                         "Hold to talk. SkyDip checks short English requests locally and runs clear commands. If the intent is unclear, just say it again." :
-                         "Apple handles your request. Add a local voice pack for a second opinion on short English holds.")
+                    note(hasQuietPack && desk.useQuietPack ?
+                         "Click the mic once for hands-free whispers or hold for one request. When memory allows, a second local recognizer checks short English phrases." :
+                         "Install and enable the quiet pack for hands-free whispers. Regular listening still works.")
                 }
                 Button(action: desk.beginPractice) { Label("Check my voice", systemImage: "waveform") }
                 note("Try a request in your own words. Nothing runs and replies stay silent.")

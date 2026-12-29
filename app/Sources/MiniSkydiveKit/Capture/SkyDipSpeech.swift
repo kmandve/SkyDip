@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreMedia
+import Darwin
 import Speech
 
 /// Core Audio can choose a larger tap size than requested. With a wireless
@@ -161,12 +162,14 @@ public final class SkyDipSpeech {
     private var memoryWatch: DispatchSourceMemoryPressure?
     private var memoryConstrained = false
     private var checkEngine: SkyDipSecondPass = .parakeet
-    /// Opt-in and push-to-talk only. Ambient and hands-free thresholds
-    /// stay unchanged so a quiet room does not become a wake signal.
+    /// Normal continuous listening always uses the original thresholds.
+    /// With continuous whisper, gain is applied only AFTER voice detection.
     public var boostQuietSpeech = false
     public var compareHeld = false
+    package var compareContinuous = false
     public var onComparison: ((SkyDipSpeechChoice) -> Void)?
-    private var comparing: Bool { pushToTalk && compareHeld && onComparison != nil }
+    private var continuousCheck: Bool { !pushToTalk && compareContinuous && checkEngine == .qwen }
+    private var comparing: Bool { (pushToTalk ? compareHeld : continuousCheck) && onComparison != nil }
     private var softInput = SkyDipSoftInput()
     public var onVoicedSample: ((TimeInterval) -> Void)?
     public static var voicePackInstalled: Bool {
@@ -192,10 +195,9 @@ public final class SkyDipSpeech {
         checker = nil
     }
 
-    /// Ordinary holds and hands-free commands
-    /// never initialize the large decoder. Privacy pause unloads both.
+    /// Ordinary holds and hands-free commands never initialize the large decoder.
     func canUseQuietPack(hold: Bool, locale: Locale) -> Bool {
-        hold && compareHeld && onComparison != nil && useQuietPack && !memoryConstrained &&
+        (hold ? compareHeld : compareContinuous) && onComparison != nil && useQuietPack && !memoryConstrained &&
             locale.language.languageCode?.identifier == "en"
     }
 
@@ -215,6 +217,16 @@ public final class SkyDipSpeech {
     }
 
     private func chooseVerifier(hold: Bool, locale: Locale) {
+        if (hold ? compareHeld : compareContinuous) && useQuietPack {
+            // The initial warning may predate our dispatch source. Sample
+            // once per session so a loaded Mac need not page in another model.
+            watchMemory()
+            var pressure: Int32 = 0
+            var size = MemoryLayout<Int32>.size
+            if sysctlbyname("kern.memorystatus_vm_pressure_level", &pressure, &size, nil, 0) == 0 {
+                memoryConstrained = pressure > 1
+            }
+        }
         if canUseQuietPack(hold: hold, locale: locale) {
             let terms = Self.desktopTerms(name: preferredName, vocabulary: vocabulary)
             if let pack = checker as? SkyDipVoicePack, pack.engine == .qwen, pack.vocabulary == terms { return }
@@ -258,7 +270,7 @@ public final class SkyDipSpeech {
         guard memoryConstrained else { return }
         // Avoid cutting a command off on a transient warning. A critical
         // event always discards the extra worker, leaving a visible review.
-        if inputTask == nil || event.contains(.critical) { unloadVoicePack() }
+        if inputTask == nil || !pushToTalk || event.contains(.critical) { unloadVoicePack() }
     }
 
     private static func wordsToVerify(_ text: String) -> [String] {
@@ -743,11 +755,11 @@ public final class SkyDipSpeech {
         // Keep the verifier independent of Apple's energy gate and gain
         // envelope. The first whispered consonant can precede that gate.
         // Only explicit paired holds retain this bounded, unmodified PCM.
-        if comparing { collect(buffer) }
+        if comparing && pushToTalk { collect(buffer) }
         if boostQuietSpeech && pushToTalk { softInput.process(samples, count: count) }
         let wasActive = gate.active
         let previousQuiet = gate.quietFrames
-        let level = gate.measure(samples, count: count)
+        let level = gate.measure(samples, count: count, quiet: continuousCheck && checker != nil)
         if gate.active, gate.quietFrames < count {
             onVoicedSample?(blockEnd - Double(gate.quietFrames) / 16_000)
         }
@@ -766,7 +778,8 @@ public final class SkyDipSpeech {
             }
             guard gate.active else { return }
             // A barge-in invalidates a previous, still pending command.
-            resetUtterance(keepHeldAudio: comparing)
+            resetUtterance(keepHeldAudio: comparing && pushToTalk)
+            if continuousCheck { softInput = SkyDipSoftInput() }
             let id = utterance
             streamOrigin = blockEnd - Double(preRollFrames) / 16_000
             onActivity?()
@@ -777,7 +790,7 @@ public final class SkyDipSpeech {
             }
             recognition = decoder
             for block in preRoll {
-                if !comparing { collect(block) }
+                prepareDecodedBlock(block)
                 guard decoder.append(block) else { return fail("Speech input fell behind. Please try again.") }
             }
             preRoll.removeAll(keepingCapacity: true)
@@ -787,11 +800,13 @@ public final class SkyDipSpeech {
                 discardCheck()
                 if !pushToTalk { endpoint = Self.pauseFrames(for: preview) }
             }
-            if !comparing { collect(buffer) }
+            prepareDecodedBlock(buffer)
             guard recognition?.append(buffer) == true else { return fail("Speech input fell behind. Please try again.") }
         }
 
-        if checker != nil, !comparing, gate.quietFrames >= 130 * 16 { checkSpeech() }
+        if checker != nil, !finalizing, (!comparing || continuousCheck), gate.quietFrames >= 130 * 16 {
+            checkSpeech(force: continuousCheck)
+        }
         guard !pushToTalk, gate.quietFrames >= Self.shortPause else {
             checkedPause = false
             return
@@ -803,6 +818,13 @@ public final class SkyDipSpeech {
             // A short utterance can end before the first progressive result.
             // Ask for that range now, keeping the stream open for corrections.
             if Self.needsCheckpoint(preview) { recognition?.checkpoint() }
+        }
+    }
+
+    private func prepareDecodedBlock(_ buffer: AVAudioPCMBuffer) {
+        if !comparing || !pushToTalk { collect(buffer) }
+        if continuousCheck, boostQuietSpeech, let samples = buffer.int16ChannelData?[0] {
+            softInput.process(samples, count: Int(buffer.frameLength))
         }
     }
 
@@ -899,7 +921,13 @@ public final class SkyDipSpeech {
 
     private func deliver(_ choices: SkyDipSpeechChoice) {
         let callback = onComparison
-        stop()
+        if pushToTalk { stop() }
+        else {
+            resetUtterance()
+            navigationChecker?.retire(immediate: false)
+            // Long silences should cost as little as a muted session.
+            checker?.retire(immediate: false)
+        }
         if choices.apple.isEmpty && choices.second == nil { onEmptyUtterance?() }
         else { callback?(choices) }
     }
@@ -1030,16 +1058,18 @@ private struct SpeechFailure: LocalizedError {
 struct SkyDipSpeechGate {
     private var noise: Float = 0.001
     private var attack = 0
+    private var softAttack = 0
     private(set) var active = false
     private(set) var quietFrames = 0
 
     mutating func resetSpeech() {
         active = false
         attack = 0
+        softAttack = 0
         quietFrames = 0
     }
 
-    mutating func measure(_ samples: UnsafePointer<Int16>, count: Int) -> Float {
+    mutating func measure(_ samples: UnsafePointer<Int16>, count: Int, quiet: Bool = false) -> Float {
         var peak: Float = 0
         for offset in stride(from: 0, to: count, by: 160) {
             let n = min(count - offset, 160)
@@ -1051,12 +1081,19 @@ struct SkyDipSpeechGate {
             let rms = sqrt(energy / Float(n))
             peak = max(peak, rms)
             if active {
-                quietFrames = rms > max(0.003, noise * 2) ? 0 : quietFrames + n
+                quietFrames = rms > max(quiet ? 0.0016 : 0.003, noise * 2) ? 0 : quietFrames + n
             } else if rms > max(0.006, noise * 3) {
                 attack += n
                 active = attack >= 320
+            } else if quiet && rms > max(0.0022, noise * 3.5) {
+                // A much longer sustained attack is required for soft input.
+                // The unamplified ambient estimate still has to be exceeded.
+                attack = 0
+                softAttack += n
+                active = softAttack >= 960
             } else {
                 attack = 0
+                softAttack = 0
                 noise += 0.04 * (rms - noise)
             }
         }

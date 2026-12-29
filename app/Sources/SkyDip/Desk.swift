@@ -373,14 +373,23 @@ final class Desk: ObservableObject {
         voice.onComparison = { [weak self] choice in
             guard let self, !self.paused else { return }
             if let practice = self.practice { practice.compare(choice); return }
-            guard self.listening, self.pushing else { return }
+            guard self.listening, self.pushing || (self.compareVoice && choice.engine == .qwen) else { return }
             switch WhisperRouting(choice, nicknames: self.nicknames) {
             case .privacy: self.privacyPause(); return
             case .stop: self.mute(); self.stop("Stopped."); return
             case .route(let words):
                 self.voice.onText?(words, true)
                 return
-            case .repeatRequest: break
+            case .repeatRequest:
+                if !self.pushing {
+                    let busy = self.working || self.review != nil || self.interrupting
+                    self.voice.onEmptyUtterance?()
+                    guard !busy, self.listening else { return }
+                    self.status = "I missed that. Say it again when you’re ready."
+                    self.issue = true
+                    self.showBar()
+                    return
+                }
             }
             self.mute()
             guard !self.working, self.review == nil else { return }
@@ -469,6 +478,7 @@ final class Desk: ObservableObject {
         voice.useQuietPack = useQuietPack
         voice.boostQuietSpeech = quietSpeech
         voice.compareHeld = hold && compareVoice
+        voice.compareContinuous = !hold && compareVoice
         voice.microphoneUID = microphoneUID
         voice.start(pushToTalk: hold, locale: useSystemDictation ? .current : Locale(identifier: "en-US"))
     }

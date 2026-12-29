@@ -32,6 +32,10 @@ struct SkyDipSpeechTests {
         voice.onComparison = { _ in }
         #expect(voice.canUseQuietPack(hold: true, locale: Locale(identifier: "en-US")))
         #expect(!voice.canUseQuietPack(hold: false, locale: Locale(identifier: "en-US")))
+        voice.compareContinuous = true
+        #expect(voice.canUseQuietPack(hold: false, locale: Locale(identifier: "en-US")))
+        #expect(!voice.canUseQuietPack(hold: false, locale: Locale(identifier: "fr-FR")))
+        voice.compareContinuous = false
         #expect(!voice.canUseQuietPack(hold: true, locale: Locale(identifier: "fr-FR")))
         voice.useQuietPack = false
         #expect(!voice.canUseQuietPack(hold: true, locale: Locale(identifier: "en-US")))
@@ -198,6 +202,58 @@ struct SkyDipSpeechTests {
         #expect(!SkyDipSpeechChoice(apple: "Open Chrome?", parakeet: "Open Chrome").agree)
         #expect(!SkyDipSpeechChoice(apple: "Type This", parakeet: "type this").agree)
         #expect(!SkyDipSpeechChoice(apple: "Next tab", parakeet: nil).agree)
+    }
+
+    @Test func continuousWhisperRearmsAndNeverSharesThePreviousUtterance() throws {
+        let r = Replay(), check = Verifier()
+        r.speech.checker = check
+        r.speech.compareContinuous = true
+        r.speech.boostQuietSpeech = true
+        var pairs = [SkyDipSpeechChoice]()
+        r.speech.onComparison = { pairs.append($0) }
+        r.start(engine: .qwen)
+        r.feed(ms: 600, amplitude: 8)
+        #expect(r.activities == 0 && check.requests.isEmpty)
+        for (index, phrase) in ["Next tab", "Show windows"].enumerated() {
+            let amplitude = Int16(760 + index * 160)
+            r.feed(ms: 360, amplitude: amplitude)
+            let decoder = try #require(r.decoders.last)
+            decoder.report(.partial(phrase))
+            r.feed(ms: 680)
+            decoder.report(.finished(phrase))
+            let result = try #require(check.requests.last)
+            #expect(check.requests.count == index + 1 && pairs.count == index)
+            let actual = check.pcm.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+            #expect(actual.filter { $0 == amplitude }.count == 360 * 16)
+            #expect(actual.allSatisfy { $0 <= 8 || $0 == amplitude })
+            result.1(phrase)
+            #expect(pairs.count == index+1 && pairs.last?.apple == phrase)
+        }
+        #expect(r.errors.isEmpty && r.finals.isEmpty && r.activities == 2)
+        r.speech.stop()
+    }
+
+    @Test func continuousCheckStopsWhenUserStartsCorrecting() throws {
+        let r = Replay(), check = Verifier()
+        r.speech.checker = check
+        r.speech.compareContinuous = true
+        var pairs = [SkyDipSpeechChoice]()
+        r.speech.onComparison = { pairs.append($0) }
+        r.start(engine: .qwen)
+        r.feed(ms: 310, amplitude: 950)
+        r.feed(ms: 200)
+        let old = try #require(check.requests.first)
+        r.feed(ms: 430, amplitude: 1400)
+        old.1("Next tab")
+        #expect(pairs.isEmpty)
+        r.feed(ms: 500)
+        let decoder = try #require(r.decoders.last)
+        decoder.report(.finished("Previous tab"))
+        #expect(check.requests.count == 2)
+        let second = try #require(check.requests.last)
+        second.1("Previous tab")
+        #expect(pairs.count == 1 && pairs.first?.second == "Previous tab")
+        r.speech.stop()
     }
 
     @Test func quietTieBreakUsesCapturedAudioOnlyOnceAndIgnoresLateResults() throws {

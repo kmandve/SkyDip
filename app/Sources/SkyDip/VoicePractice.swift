@@ -209,15 +209,16 @@ final class VoicePractice: ObservableObject {
         guard !active, !unrated, !desk.paused, desk.practice === self,
               hold == (mode == .held || mode == .samples) else { return }
         if mode == .samples { captureLine(desk); return }
-        usedBoost = hold && desk.quietSpeech
+        usedBoost = (hold || desk.compareVoice) && desk.quietSpeech
         usedPack = (desk.useVoicePack && SkyDipSpeech.voicePackInstalled) ||
-            (hold && desk.useQuietPack && SkyDipSpeech.quietPackInstalled)
+            ((hold || desk.compareVoice) && desk.useQuietPack && SkyDipSpeech.quietPackInstalled)
         engine.preferredName = desk.displayName
         nicknames = desk.nicknames
         engine.vocabulary = desk.speechVocabulary
         engine.useVoicePack = desk.useVoicePack
         engine.useQuietPack = desk.useQuietPack
         engine.compareHeld = hold && usedPack
+        engine.compareContinuous = !hold && desk.compareVoice
         engine.boostQuietSpeech = usedBoost
         prepareTrial(hold: hold)
         engine.start(pushToTalk: hold, locale: desk.useSystemDictation ? .current : Locale(identifier: "en-US"))
@@ -299,6 +300,14 @@ final class VoicePractice: ObservableObject {
     }
 
     func compare(_ choices: SkyDipSpeechChoice) {
+        if active && !held {
+            switch WhisperRouting(choices, nicknames: nicknames) {
+            case .route(let text): heard(text, final: true)
+            case .repeatRequest: empty()
+            case .stop, .privacy: stop(); note = "Listening stopped."
+            }
+            return
+        }
         guard active, held, mode == .held else { return }
         ended = now
         stop()

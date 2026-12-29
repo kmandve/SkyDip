@@ -101,7 +101,7 @@ struct Companion: View {
         if desk.checkingWords { return "Checking words…" }
         if desk.startingVoice { return "Starting microphone…" }
         if desk.pushing { return desk.compareVoice ? "Ready to whisper" : "Ready to talk" }
-        if desk.listening { return "Listening…" }
+        if desk.listening { return desk.compareVoice && desk.useQuietPack ? "Listening for whispers…" : "Listening…" }
         if desk.compareVoice { return "Ask SkyDip quietly" }
         return "Ask SkyDip"
     }
