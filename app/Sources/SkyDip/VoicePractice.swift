@@ -94,7 +94,7 @@ final class VoicePractice: ObservableObject {
         let quiet: Bool
         let pack: Bool
         let retried: Bool
-        let apple, parakeet: Bool?
+        let apple, parakeet, qwen: Bool?
         let route: VoiceReadback.Kind?
         let goal: Int
         let releaseToFinalMS: Int?
@@ -209,10 +209,12 @@ final class VoicePractice: ObservableObject {
               hold == (mode == .held || mode == .samples) else { return }
         if mode == .samples { captureLine(desk); return }
         usedBoost = hold && desk.quietSpeech
-        usedPack = desk.useVoicePack && SkyDipSpeech.voicePackInstalled
+        usedPack = (desk.useVoicePack && SkyDipSpeech.voicePackInstalled) ||
+            (hold && desk.useQuietPack && SkyDipSpeech.quietPackInstalled)
         engine.preferredName = desk.displayName
         engine.vocabulary = desk.vocabulary
         engine.useVoicePack = desk.useVoicePack
+        engine.useQuietPack = desk.useQuietPack
         engine.compareHeld = hold && usedPack
         engine.boostQuietSpeech = usedBoost
         prepareTrial(hold: hold)
@@ -304,30 +306,31 @@ final class VoicePractice: ObservableObject {
         note = "Which understood you?"
     }
 
-    func vote(apple: Bool, parakeet: Bool) {
+    func vote(apple: Bool, other: Bool) {
         guard let pair, !active, unrated, !apple || !pair.apple.isEmpty,
-              !parakeet || pair.parakeet != nil else { return }
-        if apple || parakeet {
-            outcome = VoiceReadback(apple ? pair.apple : pair.parakeet ?? "")
+              !other || pair.second != nil else { return }
+        if apple || other {
+            outcome = VoiceReadback(apple ? pair.apple : pair.second ?? "")
         }
-        record(apple || parakeet ? .right : .wrong, apple: apple, parakeet: parakeet)
+        record(apple || other ? .right : .wrong, apple: apple, other: other)
     }
 
     func failed(_ message: String) { stop(); note = message }
 
     func rate(_ score: Score) {
         guard pair == nil else { return }
-        record(outcome == nil ? .missed : score, apple: nil, parakeet: nil)
+        record(outcome == nil ? .missed : score, apple: nil, other: nil)
     }
 
-    private func record(_ score: Score, apple: Bool?, parakeet: Bool?) {
+    private func record(_ score: Score, apple: Bool?, other: Bool?) {
         guard unrated, !active, mode != .ambient else { return }
         func delta(_ start: TimeInterval?) -> Int? {
             guard let start, let ended, ended >= start else { return nil }
             return Int(((ended - start) * 1000).rounded())
         }
         rows.append(Row(mode: mode, correct: score, challenge: challenge, quiet: usedBoost, pack: usedPack,
-                        retried: repeatingGoal, apple: apple, parakeet: parakeet, route: outcome?.kind,
+                        retried: repeatingGoal, apple: apple, parakeet: pair?.engine == .parakeet ? other : nil,
+                        qwen: pair?.engine == .qwen ? other : nil, route: outcome?.kind,
                         goal: index % Self.goals.count, releaseToFinalMS: delta(release), voiceEndToFinalMS: delta(lastVoice)))
         index += 1
         repeatingGoal = false

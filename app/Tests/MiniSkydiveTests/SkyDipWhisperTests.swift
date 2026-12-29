@@ -74,14 +74,20 @@ struct SkyDipWhisperTests {
         let env = ProcessInfo.processInfo.environment
         let factory = try #require(await SkyDipSpeech.installedAnalyzer(locale: Locale(identifier: "en-US"),
                                    name: name, dictation: nil, shortForm: false))
-        let installed = try SkyDipVoiceMatrix.voicePack()
+        let installed: SkyDipVoicePack?
+        if let path = env["SKYDIP_MATRIX_QUIET_ROOT"] {
+            installed = SkyDipVoicePack(quiet: URL(fileURLWithPath: path),
+                vocabulary: SkyDipSpeech.desktopTerms(name: name, vocabulary: ""))
+        } else {
+            installed = try SkyDipVoiceMatrix.voicePack()
+        }
         let pack = try #require(installed)
         defer { pack.retire(immediate: true) }
         let speech = SkyDipSpeech()
         speech.boostQuietSpeech = true
         speech.compareHeld = true
         var totals = [Int](repeating: 0, count: 2), exact = totals, absent = totals
-        var words = 0, joint = 0
+        var words = 0, joint = 0, agreed = 0, wrongAgreement = 0, settled = 0
         let realTime = env["SKYDIP_WHISPERS_REALTIME"] == "1"
         for clip in input {
             guard !clip.pcm.isEmpty, clip.pcm.count <= (personal ? 256_000 : 240_000),
@@ -118,7 +124,7 @@ struct SkyDipWhisperTests {
             speech.stop()
             let reference = Self.words(clip.reference)
             var missed = [Int]()
-            for (index, text) in [heard?.apple, heard?.parakeet].enumerated() {
+            for (index, text) in [heard?.apple, heard?.second].enumerated() {
                 let actual = Self.words(text ?? "")
                 let errors = Self.distance(reference, actual)
                 if actual.isEmpty { absent[index] += 1 }
@@ -127,15 +133,21 @@ struct SkyDipWhisperTests {
                 missed.append(errors)
             }
             if missed.contains(0) { joint += 1 }
+            if heard?.agree == true {
+                agreed += 1
+                if !missed.contains(0) { wrongAgreement += 1 }
+            }
+            if heard?.engine == pack.engine { settled += 1 }
             words += reference.count
             if !personal {
-                print("whisper id=\(clip.id) words=\(reference.count) apple=\(missed[0]) parakeet=\(missed[1]) release_ms=\(elapsed) failed=\(errored || !done)")
+                print("whisper id=\(clip.id) words=\(reference.count) apple=\(missed[0]) other=\(missed[1]) release_ms=\(elapsed) failed=\(errored || !done)")
             } else {
-                print("sample id=\(clip.id) apple=\(missed[0]) parakeet=\(missed[1]) release_ms=\(elapsed) failed=\(errored || !done)")
+                print("sample id=\(clip.id) apple=\(missed[0]) other=\(missed[1]) release_ms=\(elapsed) failed=\(errored || !done)")
             }
             #expect(!errored && done)
         }
-        print("whisper_result n=\(input.count) realtime=\(realTime) words=\(words) errors=\(totals) exact=\(exact) missing=\(absent) eitherExact=\(joint)")
+        print("whisper_result n=\(input.count) realtime=\(realTime) words=\(words) errors=\(totals) exact=\(exact) missing=\(absent) eitherExact=\(joint) agreed=\(agreed) wrongAgreement=\(wrongAgreement)")
+        #expect(settled == input.count)
         #expect(absent.max() != input.count)
     }
 }

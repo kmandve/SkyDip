@@ -252,10 +252,10 @@ struct Companion: View {
                     Button { desk.editTranscript(id: choice.id, secondary: false) } label: {
                         TranscriptRow(engine: "Apple", text: choice.apple, selectable: true)
                     }.buttonStyle(.plain).disabled(choice.apple.isEmpty || !desk.prompt.isEmpty)
-                    if let other = choice.parakeet {
+                    if let other = choice.second {
                         Divider()
                         Button { desk.editTranscript(id: choice.id, secondary: true) } label: {
-                            TranscriptRow(engine: "Parakeet", text: other, selectable: true)
+                            TranscriptRow(engine: choice.engine.rawValue, text: other, selectable: true)
                         }.buttonStyle(.plain).disabled(!desk.prompt.isEmpty)
                     }
                     Text(desk.prompt.isEmpty ? desk.status : "Clear your draft to pick a transcript.")

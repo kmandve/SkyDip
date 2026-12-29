@@ -41,25 +41,36 @@ struct SkyDipAudioHealth {
     }
 }
 
+public enum SkyDipSecondPass: String, Sendable, Codable {
+    case parakeet = "Parakeet"
+    case qwen = "Qwen"
+}
+
 /// Both transcripts of a single held utterance. A missing second opinion is
 /// never agreement. In particular, do not normalize a payload, number or URL.
 public struct SkyDipSpeechChoice: Sendable, Identifiable {
     public let id = UUID()
     public let apple: String
-    public let parakeet: String?
+    public let engine: SkyDipSecondPass
+    public let second: String?
+    public var parakeet: String? { engine == .parakeet ? second : nil }
     public init(apple: String, parakeet: String?) {
+        self.init(apple: apple, second: parakeet, engine: .parakeet)
+    }
+    public init(apple: String, second: String?, engine: SkyDipSecondPass) {
+        self.engine = engine
         self.apple = apple.trimmingCharacters(in: .whitespacesAndNewlines)
-        let second = parakeet?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.parakeet = second?.isEmpty == false ? second : nil
+        let trimmed = second?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.second = trimmed?.isEmpty == false ? trimmed : nil
     }
     public var agree: Bool {
-        guard let parakeet, !apple.isEmpty else { return false }
-        if apple == parakeet { return true }
+        guard let second, !apple.isEmpty else { return false }
+        if apple == second { return true }
         func normal(_ s: String) -> String {
             String(s.lowercased().dropLast(s.last == "." ? 1 : 0))
         }
-        guard normal(apple) == normal(parakeet), let first = SkyDipCommand.parse(apple),
-              first == SkyDipCommand.parse(parakeet) else { return false }
+        guard normal(apple) == normal(second), let first = SkyDipCommand.parse(apple),
+              first == SkyDipCommand.parse(second) else { return false }
         switch first {
         case .nextTab, .previousTab, .newTab, .scroll, .openApp, .windows,
              .stop, .pause, .clearMarks, .browserBack, .browserForward: return true
@@ -100,6 +111,10 @@ public final class SkyDipSpeech {
     package var microphoneUID = ""
     public var vocabulary = ""
     public var useVoicePack = true
+    package var useQuietPack = true
+    private var memoryWatch: DispatchSourceMemoryPressure?
+    private var memoryConstrained = false
+    private var checkEngine: SkyDipSecondPass = .parakeet
     /// Opt-in and push-to-talk only. Ambient and hands-free thresholds
     /// stay unchanged so a quiet room does not become a wake signal.
     public var boostQuietSpeech = false
@@ -111,6 +126,7 @@ public final class SkyDipSpeech {
     public static var voicePackInstalled: Bool {
         SkyDipVoicePack(root: SkyDipVoicePack.root, script: SkyDipVoicePack.bundled) != nil
     }
+    package static var quietPackInstalled: Bool { SkyDipVoicePack.validQuietPack(at: SkyDipVoicePack.quietRoot) }
     var checker: SkyDipVoiceChecking?
     private var captured = Data()
     private var tooLong = false
@@ -124,6 +140,63 @@ public final class SkyDipSpeech {
     public func unloadVoicePack() {
         checker?.retire(immediate: true)
         checker = nil
+    }
+
+    /// One word check per utterance. Ordinary holds and hands-free commands
+    /// never initialize the large decoder. Privacy pause unloads both.
+    func canUseQuietPack(hold: Bool, locale: Locale) -> Bool {
+        hold && compareHeld && onComparison != nil && useQuietPack && !memoryConstrained &&
+            locale.language.languageCode?.identifier == "en"
+    }
+
+    static func desktopTerms(name: String, vocabulary: String) -> String {
+        let words = name.prefix(60).split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+        var result = (words.isEmpty ? "" : words + ", ") +
+            "Mac, Safari, Chrome, Finder, Notes, Calendar, Mail, Photos, Messages, Zoom, " +
+            "Maps, Music, Preview, Pages, TextEdit, Slack, Settings, SkyDip, Dock, " +
+            "menu, window, profile, tab, link, sidebar, toolbar, folder, shortcut, screen"
+        let fixed = hints(name: "").count
+        for term in hints(name: "", vocabulary: vocabulary).dropFirst(fixed) {
+            if result.utf8.count + term.utf8.count + 3 > 1024 { break }
+            result += ", " + term
+        }
+        return result + "."
+    }
+
+    private func chooseVerifier(hold: Bool, locale: Locale) {
+        if canUseQuietPack(hold: hold, locale: locale) {
+            let terms = Self.desktopTerms(name: preferredName, vocabulary: vocabulary)
+            if let pack = checker as? SkyDipVoicePack, pack.engine == .qwen, pack.vocabulary == terms { return }
+            if let pack = SkyDipVoicePack(quiet: SkyDipVoicePack.quietRoot, vocabulary: terms) {
+                unloadVoicePack()
+                checker = pack
+                watchMemory()
+                return
+            }
+        }
+        if let pack = checker as? SkyDipVoicePack, pack.engine == .qwen { unloadVoicePack() }
+        if useVoicePack && locale.language.languageCode?.identifier == "en" {
+            if checker == nil { checker = SkyDipVoicePack(root: SkyDipVoicePack.root, script: SkyDipVoicePack.bundled) }
+        } else { unloadVoicePack() }
+    }
+
+    private func watchMemory() {
+        guard memoryWatch == nil else { return }
+        let watch = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
+        watch.setEventHandler { [weak self] in
+            guard let self, let event = self.memoryWatch?.data else { return }
+            self.handlePressure(event)
+        }
+        memoryWatch = watch
+        watch.resume()
+    }
+
+    func handlePressure(_ event: DispatchSource.MemoryPressureEvent) {
+        memoryConstrained = !event.isDisjoint(with: [.warning, .critical])
+        guard memoryConstrained else { return }
+        // Avoid cutting a command off on a transient warning. A critical
+        // event always discards the extra worker, leaving a visible review.
+        if inputTask == nil || event.contains(.critical) { unloadVoicePack() }
     }
 
     private static func wordsToVerify(_ text: String) -> [String] {
@@ -251,6 +324,7 @@ public final class SkyDipSpeech {
     public init() {}
 
     deinit {
+        memoryWatch?.cancel()
         tailTimer?.cancel()
         checkDeadline?.cancel()
         monitor?.cancel()
@@ -280,9 +354,8 @@ public final class SkyDipSpeech {
         health = SkyDipAudioHealth()
         self.locale = locale
         self.pushToTalk = pushToTalk
-        if useVoicePack, locale.language.languageCode?.identifier == "en" {
-            if checker == nil { checker = SkyDipVoicePack(root: SkyDipVoicePack.root, script: SkyDipVoicePack.bundled) }
-        } else { unloadVoicePack() }
+        chooseVerifier(hold: pushToTalk, locale: locale)
+        checkEngine = (checker as? SkyDipVoicePack)?.engine ?? .parakeet
         openMicrophone(afterRouteChange: false)
     }
 
@@ -380,7 +453,8 @@ public final class SkyDipSpeech {
         tailTimer = nil
         boundary = nil
         lastBlockEnd = nil
-        checker?.retire(immediate: false)
+        if memoryConstrained { unloadVoicePack() }
+        else { checker?.retire(immediate: false) }
         monitor?.cancel()
         monitor = nil
         inputTask?.cancel()
@@ -528,6 +602,7 @@ public final class SkyDipSpeech {
     // File replay and tests inject the decoder here, bypassing all device access.
     func beginReplay(pushToTalk: Bool, factory: @escaping Factory) {
         stop()
+        checkEngine = (checker as? SkyDipVoicePack)?.engine ?? .parakeet
         checker?.warm()
         self.pushToTalk = pushToTalk
         self.factory = factory
@@ -724,7 +799,7 @@ public final class SkyDipSpeech {
                 if pending {
                     waitingForCheck = final
                     let id = checkID
-                    let limit = comparing ? 950 : 125
+                    let limit = comparing ? (checkEngine == .qwen ? 2200 : 950) : 125
                     checkDeadline = Task { [weak self] in
                         do { try await Task.sleep(for: .milliseconds(limit)) } catch { return }
                         guard let self, self.checkID == id else { return }
@@ -741,9 +816,9 @@ public final class SkyDipSpeech {
 
     private func commit(_ primary: String) {
         if comparing, let onComparison {
-            let choices = SkyDipSpeechChoice(apple: primary, parakeet: alternate)
+            let choices = SkyDipSpeechChoice(apple: primary, second: alternate, engine: checkEngine)
             stop()
-            if choices.apple.isEmpty && choices.parakeet == nil { onEmptyUtterance?() }
+            if choices.apple.isEmpty && choices.second == nil { onEmptyUtterance?() }
             else { onComparison(choices) }
             return
         }

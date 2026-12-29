@@ -15,6 +15,7 @@ struct OptionsView: View {
     @State private var engine = "Checking on-device speech…"
     @State private var inputs: [SkyDipMicrophoneRoute] = []
     private let hasVoicePack = SkyDipSpeech.voicePackInstalled
+    private let hasQuietPack = SkyDipSpeech.quietPackInstalled
     @Environment(\.accessibilityReduceMotion) private var still
     @Namespace private var selection
 
@@ -231,9 +232,10 @@ struct OptionsView: View {
                     .disabled(desk.listening)
                     .onChange(of: desk.compareVoice) { _ in desk.rememberPreferences() }
                 if desk.compareVoice {
-                    note(hasVoicePack && desk.useVoicePack ?
-                         "Hold to talk. Apple and Parakeet check short English requests. If they disagree, pick a transcript before running." :
-                         "Check the transcript before running. Enable the Parakeet voice pack for a second opinion.")
+                    let checked = hasQuietPack && desk.useQuietPack || hasVoicePack && desk.useVoicePack
+                    note(checked ?
+                         "Hold to talk. Two local recognizers check short English requests. If they disagree, pick or edit the words before running." :
+                         "Check the transcript before running. Enable a local voice pack for a second opinion.")
                 }
                 Button(action: desk.beginPractice) { Label("Check my voice", systemImage: "waveform") }
                 note("Try a request in your own words. Nothing runs and replies stay silent.")
@@ -245,6 +247,11 @@ struct OptionsView: View {
                     } else { openPrivacy("Microphone") }
                 }
                 LabeledContent("Recognizer", value: engine)
+                if hasQuietPack {
+                    Toggle("Use Qwen for Whisper mode and Voice check", isOn: $desk.useQuietPack)
+                        .disabled(desk.listening)
+                    note("Checks holds up to eight seconds. Uses your spelling hints and up to about 3 GB of memory. Switches to lighter checks under memory pressure.")
+                }
                 if hasVoicePack {
                     Toggle("Double-check similar sounds with Parakeet", isOn: $desk.useVoicePack)
                         .disabled(desk.listening)

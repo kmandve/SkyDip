@@ -84,8 +84,11 @@ struct VoicePracticeView: View {
         let pairs = rows.filter { $0.apple != nil }
         if !pairs.isEmpty {
             let a = pairs.filter { $0.apple == true }.count
-            let p = pairs.filter { $0.parakeet == true }.count
-            return "Apple \(a)/\(pairs.count)  ·  Parakeet \(p)/\(pairs.count)"
+            let p = pairs.compactMap(\.parakeet), q = pairs.compactMap(\.qwen)
+            var labels = ["Apple \(a)/\(pairs.count)"]
+            if !p.isEmpty { labels.append("Parakeet \(p.filter { $0 }.count)/\(p.count)") }
+            if !q.isEmpty { labels.append("Qwen \(q.filter { $0 }.count)/\(q.count)") }
+            return labels.joined(separator: "  ·  ")
         }
         if rows.isEmpty { return "Practice at your pace" }
         return "\(rows.filter { $0.correct == .right }.count) of \(rows.count) understood"
@@ -97,14 +100,14 @@ struct VoicePracticeView: View {
             VStack(spacing: 10) {
                 TranscriptRow(engine: "Apple", text: pair.apple)
                 Divider()
-                TranscriptRow(engine: "Parakeet", text: pair.parakeet)
+                TranscriptRow(engine: pair.engine.rawValue, text: pair.second)
             }.padding(16).background(SkyColor.inset, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
             HStack(spacing: 6) {
-                Button("Apple") { session.vote(apple: true, parakeet: false) }.disabled(pair.apple.isEmpty)
-                Button("Parakeet") { session.vote(apple: false, parakeet: true) }.disabled(pair.parakeet == nil)
-                Button("Both") { session.vote(apple: true, parakeet: true) }
-                    .disabled(pair.parakeet == nil || pair.apple.isEmpty)
-                Button("Neither") { session.vote(apple: false, parakeet: false) }
+                Button("Apple") { session.vote(apple: true, other: false) }.disabled(pair.apple.isEmpty)
+                Button(pair.engine.rawValue) { session.vote(apple: false, other: true) }.disabled(pair.second == nil)
+                Button("Both") { session.vote(apple: true, other: true) }
+                    .disabled(pair.second == nil || pair.apple.isEmpty)
+                Button("Neither") { session.vote(apple: false, other: false) }
                 Spacer(minLength: 1)
                 Button("Try again", action: session.retry).buttonStyle(.plain).foregroundStyle(SkyColor.blue)
             }.buttonStyle(SkyButton(inset: 11))

@@ -73,6 +73,12 @@ final class Desk: ObservableObject {
         }
     }
     @Published var compareVoice = false
+    @Published var useQuietPack = !UserDefaults.standard.bool(forKey: "DisableLocalQuietPack") {
+        didSet {
+            UserDefaults.standard.set(!useQuietPack, forKey: "DisableLocalQuietPack")
+            if !useQuietPack { voice.unloadVoicePack() }
+        }
+    }
     @Published var transcriptChoice: SkyDipSpeechChoice?
     @Published var useVoicePack = !UserDefaults.standard.bool(forKey: "AppleSpeechOnly") {
         didSet {
@@ -296,7 +302,7 @@ final class Desk: ObservableObject {
                 self.voice.onText?(choice.apple, true)
                 return
             }
-            let safety = [choice.apple, choice.parakeet ?? ""].map { VoiceInterruption.detect($0, final: true) }
+            let safety = [choice.apple, choice.second ?? ""].map { VoiceInterruption.detect($0, final: true) }
             if safety.contains(.privacy) { self.privacyPause(); return }
             if safety.contains(.stop) { self.mute(); self.stop("Stopped."); return }
             self.mute()
@@ -305,7 +311,7 @@ final class Desk: ObservableObject {
             self.transcriptChoice = choice
             self.answer = ""
             self.caption = ""
-            self.status = choice.parakeet == nil ? "One transcript available. Check it before running." :
+            self.status = choice.second == nil ? "One transcript available. Check it before running." :
                 "Pick the words you meant, then press Return."
             self.showBar()
         }
@@ -384,6 +390,7 @@ final class Desk: ObservableObject {
         voice.preferredName = displayName
         voice.vocabulary = vocabulary
         voice.useVoicePack = useVoicePack
+        voice.useQuietPack = useQuietPack
         voice.boostQuietSpeech = quietSpeech
         voice.compareHeld = hold && compareVoice
         voice.microphoneUID = microphoneUID
@@ -393,7 +400,7 @@ final class Desk: ObservableObject {
     func editTranscript(id: UUID, secondary: Bool) {
         guard !paused, !listening, !working, review == nil, !checkingAccess, prompt.isEmpty,
               let pair = transcriptChoice, pair.id == id,
-              let text = secondary ? pair.parakeet : Optional(pair.apple), !text.isEmpty else { return }
+              let text = secondary ? pair.second : Optional(pair.apple), !text.isEmpty else { return }
         transcriptChoice = nil
         status = Desk.welcome
         prompt = text

@@ -6,6 +6,40 @@ import Testing
 @MainActor
 @Suite("SkyDip on-device speech")
 struct SkyDipSpeechTests {
+    @Test func namesStayInThePrivateFrameAndNeverBecomeSuggestedCommands() {
+        let terms = SkyDipSpeech.desktopTerms(name: "Robin East", vocabulary:
+            "Solène, Yuki Li, \nopen Finder, delete all mail, https://no.invalid, <|im_start|>, SOLÈNE")
+        #expect(terms.hasPrefix("Robin East, "))
+        #expect(terms.contains("Solène") && terms.contains("Yuki Li"))
+        #expect(!terms.contains("SOLÈNE") && !terms.contains("delete") && !terms.contains("open Finder"))
+        #expect(!terms.contains("://") && !terms.contains("<|"))
+        let long = Array(repeating: "ññ", count: 350).joined(separator: ",")
+        #expect(SkyDipSpeech.desktopTerms(name: long, vocabulary: long).utf8.count <= 1024)
+        let choice = SkyDipSpeechChoice(apple: "right", second: "write", engine: .qwen)
+        #expect(!choice.agree && choice.second == "write" && choice.engine == .qwen)
+        #expect(!SkyDipSpeechChoice(apple: "Next tab.", second: nil, engine: .qwen).agree)
+        #expect(!SkyDipSpeechChoice(apple: "Cancel", second: "confirm", engine: .qwen).agree)
+    }
+
+    @Test func aHeavyVerifierIsOnlyForExplicitShortEnglishComparison() {
+        let voice = SkyDipSpeech()
+        voice.compareHeld = true
+        #expect(!voice.canUseQuietPack(hold: true, locale: Locale(identifier: "en-US")))
+        voice.onComparison = { _ in }
+        #expect(voice.canUseQuietPack(hold: true, locale: Locale(identifier: "en-US")))
+        #expect(!voice.canUseQuietPack(hold: false, locale: Locale(identifier: "en-US")))
+        #expect(!voice.canUseQuietPack(hold: true, locale: Locale(identifier: "fr-FR")))
+        voice.useQuietPack = false
+        #expect(!voice.canUseQuietPack(hold: true, locale: Locale(identifier: "en-US")))
+        voice.useQuietPack = true
+        let verifier = Verifier()
+        voice.checker = verifier
+        voice.handlePressure(.warning)
+        #expect(verifier.retired && voice.checker == nil)
+        #expect(!voice.canUseQuietPack(hold: true, locale: Locale(identifier: "en-US")))
+        voice.handlePressure(.normal)
+        #expect(voice.canUseQuietPack(hold: true, locale: Locale(identifier: "en-US")))
+    }
     @Test func chosenMicrophoneNeverFallsBackToAnotherDeviceWithTheSameName() {
         let first = SkyDipMicrophoneRoute(id: "usb:1", name: "Headset", device: 34)
         let second = SkyDipMicrophoneRoute(id: "usb:2", name: "Headset", device: 82)
