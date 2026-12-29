@@ -35,7 +35,7 @@ struct Companion: View {
                 if !desk.paused {
                     icon("pause.fill", "Privacy pause", desk.privacyPause)
                 }
-                icon("slider.horizontal.3", "Settings and file tools", desk.showSettings)
+                icon("slider.horizontal.3", "Settings", desk.showSettings)
                 icon("minus", "Hide bar", close)
             }
             if desk.paused {
@@ -44,13 +44,14 @@ struct Companion: View {
                 }
             } else if let review = desk.review {
                 Text(review.title).font(.headline)
+                if let note = review.note { Text(note).font(.caption).foregroundStyle(.secondary) }
                 ScrollView {
                     Text(verbatim: review.details).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: 175)
                 if let crop = review.crop, let image = NSImage(data: crop) {
                     Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 150)
-                    Toggle("Also share this crop around the pointer", isOn: $desk.includeCrop)
+                    Toggle("Include current window images", isOn: $desk.includeCrop)
                         .font(.callout)
                 }
                 HStack {
@@ -195,9 +196,7 @@ struct OptionsView: View {
             TabView(selection: $tab) {
                 general.tabItem { Label("General", systemImage: "slider.horizontal.3") }.tag(0)
                 models.tabItem { Label("Reasoning", systemImage: "brain") }.tag(1)
-                FilesView(desk: desk).tabItem { Label("Compare CSVs", systemImage: "tablecells") }.tag(2)
                 MailboxView(desk: desk).tabItem { Label("Mail", systemImage: "envelope") }.tag(4)
-                WorkbookView(desk: desk).tabItem { Label("Workbook", systemImage: "tablecells.badge.ellipsis") }.tag(3)
             }.disabled(desk.paused)
             HStack {
                 Button("Quit SkyDip") { NSApp.terminate(nil) }
@@ -205,11 +204,13 @@ struct OptionsView: View {
                 Button("Back to bar") { desk.closeMailbox(); NSApp.keyWindow?.orderOut(nil); NSApp.hide(nil); desk.showBar() }
             }
         }.padding(18).frame(width: 556, height: 538)
+            .onDisappear { desk.rememberPreferences() }
     }
 
     var general: some View {
         Form {
             Section {
+                TextField("My profile name", text: $desk.displayName)
                 Toggle("Control the foreground app", isOn: $desk.drive)
                     .onChange(of: desk.drive) { enable in
                         if !enable { desk.direct = false }

@@ -18,6 +18,25 @@ enum SkyDipApp {
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        if CommandLine.arguments.contains("--connect-sail") {
+            guard CommandLine.arguments.count == 3,
+                  CommandLine.arguments.contains("--starter-only") else {
+                fputs("Use --connect-sail --starter-only with free Starter credit and billing disabled.\n", stderr)
+                exit(2)
+            }
+            Task { @MainActor in
+                do { try await CloudEnrollment.enrollSail(); exit(0) }
+                catch let error as SkyError {
+                    fputs("Sail setup failed. \(error.message)\n", stderr)
+                    exit(1)
+                } catch {
+                    fputs("Couldn’t complete Sail setup. Check the key and Keychain access.\n", stderr)
+                    exit(1)
+                }
+            }
+            app.run()
+            return
+        }
         if CommandLine.arguments.contains(where: ["--benchmark", "--self-test", "--model-test", "--sustained-test"].contains) {
             Task { @MainActor in
                 do {
@@ -149,6 +168,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return
         }
+        desk.restorePreferences()
         CompanionMenu.install(settingsAction: #selector(optionsMenu), quitAction: #selector(quit), title: "SkyDip")
         if let monitor = CompanionMenu.monitor(settings: { [weak self] in self?.settings(0) }) {
             monitors.append(monitor)
@@ -159,7 +179,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "SkyDip")
         let menu = NSMenu()
         for (text, action) in [("Show SkyDip", #selector(openBar)), ("Settings…", #selector(optionsMenu)),
-                               ("Compare invoices…", #selector(filesMenu)), ("Edit workbook…", #selector(bookMenu)), ("Search mail…", #selector(mailMenu)), ("Stop", #selector(halt)),
+                               ("Search mail…", #selector(mailMenu)), ("Stop", #selector(halt)),
                                ("Pause or resume", #selector(togglePrivacy)), ("Quit SkyDip", #selector(quit))] {
             let entry = menu.addItem(withTitle: text, action: action, keyEquivalent: "")
             entry.target = self
@@ -269,7 +289,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         options?.makeKeyAndOrderFront(nil)
     }
-    func windowWillClose(_ notification: Notification) { desk.closeMailbox(); openBar() }
+    func windowWillClose(_ notification: Notification) { desk.rememberPreferences(); desk.closeMailbox(); openBar() }
     func hideBar() { desk.mute(); desk.stop(); bar.orderOut(nil) }
     @objc func openBar() { NSApp.unhideWithoutActivation(); bar.orderFrontRegardless() }
     @objc func optionsMenu() { settings(0) }
@@ -282,6 +302,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func togglePrivacy() { if desk.paused { desk.resume() } else { desk.privacyPause() }; openBar() }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {
+        if !CommandLine.arguments.contains("--idle-test") { desk.rememberPreferences() }
         desk.privacyPause()
         hotkeys.stop()
         monitors.forEach { NSEvent.removeMonitor($0) }

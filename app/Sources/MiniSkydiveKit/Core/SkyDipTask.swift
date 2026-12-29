@@ -250,6 +250,31 @@ public struct SkyDipProgress: Sendable {
     public private(set) var steps: [SkyDipStep]
     public private(set) var index = 0
     public private(set) var history = [String]()
+    public private(set) var stageResult: String?
+    public private(set) var recentObservations = [[String]]()
+
+    /// Short-lived evidence for references across scrolls and tab changes.
+    /// The caller filters visible lines. Keep neither an image nor an AX tree.
+    public mutating func rememberObservation(_ lines: [String]) {
+        let bounded = lines.prefix(10).map { String($0.prefix(120)) }
+        guard !bounded.isEmpty, bounded != recentObservations.last else { return }
+        recentObservations.append(bounded)
+        if recentObservations.count > 3 { recentObservations.removeFirst() }
+    }
+    /// Carry a bounded textual report to a user-named application. This is
+    /// untrusted evidence. It is never parsed as a command or verified effect.
+    public mutating func finishStage(_ report: String) throws {
+        guard !uncertain, !report.isEmpty, steps.indices.contains(index + 1),
+              case .switchTo = steps[index + 1] else { throw SkyDipBlock.invalid }
+        switch current {
+        case .goal, .consult: break
+        default: throw SkyDipBlock.invalid
+        }
+        stageResult = String(report.prefix(800))
+        completedControls.removeAll()
+        adjustments.removeAll()
+        index += 1
+    }
     public private(set) var uncertain = false
     public private(set) var decisions = 0
     public private(set) var adjustments = [String]()
@@ -343,6 +368,7 @@ public struct SkyDipProgress: Sendable {
         }
         start = target
         completedControls.removeAll()
+        recentObservations.removeAll()
     }
 
     public mutating func verify(_ result: SkyDipResult, advance: Bool = true,

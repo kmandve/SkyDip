@@ -117,6 +117,7 @@ struct CloudSettings: View {
                     Button("Save to Keychain") {
                         do {
                             try Credentials.save(access.key, provider: access.route.id, account: CloudAccess.account)
+                            CloudEnrollment.remember(access, approved: desk.consent)
                             desk.cloudMessage = "Saved securely on this Mac."
                         } catch { desk.cloudMessage = error.localizedDescription }
                     }
@@ -149,8 +150,13 @@ struct CloudSettings: View {
             Section {
                 Toggle("I use free credits only, with auto top-up and paid extras off.", isOn: $desk.consent)
                     .onChange(of: desk.consent) { enabled in
-                        if !enabled { desk.stop("Cloud disabled.") }
-                        else { desk.status = "DeepSeek ready via \(desk.route.rawValue)." }
+                        if !enabled { CloudEnrollment.clear(); desk.stop("Cloud disabled.") }
+                        else {
+                            if let access = desk.cloudAccess, Credentials.get(desk.route.id, CloudAccess.account) == access.key {
+                                CloudEnrollment.remember(access, approved: true)
+                            }
+                            desk.status = "DeepSeek ready via \(desk.route.rawValue)."
+                        }
                     }
                 Text("SkyDip can use up to $4.50 in credits over 32 days. Review what you share before sending. Speech stays on your Mac.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -159,6 +165,10 @@ struct CloudSettings: View {
                         .disabled(!desk.consent || desk.working || desk.paused)
                     Text("A short test uses credit.").font(.caption)
                 }
+                Toggle("Review once per task in the same window", isOn: $desk.reviewPerTask)
+                Toggle("Offer the current window image in reviews", isOn: $desk.shareWindow)
+                    .disabled(!desk.images)
+                Toggle("Use the on-device model if the service is unavailable", isOn: $desk.localFallback)
                 if !desk.spending.isEmpty { Text(verbatim: desk.spending).font(.caption).textSelection(.enabled) }
             }
         }
@@ -168,6 +178,7 @@ struct CloudSettings: View {
         Button("Remove saved key") {
             do {
                 try Credentials.remove(desk.route.id, CloudAccess.account)
+                CloudEnrollment.clear()
                 desk.resetProfile()
                 desk.cloudMessage = "Removed from this Mac."
             } catch { desk.cloudMessage = error.localizedDescription }

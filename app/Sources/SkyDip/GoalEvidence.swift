@@ -4,6 +4,33 @@ import MiniSkydiveKit
 /// Only the committed goal can supply an imperative. Strings found in a
 /// document can support a read-only result, never become executable text.
 enum GoalEvidence {
+    /// Permit a short *data* value from a labeled row when the user
+    /// explicitly asks to use it. Other edits need literal input or review.
+    static func canTransfer(_ value: String, field: String, goal: String, lines: [String]) -> Bool {
+        let request = tokens(goal)
+        let label = tokens(field)
+        guard !label.isEmpty, label.count <= 6, SkyDipInput.safeLabel(field), SkyDipInput.safeLabel(value),
+              !request.filter({ ["use", "copy", "enter", "put", "fill", "transfer"].contains($0) }).isEmpty,
+              (" " + request.joined(separator: " ") + " ").contains(" " + label.joined(separator: " ") + " "),
+              value.count <= 64, !value.isEmpty, value.first?.isLetter == true || value.first?.isNumber == true,
+              value.allSatisfy({ $0.isLetter || $0.isNumber || "-_. ".contains($0) }),
+              label.allSatisfy({ !["key", "code", "secret", "access", "pass", "login", "phone", "email", "verification"].contains($0) })
+        else { return false }
+        let matches = Set(lines.compactMap { line -> String? in
+            guard let colon = line.firstIndex(of: ":"), tokens(String(line[..<colon])) == label else { return nil }
+            return String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        })
+        return matches == Set([value])
+    }
+
+    static func forMemory(_ lines: [String], goal: String) -> [String] {
+        let safe = lines.filter { line in
+            !SkyVision.containsURL(line) && !line.contains("@") &&
+            !tokens(line).contains(where: { ["credential", "password", "pin", "passcode", "token", "secret",
+                                              "verification", "account", "authenticator", "payment", "card"].contains($0) })
+        }
+        return prioritized(safe, for: goal, bytes: 720)
+    }
     static func firstTab(_ goal: String) -> SkyDipCommand? {
         let text = goal.lowercased().trimmingCharacters(in: .whitespaces)
         for separator in [", ", " then ", " and ", ". "] {

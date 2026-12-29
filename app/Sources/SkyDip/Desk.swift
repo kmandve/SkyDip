@@ -13,6 +13,7 @@ struct Review: Identifiable {
     let details: String
     let accept: String
     var crop: Data? = nil
+    var note: String? = nil
 }
 
 @MainActor
@@ -65,6 +66,12 @@ final class Desk: ObservableObject {
     @Published var aloud = false
     @Published var review: Review?
     @Published var includeCrop = false
+    @Published var reviewPerTask = true
+    @Published var localFallback = true
+    @Published var shareWindow = false
+    @Published var fallbackReason = ""
+    var sentImage = false
+    var taskSharing: TaskSharing?
     @Published var answer = ""
     @Published var route: Route = .local
     @Published var cloudAccess: CloudAccess?
@@ -110,7 +117,13 @@ final class Desk: ObservableObject {
 
     var task: Task<Void, Never>?
     private var observeTask: Task<Void, Never>?
-    var interaction = UUID()
+    var interaction = UUID() {
+        didSet {
+            taskSharing = nil
+            sentImage = false
+            fallbackReason = ""
+        }
+    }
     private var approval: CheckedContinuation<Bool, Never>?
     private var timeline = SkyDipTimeline()
     private var reference: TimeInterval?
@@ -287,6 +300,8 @@ final class Desk: ObservableObject {
         sources = SkyDipSources()
         images = false
         credential = ""
+        taskSharing = nil
+        shareWindow = false
         cloudAccess = nil
         cloudMessage = ""
         consent = false
@@ -324,10 +339,13 @@ final class Desk: ObservableObject {
     }
 
     func resetProfile() {
+        CloudEnrollment.clear()
         SkyVision.cancelPrewarm()
         clearConversation()
         stop("Profile changed.")
         credential = ""
+        taskSharing = nil
+        shareWindow = false
         cloudAccess = nil
         cloudMessage = ""
         consent = false
@@ -443,9 +461,9 @@ final class Desk: ObservableObject {
                         msg = try await perform(try self.control(item), expected: expected, scope: id,
                                                 generation: generation, pid: pid)
                     }
-                } else if let command = simple, old == nil, !lower.contains(" then ") {
+                } else if let command = simple, old == nil, !lower.contains(" then "), !SkyDipIntent.complexSearch(lower) {
                     msg = try await self.perform(command, expected: nil, scope: id, generation: generation, pid: pid)
-                } else if let steps = try SkyDipStep.steps(text), old == nil {
+                } else if old == nil, let steps = try SkyDipIntent.plan(text) {
                     msg = try await startSteps(steps, scope: id, generation: generation, pid: pid)
                 } else if let command = simple, old == nil {
                     msg = try await self.perform(command, expected: nil, scope: id, generation: generation, pid: pid)
@@ -459,7 +477,7 @@ final class Desk: ObservableObject {
                                                 scope: id, generation: generation, pid: pid)
                 }
                 try self.guardCurrent(id)
-                self.status = msg
+                self.status = self.fallbackReason.isEmpty ? msg : "On this Mac · " + msg
                 if !self.answer.isEmpty && self.route == .local { self.rememberTurn(text) }
                 if self.aloud && !self.listening { self.output.speakNative(text: String((self.answer.isEmpty ? msg : self.answer).prefix(400))) }
             } catch {
@@ -497,10 +515,6 @@ final class Desk: ObservableObject {
         try guardCurrent(scope)
         if !confirmed, let current = target {
             try await authorize(command, in: current, scope: scope)
-        }
-        if case .draft(let value) = command, !confirmed {
-            guard await ask(Review(title: "Insert in " + (target?.bundleID ?? "editor") + "?",
-                                   details: value, accept: "Insert draft")) else { throw CancellationError() }
         }
         try guardCurrent(scope)
         guard drive, generation == input.generation else { throw CancellationError() }
@@ -586,7 +600,7 @@ final class Desk: ObservableObject {
                 try guardCurrent(scope)
                 let needle = original.split(separator: " ").dropFirst().joined(separator: " ")
                     .trimmingCharacters(in: .punctuationCharacters)
-                let matches = view.candidates.filter { $0.key == needle }
+                let matches = SkyDipIntent.matches(needle, in: view.candidates)
                 if matches.count > 1 { return try offer(matches, in: view, marking: marking) }
                 var direct = matches.first
                 if let direction = SkyDipView.reference(needle) {
@@ -652,8 +666,8 @@ final class Desk: ObservableObject {
                 encoded = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])
             }
             let context = String(decoding: encoded, as: UTF8.self)
-            let canPoint = !readOnly && selecting && !marking && route == .local &&
-                capture != nil && SkyVision.supportsVision
+            let canPoint = !readOnly && selecting && !marking && capture != nil &&
+                (route == .local ? SkyVision.supportsVision : shareWindow)
             let allowed = readOnly ? "answer, clarify" : "answer, clarify" + (canPoint ? ", point" : "") +
                 (selecting ? ", choose" : "") + (drafting ? ", draft" : "") +
                 (navigate ? ", down, up, next, previous" : "")
@@ -669,14 +683,8 @@ final class Desk: ObservableObject {
             """
             guard prompt.utf8.count <= 12_000 else { throw SkyError("Narrow the request to a smaller selection.") }
             status = route == .local ? "Thinking on this Mac…" : "Preparing a private preview…"
-            let raw: String
-            if route == .local {
-                raw = try await SkyVision.local(prompt: prompt, frame: capture)
-            } else {
-                let crop = observation.flatMap { capture?.previewJPEG(around: $0.pointer) }
-                raw = try await remote(prompt, effort: selecting && original.count < 70 ? "none" : "high",
-                                       target: target, scope: scope, crop: crop)
-            }
+            let raw = try await reasonWithModel(prompt, goal: original, history: job.verified.count,
+                                                target: target, scope: scope, frame: capture)
             try guardCurrent(scope)
             let choice = try SkyDipChoice.decode(raw)
             if let target, await input.target() != target { throw SkyDipBlock.changed }
@@ -750,37 +758,6 @@ final class Desk: ObservableObject {
             inProgress = job
             if !navigate || !original.contains("until ") { return message }
         }
-    }
-
-    func remote(_ prompt: String, effort: String, target: SkyDipTarget?, scope: UUID, crop: Data? = nil) async throws -> String {
-        guard consent, let access = cloudAccess, access.route == route, route != .local else {
-            throw SkyError("Connect \(route.rawValue) in Settings → Reasoning or choose On this Mac.")
-        }
-        let provider = route.id
-        let details = "Review the exact text below. No audio is sent.\n\n" + prompt
-        guard await ask(Review(title: "Share with \(route.rawValue) and DeepSeek?",
-                               details: details, accept: "Share once", crop: crop)) else { throw CancellationError() }
-        try guardCurrent(scope)
-        let attachment = includeCrop && images ? crop : nil
-        includeCrop = false
-        guard route == access.route, cloudAccess?.id == access.id, consent else { throw SkyDipBlock.changed }
-        if let target, await input.target() != target { throw SkyDipBlock.changed }
-        try guardCurrent(scope)
-        let profile: JSONObject = [
-            "provider": provider, "consent": true, "dedicated_free": true,
-            "auto_billing": false, "allow_images": attachment != nil,
-            "api_key": access.key, "automatic_" + provider: true
-        ]
-        status = "Checking free balance and requesting a decision…"
-        var packet: JSONObject = ["profile": profile, "prompt": prompt, "effort": effort, "confirmed": true]
-        if let attachment { packet["jpeg"] = attachment.base64EncodedString() }
-        let reply = try await service.call("reason", packet)
-        try guardCurrent(scope)
-        if let b = reply["budget"] as? [String: String] {
-            spending = "USD · Confirmed \(b["confirmed"] ?? "—") · Estimated \(b["estimated"] ?? "—") · Pending \(b["pending"] ?? "—") · Left \(b["remaining"] ?? "—")"
-        }
-        guard let value = reply["answer"] as? String else { throw SkyDipBlock.invalid }
-        return value
     }
 
     func previewCSV() {

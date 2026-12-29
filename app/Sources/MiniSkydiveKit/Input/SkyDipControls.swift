@@ -19,6 +19,10 @@ extension SkyDipInput {
             words.append(c)
         }
         let tokens = words.lowercased().split(whereSeparator: { !$0.isLetter })
+        // A record identifier is a navigation target. Preserve the veto on
+        // "Order", "Order now" and "Place order" transactions.
+        if tokens.first == "order", folded.range(of: #"(?i)^order\s+#?(?:[a-z]{1,8}-)?[0-9]{3,14}$"#,
+                                                  options: .regularExpression) != nil { return true }
         for index in tokens.indices {
             if SkyDipControls.blockedWords.contains(tokens[index]) { return false }
             var phrase = ""
