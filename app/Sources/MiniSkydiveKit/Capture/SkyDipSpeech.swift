@@ -390,18 +390,8 @@ public final class SkyDipSpeech {
         return "System recognizer"
     }
 
-    public static func prepareCommands() async throws {
-        #if compiler(>=6.2) && canImport(FoundationModels)
-        if #available(macOS 26.0, *) {
-            _ = try await SkyDipVocabulary.prepare(locale: Locale(identifier: "en-US"))
-            return
-        }
-        #endif
-        throw CocoaError(.featureUnsupported)
-    }
-
     static func installedAnalyzer(locale: Locale = Locale(identifier: "en-US"), name: String = "",
-                                  dictation: Bool? = nil, shortForm: Bool = false, vocabulary: URL? = nil) async -> Factory? {
+                                  dictation: Bool? = nil, shortForm: Bool = false) async -> Factory? {
         // FoundationModels serves only as a macOS 26 SDK availability check.
         #if compiler(>=6.2) && canImport(FoundationModels)
         if #available(macOS 26.0, *), dictation != false {
@@ -409,7 +399,7 @@ public final class SkyDipSpeech {
             if let tag = SkyDipLanguages.match(locale, among: installed.map(\.identifier).sorted()),
                let match = installed.first(where: { $0.identifier == tag }) {
                 return { AnalyzerRecognition(locale: match, hints: hints(name: name), dictation: true,
-                                             shortForm: shortForm, vocabulary: vocabulary, report: $0) }
+                                             shortForm: shortForm, report: $0) }
             }
             if dictation == true { return nil }
         }
@@ -684,16 +674,13 @@ private final class AnalyzerRecognition: SkyDipRecognition {
     private var frames: Int64 = 0
 
     init(locale: Locale, hints: [String], dictation: Bool = false, shortForm: Bool = false,
-         vocabulary: URL? = nil, report: @escaping SkyDipSpeech.Report) {
+         report: @escaping SkyDipSpeech.Report) {
         self.report = report
         typealias Receiver = @MainActor (CMTimeRange, AttributedString, Bool, [AttributedString]) -> Void
         let consume: @MainActor (@escaping Receiver) async throws -> Void
         let module: any SpeechModule
         if dictation {
-            var contentHints: Set<DictationTranscriber.ContentHint> = shortForm ? [.shortForm] : []
-            if let vocabulary {
-                contentHints.insert(.customizedLanguage(modelConfiguration: .init(languageModel: vocabulary)))
-            }
+            let contentHints: Set<DictationTranscriber.ContentHint> = shortForm ? [.shortForm] : []
             let recognizer = DictationTranscriber(locale: locale, contentHints: contentHints, transcriptionOptions: [],
                 reportingOptions: [.volatileResults, .alternativeTranscriptions], attributeOptions: [.audioTimeRange])
             module = recognizer

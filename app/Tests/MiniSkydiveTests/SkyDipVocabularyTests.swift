@@ -3,15 +3,6 @@ import Testing
 @testable import MiniSkydiveKit
 
 struct SkyDipVocabularyTests {
-    @Test func vocabularyIncludesAlternativesAndNegatives() {
-        let prompts = SkyDipVocabulary.phrases
-        #expect(prompts["next tab"] != nil)
-        #expect(prompts["next time"] != nil)
-        #expect(prompts["do not close Chrome"] != nil)
-        #expect(prompts.keys.allSatisfy { !$0.isEmpty && $0.utf8.count < 96 })
-        #expect(prompts.values.allSatisfy { $0 > 0 && $0 <= 100 })
-    }
-
     @Test func transcribedLiteralIsNeverLaunchedOrNormalized() {
         #expect(SkyDipCommand.parse("Type the word open Chrome") == .draft("open Chrome"))
         #expect(SkyDipCommand.parse("Type the words Hello,  world!") == .draft("Hello,  world!"))

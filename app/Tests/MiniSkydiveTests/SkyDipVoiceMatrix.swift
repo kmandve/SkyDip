@@ -16,16 +16,9 @@ struct SkyDipVoiceMatrix {
         let env = ProcessInfo.processInfo.environment
         let engine = env["SKYDIP_MATRIX_ENGINE"] ?? "auto"
         let dictation: Bool? = engine == "auto" ? nil : engine != "speech"
-        var vocabulary: URL?
-        #if compiler(>=6.2) && canImport(FoundationModels)
-        if #available(macOS 26.0, *), engine == "custom" {
-            let start = ContinuousClock.now
-            vocabulary = try await SkyDipVocabulary.prepare(locale: Locale(identifier: "en-US"))
-            print("Prepared fixed command vocabulary in \(start.duration(to: .now)).")
-        }
-        #endif
-        let factory = try #require(await SkyDipSpeech.installedAnalyzer(name: "Keiran Bell",
-                                     dictation: dictation, shortForm: engine == "short", vocabulary: vocabulary))
+        let locale = Locale(identifier: env["SKYDIP_MATRIX_LOCALE"] ?? "en-US")
+        let factory = try #require(await SkyDipSpeech.installedAnalyzer(locale: locale, name: "Keiran Bell",
+                                     dictation: dictation, shortForm: engine == "short"))
         var cases = ["Open Chrome", "Close Chrome", "Click on the profile with my name on it",
                      "Click the profile for Keiran Bell", "Switch to the next tab", "Don't open Chrome",
                      "Can you open Google Chrome please", "Open Chrome then close Chrome"]
@@ -42,6 +35,7 @@ struct SkyDipVoiceMatrix {
         let voices = ["Samantha", "Daniel", "Karen", "Rishi", "Tessa"]
         for voice in voices {
             for (index, phrase) in cases.enumerated() {
+                if env["SKYDIP_MATRIX_FOCUS"] == "1", ![4, 8, 9, 14, 19, 20, 21, 24].contains(index) { continue }
                 let replay = try await Self.recognize(voice: voice, phrase: phrase, factory: factory,
                                                       hold: env["SKYDIP_MATRIX_HOLD"] == "1")
                 let text = replay.transcripts.joined(separator: " / ")

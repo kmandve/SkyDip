@@ -311,10 +311,7 @@ public struct SkyDipProgress: Sendable {
             // A single correction replaces only the paused step. A complete
             // replacement sequence explicitly supersedes the unfinished tail.
             var replacement = detail.trimmingCharacters(in: .whitespaces)
-            for prefix in ["instead ", "actually "] where replacement.lowercased().hasPrefix(prefix) {
-                replacement.removeFirst(prefix.count)
-                break
-            }
+            replacement = SkyDipIntent.replacement(in: replacement) ?? replacement
             if ["click ", "choose ", "select "].contains(where: replacement.lowercased().hasPrefix),
                !replacement.lowercased().hasPrefix("click link "), !replacement.lowercased().hasPrefix("click at "),
                !replacement.lowercased().contains(" then ") {

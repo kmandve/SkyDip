@@ -153,19 +153,19 @@ final class Desk: ObservableObject {
         voice.onActivity = { [weak self] in
             guard let self, self.listening, !self.paused else { return }
             self.interrupting = self.working || self.review != nil || self.output.isSpeaking
-            // Noise by itself must not erase a running task. A recognized
-            // utterance pauses at the last safe boundary, below.
+            // Preserve the original request while deciding if the speaker
+            // is addressing us. Background speech must never become a task.
             if self.output.isSpeaking { self.output.stop() }
             self.origin = NSWorkspace.shared.frontmostApplication?.processIdentifier
             self.reference = nil
-            self.caption = ""
-            if !self.interrupting { self.sampleDuringSpeech() }
+            if !self.interrupting { self.caption = ""; self.sampleDuringSpeech() }
         }
         voice.onEmptyUtterance = { [weak self] in
             guard let self, self.listening else { return }
             self.observeTask?.cancel()
+            let overlap = self.interrupting
             self.interrupting = false
-            if self.working { self.origin = nil; self.caption = ""; return }
+            if overlap || self.working { self.origin = nil; return }
             self.timeline = SkyDipTimeline()
             self.awareness.reset()
             self.screen = false
@@ -183,25 +183,21 @@ final class Desk: ObservableObject {
         }
         voice.onText = { [weak self] text, final in
             guard let self, self.listening, !self.paused else { return }
-            self.caption = text
-            if !final { self.prepareReasoning(text) }
-            let lower = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
-            if ["stop", "stop now", "cancel", "pause"].contains(lower) {
-                if lower == "pause" { self.privacyPause() } else {
-                    self.stop("Stopped.")
-                    self.mute()
+            let intent = VoiceInterruption.detect(text, final: final)
+            if intent == .stop { self.stop("Stopped."); self.mute(); return }
+            if intent == .privacy { self.privacyPause(); return }
+            if self.interrupting {
+                if intent == .background {
+                    if final { self.origin = nil; self.interrupting = false }
+                    return
                 }
-                return
-            }
-            let words = lower.trimmingCharacters(in: .whitespacesAndNewlines)
-            if self.interrupting, !words.isEmpty {
                 if self.working || self.review != nil {
                     self.stop("Paused for a correction.", preserve: true)
                 }
                 // Overlapping speech never issues a new command by accident.
                 if !final { return }
                 self.interrupting = false
-                if !Self.continuation(words) && !Self.correction(words) {
+                if intent == .hold {
                     self.origin = nil
                     self.status = self.canContinue ? "Task paused. Say “continue task” or give a correction." :
                         "Interrupted. Check the last change before giving a new command."
@@ -209,6 +205,8 @@ final class Desk: ObservableObject {
                     return
                 }
             }
+            self.caption = text
+            if !final { self.prepareReasoning(text) }
             if final {
                 self.interrupting = false
                 self.observeTask?.cancel()
@@ -397,7 +395,7 @@ final class Desk: ObservableObject {
     }
 
     private static func correction(_ text: String) -> Bool {
-        ["actually ", "wait,", "instead ", "only ", "except ", "skip "].contains(where: text.hasPrefix)
+        SkyDipIntent.replacement(in: text) != nil || ["only ", "except ", "skip "].contains(where: text.hasPrefix)
     }
 
     func run(_ raw: String, spoken: Bool = false) {

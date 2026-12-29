@@ -108,7 +108,7 @@ struct SkyDipRecoveryTests {
         #expect(calls == 0 && desk.stepsDone.count == 2)
     }
 
-    @Test func interruptionRequiresWordsAndKeepsProgress() throws {
+    @Test func backgroundConversationCannotTakeOverAnActiveTask() throws {
         let target = a
         let desk = Desk(input: SkyDipInput(observe: { target }) { _, _, _ in .stopped })
         desk.connect()
@@ -117,6 +117,7 @@ struct SkyDipRecoveryTests {
         try job.observed("Ready")
         desk.activeProgress = job
         desk.working = true
+        desk.caption = "Check the form"
         desk.listening = true // Send synthetic callbacks only. Never start audio.
         desk.voice.onActivity?()
         desk.voice.onEmptyUtterance?()
@@ -124,11 +125,45 @@ struct SkyDipRecoveryTests {
         desk.voice.onActivity?()
         desk.voice.onText?("unrelated conversation", false)
         desk.voice.onText?("unrelated conversation", true)
+        #expect(desk.working && desk.activeProgress?.index == 1)
+        #expect(desk.caption == "Check the form")
+        desk.voice.onActivity?()
+        desk.voice.onText?("actually", false)
+        #expect(desk.working)
+        desk.voice.onText?("actually I was talking to someone", true)
+        #expect(desk.working)
+        desk.voice.onActivity?()
+        desk.voice.onText?("wait", false)
         #expect(!desk.working && desk.canContinue && desk.checkpoint?.history == ["Ready"])
+        desk.voice.onText?("wait a second", true)
+        #expect(!desk.working && desk.canContinue)
         desk.run("continue task click Send")
         #expect(desk.canContinue && desk.checkpoint?.current == .press("Filter"))
         desk.privacyPause()
         #expect(!desk.canContinue && desk.activeProgress == nil && desk.checkpoint == nil)
+    }
+
+    @Test func correctionsAndImmediateStopsHaveDifferentConsequences() throws {
+        for text in ["Stop", "please stop!", "SkyDip, stop now.", "Cancel that", "cancel task"] {
+            #expect(VoiceInterruption.detect(text, final: false) == .stop)
+        }
+        #expect(VoiceInterruption.detect("Pause", final: false) == .privacy)
+        #expect(VoiceInterruption.detect("pause task", final: true) == .hold)
+        #expect(VoiceInterruption.detect("Wait, click Reports", final: true) == .correction)
+        #expect(VoiceInterruption.detect("no wait use the other one", final: false) == .correction)
+        #expect(VoiceInterruption.detect("continue task", final: true) == .resume)
+        #expect(VoiceInterruption.detect("open Chrome", final: false) == .background)
+        #expect(VoiceInterruption.detect("open Chrome", final: true) == .hold)
+        for text in ["climate change", "only yesterday", "don't open Chrome", "I said cancel", "yes",
+                     "we should stop now", "actually we're done for today"] {
+            #expect(VoiceInterruption.detect(text, final: true) == .background)
+        }
+        for text in ["Wait, click Reports", "Actually, click on Reports", "no wait, select Reports",
+                     "instead click Reports", "I meant click Reports"] {
+            var job = SkyDipProgress(start: a, steps: [.press("Wrong"), .see("Done")])
+            try job.revise(text)
+            #expect(job.current == .press("Reports"))
+        }
     }
 
     @Test func boundedPaginationNeedsFreshEvidence() throws {

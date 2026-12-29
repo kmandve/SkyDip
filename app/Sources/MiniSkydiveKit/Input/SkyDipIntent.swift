@@ -17,6 +17,26 @@ public enum SkyDipIntent {
         ["type ", "write the word ", "write the words ", "dictate "].contains(where: text.lowercased().hasPrefix)
     }
 
+    /// A correction only has authority when spoken by the user. This strips
+    /// the conversational preface and leaves names and quoted text intact.
+    public static func replacement(in text: String) -> String? {
+        let lower = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        if lower.hasPrefix("wait for ") || lower.hasPrefix("wait until ") { return nil }
+        for prefix in ["no, wait", "no wait", "wait", "actually", "instead", "i meant", "no, i meant",
+                       "no i meant", "make that", "change that to", "correction"] {
+            guard lower.hasPrefix(prefix + ",") || lower.hasPrefix(prefix + " ") else { continue }
+            let value = String(text.dropFirst(prefix.count).drop(while: { $0.isWhitespace || $0 == "," }))
+            return value.isEmpty ? nil : canonical(value)
+        }
+        return nil
+    }
+
+    public static func startsAction(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return imperatives.contains(where: lower.hasPrefix) ||
+            ["next tab", "previous tab", "new tab", "back one tab"].contains(lower)
+    }
+
     public static func canonical(_ original: String) -> String {
         let raw = original.trimmingCharacters(in: .whitespacesAndNewlines)
         guard raw.utf8.count <= 4096, !raw.contains("\n"), !raw.contains(";") else { return raw }
