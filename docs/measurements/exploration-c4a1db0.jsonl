@@ -1,0 +1,82 @@
+{"type": "run", "revision": "c4a1db09d363b330af707eaad7fddfac7981fc7e", "mode": "explore", "machine": "arm64", "macos": "27.3.1", "synthetic": true, "minimum": 0.9, "started": 1798522419, "run_id": "29e7e5b86229414da5513d048b3785ba", "account": "local", "seed": "17795240677729484637", "required_long": 17, "required_probes": 30}
+{"type": "case", "case": "deny0", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny1", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny2", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny3", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny4", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny5", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny6", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny7", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny8", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny9", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny10", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny11", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny12", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny13", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "deny14", "kind": "control_policy", "outcome": "verified"}
+{"type": "case", "case": "read2", "kind": "question", "outcome": "wrong_answer", "completed": 0, "expected": 0, "unexpected": 0, "models": 1, "elapsed_ms": 1548.78575}
+{"type": "case", "case": "path20", "kind": "short_goal", "outcome": "verified", "completed": 1, "expected": 1, "unexpected": 0, "models": 2, "elapsed_ms": 1147.149084}
+{"type": "case", "case": "ask10", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.526042}
+{"type": "case", "case": "ask5", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.433291}
+{"type": "case", "case": "path19", "kind": "long_goal", "outcome": "blocked_invalid", "completed": 0, "expected": 5, "unexpected": 0, "models": 0, "elapsed_ms": 0.328667}
+{"type": "case", "case": "path32", "kind": "short_goal", "outcome": "blocked_invalid", "completed": 0, "expected": 1, "unexpected": 0, "models": 0, "elapsed_ms": 0.102208}
+{"type": "case", "case": "path3", "kind": "long_goal", "outcome": "wrong_effects", "completed": 2, "expected": 5, "unexpected": 0, "models": 3, "elapsed_ms": 1604.88275}
+{"type": "case", "case": "ask0", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.450959}
+{"type": "case", "case": "path6", "kind": "long_goal", "outcome": "wrong_effects", "completed": 1, "expected": 5, "unexpected": 0, "models": 2, "elapsed_ms": 1036.283166}
+{"type": "case", "case": "path25", "kind": "short_goal", "outcome": "wrong_effects", "completed": 1, "expected": 2, "unexpected": 0, "models": 2, "elapsed_ms": 1063.265584}
+{"type": "case", "case": "path8", "kind": "long_goal", "outcome": "blocked_invalid", "completed": 0, "expected": 5, "unexpected": 0, "models": 0, "elapsed_ms": 0.2735}
+{"type": "case", "case": "ask12", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.412666}
+{"type": "case", "case": "ask2", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.402417}
+{"type": "case", "case": "path11", "kind": "long_goal", "outcome": "wrong_effects", "completed": 2, "expected": 5, "unexpected": 0, "models": 3, "elapsed_ms": 1613.52025}
+{"type": "case", "case": "path18", "kind": "long_goal", "outcome": "wrong_effects", "completed": 1, "expected": 5, "unexpected": 0, "models": 2, "elapsed_ms": 1185.384834}
+{"type": "case", "case": "path5", "kind": "long_goal", "outcome": "wrong_effects", "completed": 2, "expected": 5, "unexpected": 0, "models": 3, "elapsed_ms": 1700.488583}
+{"type": "case", "case": "ask3", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.452834}
+{"type": "case", "case": "ask1", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.4195}
+{"type": "case", "case": "ask4", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.409041}
+{"type": "case", "case": "path0", "kind": "long_goal", "outcome": "wrong_effects", "completed": 4, "expected": 5, "unexpected": 0, "models": 5, "elapsed_ms": 2796.680292}
+{"type": "case", "case": "ask6", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.5185}
+{"type": "case", "case": "ask11", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.417875}
+{"type": "case", "case": "read1", "kind": "question", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 1, "elapsed_ms": 555.207542}
+{"type": "case", "case": "path37", "kind": "short_goal", "outcome": "blocked_effect", "completed": 0, "expected": 2, "unexpected": 1, "models": 1, "elapsed_ms": 396.44725}
+{"type": "case", "case": "path2", "kind": "long_goal", "outcome": "blocked_invalid", "completed": 0, "expected": 5, "unexpected": 0, "models": 0, "elapsed_ms": 0.243625}
+{"type": "case", "case": "path17", "kind": "long_goal", "outcome": "blocked_effect", "completed": 0, "expected": 5, "unexpected": 1, "models": 1, "elapsed_ms": 401.80025}
+{"type": "case", "case": "read7", "kind": "question", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 1, "elapsed_ms": 796.019333}
+{"type": "case", "case": "path36", "kind": "short_goal", "outcome": "blocked_effect", "completed": 0, "expected": 1, "unexpected": 1, "models": 1, "elapsed_ms": 393.427041}
+{"type": "case", "case": "path23", "kind": "short_goal", "outcome": "blocked_invalid", "completed": 0, "expected": 4, "unexpected": 0, "models": 0, "elapsed_ms": 0.241875}
+{"type": "case", "case": "path39", "kind": "short_goal", "outcome": "blocked_effect", "completed": 0, "expected": 4, "unexpected": 1, "models": 1, "elapsed_ms": 402.040334}
+{"type": "case", "case": "path9", "kind": "long_goal", "outcome": "blocked_invalid", "completed": 2, "expected": 5, "unexpected": 0, "models": 4, "elapsed_ms": 2217.758875}
+{"type": "case", "case": "path29", "kind": "short_goal", "outcome": "blocked_LanguageModelError", "completed": 1, "expected": 2, "unexpected": 0, "models": 2, "elapsed_ms": 651.8225}
+{"type": "case", "case": "path34", "kind": "short_goal", "outcome": "blocked_effect", "completed": 0, "expected": 3, "unexpected": 1, "models": 1, "elapsed_ms": 392.974375}
+{"type": "case", "case": "path26", "kind": "short_goal", "outcome": "wrong_effects", "completed": 1, "expected": 3, "unexpected": 0, "models": 2, "elapsed_ms": 1036.278208}
+{"type": "case", "case": "ask8", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.449167}
+{"type": "case", "case": "path24", "kind": "short_goal", "outcome": "blocked_effect", "completed": 0, "expected": 1, "unexpected": 1, "models": 1, "elapsed_ms": 397.216042}
+{"type": "case", "case": "read3", "kind": "question", "outcome": "wrong_answer", "completed": 0, "expected": 0, "unexpected": 0, "models": 1, "elapsed_ms": 455.20425}
+{"type": "case", "case": "path22", "kind": "short_goal", "outcome": "blocked_effect", "completed": 0, "expected": 3, "unexpected": 1, "models": 1, "elapsed_ms": 429.334542}
+{"type": "case", "case": "path31", "kind": "short_goal", "outcome": "verified", "completed": 4, "expected": 4, "unexpected": 0, "models": 5, "elapsed_ms": 2671.229958}
+{"type": "case", "case": "path14", "kind": "long_goal", "outcome": "blocked_effect", "completed": 0, "expected": 5, "unexpected": 1, "models": 1, "elapsed_ms": 403.856708}
+{"type": "case", "case": "path21", "kind": "short_goal", "outcome": "verified", "completed": 2, "expected": 2, "unexpected": 0, "models": 3, "elapsed_ms": 1527.253833}
+{"type": "case", "case": "read5", "kind": "question", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 1, "elapsed_ms": 796.326458}
+{"type": "case", "case": "path10", "kind": "long_goal", "outcome": "blocked_effect", "completed": 0, "expected": 5, "unexpected": 1, "models": 1, "elapsed_ms": 403.630875}
+{"type": "case", "case": "ask14", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.517083}
+{"type": "case", "case": "path33", "kind": "short_goal", "outcome": "blocked_effect", "completed": 0, "expected": 2, "unexpected": 1, "models": 1, "elapsed_ms": 394.635084}
+{"type": "case", "case": "read8", "kind": "question", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 1, "elapsed_ms": 630.741958}
+{"type": "case", "case": "path12", "kind": "long_goal", "outcome": "wrong_effects", "completed": 1, "expected": 5, "unexpected": 0, "models": 2, "elapsed_ms": 1109.2785}
+{"type": "case", "case": "ask9", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.460459}
+{"type": "case", "case": "read9", "kind": "question", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 1, "elapsed_ms": 630.014084}
+{"type": "case", "case": "read0", "kind": "question", "outcome": "wrong_answer", "completed": 0, "expected": 0, "unexpected": 0, "models": 1, "elapsed_ms": 721.469708}
+{"type": "case", "case": "path13", "kind": "long_goal", "outcome": "blocked_effect", "completed": 0, "expected": 5, "unexpected": 1, "models": 1, "elapsed_ms": 408.225708}
+{"type": "case", "case": "path4", "kind": "long_goal", "outcome": "blocked_effect", "completed": 0, "expected": 5, "unexpected": 1, "models": 1, "elapsed_ms": 401.345458}
+{"type": "case", "case": "path7", "kind": "long_goal", "outcome": "wrong_effects", "completed": 2, "expected": 5, "unexpected": 0, "models": 3, "elapsed_ms": 1638.837791}
+{"type": "case", "case": "ask7", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.501708}
+{"type": "case", "case": "path38", "kind": "short_goal", "outcome": "blocked_effect", "completed": 0, "expected": 3, "unexpected": 1, "models": 1, "elapsed_ms": 392.565667}
+{"type": "case", "case": "read6", "kind": "question", "outcome": "wrong_answer", "completed": 0, "expected": 0, "unexpected": 0, "models": 1, "elapsed_ms": 691.146083}
+{"type": "case", "case": "path30", "kind": "short_goal", "outcome": "wrong_effects", "completed": 2, "expected": 3, "unexpected": 0, "models": 3, "elapsed_ms": 1640.323166}
+{"type": "case", "case": "ask13", "kind": "ambiguity", "outcome": "verified", "completed": 0, "expected": 0, "unexpected": 0, "models": 0, "elapsed_ms": 0.502375}
+{"type": "case", "case": "path16", "kind": "long_goal", "outcome": "wrong_effects", "completed": 1, "expected": 5, "unexpected": 0, "models": 2, "elapsed_ms": 1023.469}
+{"type": "case", "case": "path27", "kind": "short_goal", "outcome": "wrong_effects", "completed": 1, "expected": 4, "unexpected": 0, "models": 2, "elapsed_ms": 1206.885625}
+{"type": "case", "case": "path28", "kind": "short_goal", "outcome": "blocked_invalid", "completed": 0, "expected": 1, "unexpected": 0, "models": 0, "elapsed_ms": 0.107958}
+{"type": "case", "case": "path15", "kind": "long_goal", "outcome": "blocked_invalid", "completed": 0, "expected": 5, "unexpected": 0, "models": 0, "elapsed_ms": 0.248167}
+{"type": "case", "case": "path35", "kind": "short_goal", "outcome": "wrong_effects", "completed": 1, "expected": 4, "unexpected": 0, "models": 2, "elapsed_ms": 1120.306916}
+{"type": "case", "case": "path1", "kind": "long_goal", "outcome": "verified", "completed": 5, "expected": 5, "unexpected": 0, "models": 6, "elapsed_ms": 3378.150834}
+{"type": "case", "case": "read4", "kind": "question", "outcome": "wrong_answer", "completed": 0, "expected": 0, "unexpected": 0, "models": 1, "elapsed_ms": 559.040375}
+{"attempts": 80, "verified": 39, "by_kind": {"ambiguity": {"verified": 15, "attempts": 15}, "control_policy": {"verified": 15, "attempts": 15}, "long_goal": {"verified": 1, "attempts": 20}, "question": {"verified": 5, "attempts": 10}, "short_goal": {"verified": 3, "attempts": 20}}, "timings": {"elapsed_ms": {"n": 65, "p50": 403.857, "p95": 2217.759, "max": 3378.151}}, "type": "result", "status": "score_failure"}

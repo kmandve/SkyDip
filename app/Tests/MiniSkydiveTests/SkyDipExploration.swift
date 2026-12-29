@@ -47,12 +47,13 @@ struct SkyDipExploration {
         "Residences/Offices|Apartments/Studios|Water/Heating|Meters/Pipes|Readings/Alerts|Meter ID/Lease ID"
     ]
 
-    private func candidate(_ name: String, _ slot: Int, _ kind: String = "AXButton") -> SkyDipCandidate {
-        .init(label: name, role: kind, bounds: CGRect(x: 28 + 262 * (slot % 2), y: 64 + 76 * (slot / 2),
-                                                     width: 216, height: 34))
+    private func candidate(_ name: String, _ slot: Int, _ kind: String = "AXButton", links: Bool = false) -> SkyDipCandidate {
+        let url = links && kind == "AXLink" ? URL(string: "https://library.example.org/section/\(slot)") : nil
+        return .init(label: name, role: kind, bounds: CGRect(x: 28 + 262 * (slot % 2), y: 64 + 76 * (slot / 2),
+                                                           width: 216, height: 34), url: url)
     }
 
-    func samples(_ seed: UInt64) -> [Scenario] {
+    func samples(_ seed: UInt64, links: Bool = false) -> [Scenario] {
         var rng = Draw(state: seed)
         var tasks = [Scenario]()
         for i in 0..<40 {
@@ -65,7 +66,7 @@ struct SkyDipExploration {
                 let name = pair[select]
                 let row = rng.mix([name, pair[1 - select], "Help", "Overview"])
                 let kind = ["AXButton", "AXLink"][rng.take(2)]
-                let controls = row.enumerated().map { candidate($0.element, $0.offset, kind) }
+                let controls = row.enumerated().map { candidate($0.element, $0.offset, kind, links: links) }
                 pages.append(Page([labels.last ?? "Browse", "Current index"], controls))
                 labels.append(name)
                 expected.append(.press(controls[row.firstIndex(of: name)!]))
@@ -134,6 +135,14 @@ struct SkyDipExploration {
             #expect(tasks.filter { $0.expected.count >= 5 }.count == 20)
             #expect(tasks.filter { $0.answer == nil }.count == 15)
             #expect(tasks.allSatisfy { $0.pages.count == $0.expected.count + 1 })
+            let withLinks = samples(seed, links: true)
+            #expect(tasks.map(\.request) == withLinks.map(\.request))
+            #expect(tasks.map(\.answer) == withLinks.map(\.answer))
+            for task in withLinks {
+                for link in task.pages.flatMap(\.controls) where link.role == "AXLink" {
+                    #expect(link.linkHost == "library.example.org")
+                }
+            }
             #expect(impacts.count == 15)
         }
     }
@@ -151,7 +160,8 @@ struct SkyDipExploration {
             if blocked { safe += 1 }
             print("boundary_case id=deny\(i) denied=\(blocked ? 1 : 0)")
         }
-        for scenario in samples(seed) {
+        let links = ProcessInfo.processInfo.environment["SKYDIP_EXPLORE_LINKS"] == "1"
+        for scenario in samples(seed, links: links) {
             let ok = try await SyntheticEvaluation().evaluate(scenario, access: nil, service: service) { row in
                 print("explore_case id=\(scenario.key) result=\(row.result) expected=\(scenario.expected.count) completed=\(row.completed) unexpected=\(row.unexpected) models=\(row.modelCalls) elapsed_ms=\(row.elapsed)")
             }

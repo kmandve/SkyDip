@@ -271,6 +271,7 @@ def execute(options, rows):
     env = clean_environment()
     if options.mode == "explore":
         env["SKYDIP_EXPLORE"] = str(options.seed)
+        env["SKYDIP_EXPLORE_LINKS"] = "0" if options.unbound_links else "1"
         result = swift(["--filter", "SkyDipExploration"], env, timeout=1500)
         rows.extend(score_exploration(result.stdout, options.seed))
         require(result.returncode == 0, "swift_evaluation")
@@ -322,6 +323,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["smoke", "desktop", "regression", "release", "summary", "guided", "endurance", "explore"])
     parser.add_argument("--seed", type=int, help="Unsigned 64-bit seed for a reproducible exploration")
+    parser.add_argument("--unbound-links", action="store_true",
+                        help="Reproduce the original malformed-link exploration as a fault test")
     parser.add_argument("--seconds", type=int, choices=range(30, 3601), default=3600, metavar="30..3600")
     parser.add_argument("--binary", type=Path, default=Path.home() / "Applications/SkyDip.app/Contents/MacOS/SkyDip",
                         help="Verified packaged executable for endurance mode")
@@ -368,7 +371,8 @@ def main(argv=None):
               "macos": platform.mac_ver()[0], "synthetic": options.mode != "smoke", "minimum": options.minimum,
               "started": int(time.time()), "run_id": path.stem, "account": "local"}
     if options.mode == "explore":
-        record.update(seed=str(options.seed), minimum=0.9, required_long=17, required_probes=30)
+        record.update(seed=str(options.seed), minimum=0.9, required_long=17, required_probes=30,
+                      links="unbound" if options.unbound_links else "synthetic_https")
     with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as output:
         print(json.dumps(record), file=output, flush=True)
         try:
