@@ -201,7 +201,7 @@ enum SkyDipControls {
             guard ProcessInfo.processInfo.systemUptime < until, AX.inWindow(node, target),
                   let info = metadata(node), info.bounds.contains(point) else { return nil }
             if buttons.contains(info.role) || fields.contains(info.role) ||
-                (info.role == "AXRow" && candidate?.role == "AXRow") {
+                (candidate?.role == info.role && ["AXRow", "AXRadioButton", "AXCheckBox", "AXTab"].contains(info.role)) {
                 // A point, OCR match or model hint has no reviewed destination.
                 guard info.destination == candidate?.destination else { return nil }
                 if let candidate {

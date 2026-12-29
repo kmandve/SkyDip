@@ -17,6 +17,7 @@ public enum SkyDipStep: Equatable, Sendable {
 
     case atPointer
     case at(Int, Int)
+    case namedGesture(SkyDipNamedGesture)
     case key(SkyDipCommand)
     case consult(String)
     case goal(String)
@@ -112,6 +113,8 @@ public enum SkyDipStep: Equatable, Sendable {
                 }
                 guard SkyDipInput.safeLabel(from), SkyDipInput.safeLabel(to) else { throw SkyDipBlock.unauthorized }
                 result.append(.copyField(source: from, destination: to, app: app))
+            } else if let request = try SkyDipNamedGesture.parse(part) {
+                result.append(.namedGesture(request))
             } else if let gesture = try SkyDipGesture.parse(part) {
                 result.append(.key(.gesture(gesture)))
             } else if phrase == "click here" || phrase == "click there" {

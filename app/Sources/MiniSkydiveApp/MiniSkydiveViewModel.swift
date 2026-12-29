@@ -321,7 +321,7 @@ final class MiniSkydiveViewModel: ObservableObject {
             }
         }
 
-        Task {
+        Task { [weak self, brainLauncher] in
             let outcome = await brainLauncher.ensureRunning(
                 wsURL: wsURL,
                 extraEnv: env,
@@ -329,6 +329,7 @@ final class MiniSkydiveViewModel: ObservableObject {
                     Task { @MainActor [weak self] in self?.connectionNote = msg }
                 }
             )
+            guard let self else { return }
             switch outcome {
             case .alreadyRunning, .started:
                 self.connectionNote = nil

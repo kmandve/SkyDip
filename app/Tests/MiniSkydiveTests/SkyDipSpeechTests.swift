@@ -84,9 +84,10 @@ struct SkyDipSpeechTests {
         #expect(check("Next time", "Next tab.") == "Next tab.")
         #expect(check("Can you go to the previous time?", "Can you go to the previous tab?") == "Can you go to the previous tab?")
         #expect(check("Open a new time", "Open a new tab.") == "Open a new tab.")
-        #expect(check("Tied the word open Chrome", "Type the words open Chrome.") == "Type the words open Chrome.")
-        #expect(check("Type the woods open Chrome", "Type the words open Chrome.") == "Type the words open Chrome.")
-        #expect(check("Type the wood Keep the draft", "Type the word keep the draft.") == "Type the word keep the draft.")
+        #expect(check("Tied the word open Chrome", "Type the words open Chrome.") == "Type the words open Chrome")
+        #expect(check("Type the woods open Chrome", "Type the words open Chrome.") == "Type the words open Chrome")
+        #expect(check("Type the wood Keep the draft", "Type the word keep the draft.") == "Type the word Keep the draft")
+        #expect(check("Type the woods ACME-17, ASAP!", "Type the words acme 17 asap.") == "Type the words ACME-17, ASAP!")
         for (first, second) in [
             ("Next time", "Switch to the next tab."),
             ("Type the woods on the hill", "Open Chrome"),

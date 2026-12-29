@@ -102,6 +102,7 @@ extension Desk {
             alwaysReview = true
             if case .drag = gesture { impact = requested ?? .change }
             if case .doubleClick = gesture { impact = requested ?? .change }
+            if case .named = gesture { impact = requested ?? .change }
             detail = gesture.detail
         case .replace(let field, let value):
             alwaysReview = true
@@ -576,6 +577,9 @@ extension Desk {
                         throw SkyError("Focus an editable field or name the destination field.")
                     }
                     next = bound
+                case .namedGesture(let request):
+                    page = try await snapshot(job, scope: scope, pixels: false)
+                    next = .gesture(try request.resolve(in: page.view))
                 case .atPointer, .at:
                     page = try await snapshot(job, scope: scope, pixels: false, targetOnly: expected == nil)
                     guard page.view.target.bounds == job.start.bounds else { throw SkyDipBlock.changed }
@@ -775,10 +779,18 @@ extension Desk {
                 // Also confirm that an explicit message/link is still unique,
                 // even when approval took less than the usual refresh interval.
                 let fresh: TaskPage
-                if explicit != nil || (model && !plannedNavigation) || checkPixels || uptime - page.view.time > 0.25 {
+                if case .namedGesture = step {
+                    fresh = try await snapshot(job, scope: scope, pixels: false)
+                } else if explicit != nil || (model && !plannedNavigation) || checkPixels || uptime - page.view.time > 0.25 {
                     fresh = try await snapshot(job, scope: scope, pixels: false)
                 } else { fresh = page }
                 guard fresh.view.target == target else { throw SkyDipBlock.changed }
+                if case .namedGesture(let request) = step {
+                    // Clicking the review moves the pointer. Re-hit-test its
+                    // original position, never the review button's location.
+                    let bound = try request.resolve(in: fresh.view, originalPointer: page.view.pointer)
+                    guard SkyDipCommand.gesture(bound) == next else { throw SkyDipBlock.changed }
+                }
                 if let explicit {
                     guard try step.visibleMatch(in: fresh.view) == explicit else { throw SkyDipBlock.changed }
                 }

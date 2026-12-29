@@ -17,7 +17,8 @@ public enum SkyDipIntent {
         "move ", "add ", "copy ", "paste ", "update ", "set ", "compose ", "translate ",
         "format ", "clean up ", "turn ", "create ", "jump back to ", "grab ", "get the ", "get my ",
         "track down ", "take a look ", "walk me through ", "scan ", "read through ", "dig into ",
-        "figure out ", "pull out ", "look through ", "work through ", "fetch "
+        "figure out ", "pull out ", "look through ", "work through ", "fetch ",
+        "right click ", "right-click ", "double click ", "double-click ", "hover ", "drag "
     ]
 
     static func literal(_ text: String) -> Bool {

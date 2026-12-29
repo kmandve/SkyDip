@@ -8,6 +8,7 @@ public enum SkyDipGesture: Equatable, Sendable {
     case hover(CGPoint), rightClick(CGPoint), doubleClick(CGPoint)
     case drag(CGPoint, CGPoint)
     case shortcut(SkyDipShortcut)
+    case named(SkyDipNamedGesture.Binding)
 
     public static func parse(_ text: String) throws -> Self? {
         let phrase = text.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
@@ -54,6 +55,7 @@ public enum SkyDipGesture: Equatable, Sendable {
         case .doubleClick(let p): return "Double-click at \(xy(p))"
         case .drag(let p, let q): return "Drag from \(xy(p)) to \(xy(q))"
         case .shortcut(let shortcut): return shortcut.detail
+        case .named(let binding): return binding.detail
         }
     }
 
@@ -67,6 +69,9 @@ public enum SkyDipGesture: Equatable, Sendable {
         case .hover(let p), .rightClick(let p), .doubleClick(let p): return valid(p)
         case .drag(let p, let q): return p != q && valid(p) && valid(q)
         case .shortcut(let shortcut): return shortcut.allows(target.bundleID)
+        case .named(let binding):
+            return binding.target == target && target.bounds.contains(binding.start.bounds)
+                && (binding.end.map { target.bounds.contains($0.bounds) } ?? true)
         }
     }
 
@@ -76,6 +81,19 @@ public enum SkyDipGesture: Equatable, Sendable {
             CGPoint(x: target.bounds.minX + p.x, y: target.bounds.minY + p.y)
         }
         switch self {
+        case .named(let binding):
+            guard let mouse = Pointer(binding.start.point, target, permit, candidate: binding.start),
+                  mouse.matches(binding.start.point, mouse.initial) else { return .stale }
+            switch binding.kind {
+            case .hover:
+                guard let move = mouse.event(.mouseMoved, mouse.start, count: 0),
+                      permit.issue({ move.postToPid(target.pid) }) else { return .stopped }
+            case .right: return mouse.click(right: true, twice: false)
+            case .double: return mouse.click(right: false, twice: true)
+            case .drag:
+                guard let end = binding.end else { return .stale }
+                return mouse.drag(to: end.point, candidate: end)
+            }
         case .shortcut(let chord):
             guard let field = AX.focused(target), SkyDipControls.metadata(field) != nil,
                   SkyDipDesktop.target(matching: target.pid) == target,
@@ -160,8 +178,8 @@ private struct Pointer {
         CGPoint(x: p.x, y: CGDisplayBounds(CGMainDisplayID()).height - p.y)
     }
 
-    init?(_ start: CGPoint, _ target: SkyDipTarget, _ permit: SkyDipPermit) {
-        guard let node = SkyDipControls.locate(start, target) else { return nil }
+    init?(_ start: CGPoint, _ target: SkyDipTarget, _ permit: SkyDipPermit, candidate: SkyDipCandidate? = nil) {
+        guard let node = SkyDipControls.locate(start, target, candidate: candidate) else { return nil }
         let number = NSWindow.windowNumber(at: Self.screen(start), belowWindowWithWindowNumber: 0)
         guard number > 0 else { return nil }
         self.start = start
@@ -211,8 +229,8 @@ private struct Pointer {
         return .unconfirmed
     }
 
-    func drag(to end: CGPoint) -> SkyDipResult {
-        guard let destination = SkyDipControls.locate(end, target), matches(end, destination),
+    func drag(to end: CGPoint, candidate: SkyDipCandidate? = nil) -> SkyDipResult {
+        guard let destination = SkyDipControls.locate(end, target, candidate: candidate), matches(end, destination),
               let down = event(.leftMouseDown, start), var release = event(.leftMouseUp, start),
               matches(start, initial) else { return .stale }
         guard permit.issue({ down.postToPid(target.pid) }) else { return .stopped }

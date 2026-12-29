@@ -60,6 +60,43 @@ struct SkyDipGestureTests {
         }
     }
 
+    @Test func namedGesturesAreBoundToUnambiguousControls() throws {
+        let source = SkyDipCandidate(label: "Roadmap", role: "AXButton", bounds: CGRect(x: -880, y: 102, width: 80, height: 40))
+        let destination = SkyDipCandidate(label: "Next week", role: "AXButton", bounds: CGRect(x: -500, y: 202, width: 100, height: 40))
+        let items = [source, destination]
+        func page(_ visible: [SkyDipCandidate], complete: Bool = true) -> SkyDipView {
+            SkyDipView(target: window(), candidates: visible, pointer: source.point, complete: complete)
+        }
+        for phrase in ["Right click on the Roadmap button", "Double-click Roadmap", "Hover over Roadmap",
+                       "Could you right-click here?", "Drag Roadmap to Next week", "Drag from Roadmap onto Next week"] {
+            let steps = try #require(try SkyDipIntent.plan(phrase))
+            guard steps.count == 1, case .namedGesture(let request) = steps[0] else {
+                Issue.record("Expected one gesture for \(phrase)")
+                continue
+            }
+            let bound = try request.resolve(in: page(items))
+            #expect(bound.accepts(window()))
+            #expect(bound.detail.contains("Roadmap"))
+            #expect(bound.detail.contains("100, 80"))
+            let moved = SkyDipView(target: window(), candidates: items, pointer: destination.point)
+            #expect(try request.resolve(in: moved, originalPointer: source.point) == bound)
+            if phrase.hasPrefix("Drag") { #expect(bound.detail.contains("Next week")) }
+            #expect(throws: SkyDipBlock.self) { try request.resolve(in: page(items, complete: false)) }
+            #expect(throws: SkyDipBlock.self) { try request.resolve(in: page([source] + items)) }
+            #expect(throws: SkyDipBlock.self) { try request.resolve(in: page([destination])) }
+            let relabeled = SkyDipCandidate(label: "Delete", role: source.role, bounds: source.bounds)
+            #expect(throws: SkyDipBlock.self) { try request.resolve(in: page([relabeled, destination])) }
+            let shifted = SkyDipCandidate(label: source.label, role: source.role, bounds: source.bounds.offsetBy(dx: 1, dy: 0))
+            #expect(try request.resolve(in: page([shifted, destination])) != bound)
+        }
+        for unsafe in ["Right click Delete", "Double-click the Pay button", "Drag from Roadmap to Trash",
+                       "Drag Roadmap to Next week to Tomorrow", "Hover over Password", "Drag Roadmap to Roadmap"] {
+            #expect(throws: SkyDipBlock.self) { try SkyDipIntent.plan(unsafe) }
+        }
+        #expect(try SkyDipIntent.plan("Type right click on Roadmap") == nil)
+        #expect(try SkyDipIntent.plan("Don't double-click Roadmap") == nil)
+    }
+
     @Test func rejectBeforeDispatch() async {
         let target = window()
         let input = SkyDipInput(observe: { target }) { _, _, _ in

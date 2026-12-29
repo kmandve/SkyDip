@@ -109,7 +109,13 @@ public final class SkyDipSpeech {
             if first.count > 3, ["tied", "tight", "type"].contains(first[0]), second[0] == "type",
                first[1] == "the", second[1] == "the",
                ["word", "words", "wood", "woods"].contains(first[2]), ["word", "words"].contains(second[2]),
-               first.dropFirst(3) == second.dropFirst(3) { return other }
+               first.dropFirst(3) == second.dropFirst(3) {
+                // Only the prefix was in doubt. Retain spelling, case and
+                // punctuation from the primary dictation after that prefix.
+                let parts = primary.split(maxSplits: 3, whereSeparator: \.isWhitespace)
+                guard parts.count == 4, parts[2].lowercased() == first[2] else { return primary }
+                return "Type the \(second[2]) " + parts[3]
+            }
         default: break
         }
         return primary
