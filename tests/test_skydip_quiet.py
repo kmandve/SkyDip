@@ -22,6 +22,28 @@ def test_manifest_checks_are_pinned_and_exclude_extra_files():
             pack.manifest(bad)
 
 
+def test_no_duplicate_or_unpinned_sources_in_quiet_worker(tmp_path, monkeypatch):
+    folder = tmp_path / "source"
+    folder.mkdir()
+    (folder / "LICENSE").write_text("license")
+    (folder / "surprise.c").write_text("not part of the build")
+    commands = []
+
+    def record(argv, **kwargs):
+        commands.append(argv)
+        if argv[1] == "clang":
+            Path(argv[-1]).write_bytes(b"binary")
+
+    monkeypatch.setattr(pack.subprocess, "run", record)
+    monkeypatch.setattr(pack, "verify", lambda *_: None)
+    pack.compile_pack(tmp_path)
+    modules = [Path(p).name for p in commands[0] if str(p).endswith(".c")]
+    assert set(modules) == {f for f in pack.SOURCE if f.endswith(".c") and f != "qwen_asr.c"} | {"skydip_qwen.c"}
+    assert len(set(modules)) == len(modules)
+    assert '#include "qwen_asr.c"' in (pack.ROOT / "scripts/skydip_qwen.c").read_text()
+    assert (tmp_path / "LICENSE.qwen-asr").read_text() == "license"
+
+
 def test_offline_staging_never_fetches_or_compiles_untrusted_files(tmp_path, monkeypatch):
     monkeypatch.setattr(pack.subprocess, "run", lambda *a, **kw: pytest.fail("external access"))
     source = tmp_path / "cache"

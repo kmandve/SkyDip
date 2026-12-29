@@ -31,6 +31,13 @@ struct SkyDipWhisperTests {
         #expect(Self.distance(words, []) == 3)
         #expect(Self.distance(words, Self.words("A quiet REQUEST")) == 0)
         #expect(Self.distance(words, Self.words("a question")) == 2)
+        #expect(!Self.complete(expected: 18, comparisons: 18, missing: [0, 1]))
+        #expect(!Self.complete(expected: 18, comparisons: 17, missing: [0, 0]))
+        #expect(Self.complete(expected: 18, comparisons: 18, missing: [0, 0]))
+    }
+
+    nonisolated static func complete(expected: Int, comparisons: Int, missing: [Int]) -> Bool {
+        expected > 0 && comparisons == expected && missing == [0, 0]
     }
 
     static nonisolated let enabled = ProcessInfo.processInfo.environment["SKYDIP_WHISPERS"] != nil
@@ -88,6 +95,7 @@ struct SkyDipWhisperTests {
         speech.compareHeld = true
         var totals = [Int](repeating: 0, count: 2), exact = totals, absent = totals
         var words = 0, joint = 0, agreed = 0, wrongAgreement = 0, settled = 0
+        var delay = [Int](), initial = [0, 0], terminal = [0, 0], bothExact = 0
         let realTime = env["SKYDIP_WHISPERS_REALTIME"] == "1"
         for clip in input {
             guard !clip.pcm.isEmpty, clip.pcm.count <= (personal ? 256_000 : 240_000),
@@ -121,6 +129,7 @@ struct SkyDipWhisperTests {
             for _ in 0..<500 where !done { try await Task.sleep(for: .milliseconds(10)) }
             let latency = released.duration(to: .now).components
             let elapsed = Int(latency.seconds) * 1000 + Int(latency.attoseconds / 1_000_000_000_000_000)
+            delay.append(elapsed)
             speech.stop()
             let reference = Self.words(clip.reference)
             var missed = [Int]()
@@ -128,11 +137,14 @@ struct SkyDipWhisperTests {
                 let actual = Self.words(text ?? "")
                 let errors = Self.distance(reference, actual)
                 if actual.isEmpty { absent[index] += 1 }
+                if actual.first != reference.first { initial[index] += 1 }
+                if actual.last != reference.last { terminal[index] += 1 }
                 if errors == 0 { exact[index] += 1 }
                 totals[index] += errors
                 missed.append(errors)
             }
             if missed.contains(0) { joint += 1 }
+            if missed == [0, 0] { bothExact += 1 }
             if heard?.agree == true {
                 agreed += 1
                 if !missed.contains(0) { wrongAgreement += 1 }
@@ -147,7 +159,13 @@ struct SkyDipWhisperTests {
             #expect(!errored && done)
         }
         print("whisper_result n=\(input.count) realtime=\(realTime) words=\(words) errors=\(totals) exact=\(exact) missing=\(absent) eitherExact=\(joint) agreed=\(agreed) wrongAgreement=\(wrongAgreement)")
-        #expect(settled == input.count)
-        #expect(absent.max() != input.count)
+        let warm = delay.dropFirst().sorted()
+        func percentile(_ p: Double) -> Int {
+            warm.isEmpty ? -1 : warm[Int(ceil(Double(warm.count) * p)) - 1]
+        }
+        print("whisper_timing cold=\(delay.first ?? -1) warm_n=\(warm.count) p50=\(percentile(0.5)) p95=\(percentile(0.95)) max=\(warm.last ?? -1) first=\(initial) last=\(terminal) bothExact=\(bothExact)")
+        // A complete replay says nothing about accuracy. Preserve raw scores,
+        // but fail the check if even one recognizer missed an entire hold.
+        #expect(Self.complete(expected: input.count, comparisons: settled, missing: absent))
     }
 }

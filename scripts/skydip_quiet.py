@@ -88,10 +88,13 @@ def verify(root):
 def compile_pack(root):
     folder = root / "source"
     exe = root / "skydip-qwen"
+    # skydip_qwen.c includes the pinned qwen_asr.c to retain the tokenizer
+    # across holds. Do not link a second copy of that translation unit.
+    modules = [folder / f for f in SOURCE if f.endswith(".c") and f != "qwen_asr.c"]
     # Compile only pinned CPU sources, never run downloaded build scripts.
     subprocess.run(["/usr/bin/xcrun", "clang", "-O3", "-march=native", "-ffast-math",
                     "-DUSE_BLAS", "-DACCELERATE_NEW_LAPACK", "-I", folder,
-                    ROOT / "scripts/skydip_qwen.c", *(folder / f for f in SOURCE if f.endswith(".c")),
+                    ROOT / "scripts/skydip_qwen.c", *modules,
                     "-framework", "Accelerate", "-lm", "-lpthread", "-o", exe], check=True)
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", exe], check=True)
     exe.chmod(0o700)
