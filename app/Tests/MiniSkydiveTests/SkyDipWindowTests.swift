@@ -76,7 +76,8 @@ struct SkyDipWindowTests {
         let desk = Desk(input: input)
         desk.drive = true
         desk.testSurface = { .init(target: $0, candidates: [], pointer: .zero) }
-        let plan = try #require(SkyDipIntent.plan("Switch to the other Chrome window then next tab"))
+        let parsed = try SkyDipIntent.plan("Switch to the other Chrome window then next tab")
+        let plan = try #require(parsed)
         _ = try await desk.runSteps(.init(start: first, steps: plan), scope: desk.interaction,
                                     generation: input.generation, pid: first.pid)
         #expect(commands == [.raiseWindow(second), .nextTab])
