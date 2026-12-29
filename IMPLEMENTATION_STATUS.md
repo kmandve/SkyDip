@@ -1,6 +1,6 @@
 # SkyDip development record
 
-**SkyDip 0.5.0 for Apple silicon · 2026-12-28.** The app is installable from source. Default interaction is local. Keep experimental cloud profiles disabled for ordinary regression tests. See [first run](README.md#your-first-minute) and [recovery](docs/SkyDip-build.md#restore-or-remove). Check the [desktop exercise](examples/skydip/controls.html) and [workbook example](docs/SkyDip-sheets.md) when resuming work.
+**SkyDip 0.5.1 for Apple silicon · 2026-12-29.** The app is installable from source. Default interaction is local. Keep experimental cloud profiles disabled for ordinary regression tests. See [first run](README.md#your-first-minute) and [recovery](docs/SkyDip-build.md#restore-or-remove). Check the [desktop exercise](examples/skydip/controls.html) and [workbook example](docs/SkyDip-sheets.md) when resuming work.
 
 ## What ships
 
@@ -11,9 +11,21 @@
 
 The base is [MiniSkydive 6b1879a](https://github.com/MiG-NJU/MiniSkydive/commit/6b1879aba6bfd1e5c805eb148313190ae6629417). [MiniSkydive-Pro b768c6b](https://github.com/chensnathan/MiniSkydive-Pro/commit/b768c6b48c7cd6a88bd8a157d6db1817a735f7cb) informed the bounded timeline. These profiles share a Swift package and source tree. The SkyDip executable takes its own narrow execution path so running it cannot silently inherit upstream tools, provider credentials, capture settings or an existing backend registration.
 
+## SkyDip 0.5.1 · Vercel setup
+
+[Connect DeepSeek through Vercel](docs/SkyDip-build.md#connect-deepseek-through-vercel) with one AI Gateway key. The [access check](app/Sources/SkyDip/VercelSetup.swift) sends only authenticated metadata requests. Enrollment requires a separate confirmation of free billing conditions. **Test with sample** requests review before sharing a fixed question. The app starts locally and does not switch to another cloud provider on failure.
+
+The automatic profile uses the same local [credit ledger](src/skydive_agent/skydip/ledger.py) across key rotations. It limits confirmed and estimated charges to $4.50 in a rolling 32-day window, reserves for unresolved attempts and checks available credit before each attempt. The credits API cannot distinguish every source of funds. Keep the team on the free tier with auto top-up off.
+
+- Build 5 for arm64 passed the installed self-test and idle shutdown check with external networking, microphone and camera blocked. Its executable matched the tested package. The bundled Python modules matched [999da6c](https://github.com/kmandve/SkyDip/commit/999da6cb8f73a7e9b8b766cf990ace0dec063924). The installed 0.5.1 app and the 0.5.0 rollback both passed ad hoc signature verification.
+- The packaged service made three simulated metadata requests and no inference during the access check. A simulated stream recorded its expected charge. A zero balance prevented a second inference.
+- The Mac release run passed 111 enabled Swift tests in 25 suites, including four [Vercel setup tests](app/Tests/MiniSkydiveTests/SkyDipVercelTests.swift). Ten opt-ins were gated. The existing weak capture warning in the upstream view model remains.
+- Linux under Xvfb passed 675 Python tests with three skips and 44 warnings in 53.04 s. The 114 targeted provider, session and ledger checks used synthetic responses. They exercised malformed credentials, unavailable models, changing rates, exhausted credit, delayed balances, concurrent requests, replay across restarts and a streamed answer.
+- Public [Particle endpoint metadata](https://ai-gateway.vercel.sh/v1/models/deepseek/deepseek-v4.1-flash-1214/endpoints) matched the configured rates, privacy flag and three reasoning settings on 2026-12-29. The account fields were simulated. No live key, private account or paid inference was used. Real team eligibility and the end-to-end cloud sample remain unverified.
+
 ## SkyDip 0.5.0 results
 
-The [installed release](https://github.com/kmandve/SkyDip/commit/a00c8493c7ca42029f47fb707d326f7571e2e63a) is arm64 build 4. Its executable matched the tested package byte for byte. Both the installed app and the preserved 0.4.0 rollback passed strict local signature verification. The installed service self-test and idle shutdown check passed. The build is ad hoc signed. The app and service were left closed.
+The [0.5.0 release](https://github.com/kmandve/SkyDip/commit/a00c8493c7ca42029f47fb707d326f7571e2e63a) was arm64 build 4. Its executable matched the tested package byte for byte. Both the installed app and the preserved 0.4.0 rollback passed strict local signature verification. The installed service self-test and idle shutdown check passed. The build is ad hoc signed. The app and service were left closed.
 
 The [desktop, speech and reasoning benchmarks](https://github.com/kmandve/SkyDip/commit/975632ade56f61d63cfb432c6968f11e4eb469d8) ran on an Apple M5 with 16 GiB of memory and macOS 27.3.1. See the [34 requests, tradeoffs and reproduction steps](docs/SkyDip-0.5.md). Common commands use local shortcuts. User-directed app switches, reviewed field transfers and gestures expand the kinds of tasks that can run. A change to a window title or focus alone no longer confirms a button press.
 

@@ -2,7 +2,9 @@
 
 **Say “next tab.” Get the next tab.** SkyDip is a voice and keyboard assistant for Apple silicon Macs, built on [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive). It lives in a floating bar and the menu bar. It can switch apps, search mail, follow links, edit fields across windows, drag on a canvas and update a copy of an Excel workbook. English speech recognition, common commands and file operations run on the Mac. No subscription, API key or Codex session is required.
 
-**New in 0.5** · Try a sequence across named apps, review a field transfer or drag within a window. Pause and correct the next step without repeating completed work. [Changes, limits and test commands](docs/SkyDip-0.5.md) · [Measured performance and reasoning results](IMPLEMENTATION_STATUS.md)
+**New in 0.5.1** · [Connect DeepSeek with one Vercel AI Gateway key](docs/SkyDip-build.md#connect-deepseek-through-vercel). Check access without sending a prompt, then review a synthetic sample. The Vercel spending limit works across restarts without entering a renewal date.
+
+**Desktop control** · Try a sequence across named apps, review a field transfer or drag within a window. Pause and correct the next step without repeating completed work. [Changes, limits and test commands](docs/SkyDip-0.5.md) · [Measured performance and reasoning results](IMPLEMENTATION_STATUS.md)
 
 **Reliability** · Four explicit workflows passed 30/30 trials each in disposable Mac apps. On eight unfamiliar goals with simulated screens, the local controller solved three, stopped on four and gave one wrong answer. Supervise open-ended tasks.
 
@@ -72,7 +74,7 @@ Open **Compare CSVs**. Choose [invoices.csv](examples/skydip/invoices.csv) and [
 - **Shortcuts and file operations** use native Swift and an on-demand local service. A supported command bypasses model inference. No model polls the screen at idle.
 - **Reasoning** defaults to Apple Intelligence on supported Macs. Short local follow-ups can use up to eight recent question and answer pairs for three minutes. Say **clear conversation** to forget them. Local OCR works with the window image permission. System model vision requires a compatible macOS 27 SDK, system and model. If the model is unavailable, native commands continue to work.
 - **Optional DeepSeek** uses a separately configured Vercel or Sail profile. Cloud inference is experimental. Review the text, including any recognized screen text, before each request. An optional crop around the pointer has its own unchecked box. Audio stays local. Providers may retain shared content.
-- **Cost controls** require a dedicated free-only account, no automatic billing, a verified balance and cycle end. SkyDip reserves against a persistent cap of at most $4.50 in free credits per configured account cycle. Published rates and available credits can change. The app cannot independently verify every billing setting. Stay local if in doubt. There is no paid fallback. [Provider setup and failure behavior](docs/SkyDip-build.md#optional-cloud-reasoning)
+- **Cost controls** require a dedicated free-only account with auto top-up off. The Mac app checks available credit before each attempt and limits Vercel to $4.50 over the trailing 32 days. Sail retains a separate cap per verified cycle. Published rates and available credits can change. The app cannot independently verify every billing setting. Stay local if in doubt. There is no paid fallback. [Provider setup and failure behavior](docs/SkyDip-build.md#optional-cloud-reasoning)
 
 ## Development
 
