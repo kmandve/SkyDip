@@ -98,6 +98,7 @@ final class Desk: ObservableObject {
     @Published var prompt = ""
     @Published var focusRequest = UUID()
     @Published var caption = ""
+    nonisolated static let repeatWhisper = "Hold to say it again, or edit either version."
     nonisolated static let welcome = "Try “next tab” or type a request."
     @Published var status = Desk.welcome
     @Published var working = false
@@ -162,6 +163,8 @@ final class Desk: ObservableObject {
     var number: ([CGRect]) -> Void = { _ in }
     private var pending: SkyDipNumbers?
     private var pendingStep: SkyDipProgress?
+    private var highlighted: ControlHint?
+    private var hasHighlight = false
     private var expiry: Task<Void, Never>?
 
     private func forgetMarks() {
@@ -169,7 +172,75 @@ final class Desk: ObservableObject {
         expiry = nil
         pending = nil
         pendingStep = nil
+        highlighted = nil
+        hasHighlight = false
         hideMarks()
+    }
+
+    private func displayHint(_ box: CGRect, target: SkyDipTarget, hint: ControlHint? = nil) {
+        forgetMarks()
+        highlighted = hint
+        hasHighlight = true
+        mark(box)
+        let end = uptime + ControlHint.lifetime
+        expiry = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+                guard let self, !Task.isCancelled, self.hasHighlight else { return }
+                let current = await self.input.target()
+                guard !Task.isCancelled else { return }
+                if self.uptime >= end || current != target {
+                    self.forgetMarks()
+                    if !self.working { self.status = "Highlight cleared." }
+                    return
+                }
+            }
+        }
+    }
+
+    /// These requests never enter the action planner. A marked word from
+    /// OCR is informational only. Never save a screen point for a later tap.
+    private func locate(_ label: String, scope: UUID, pid: pid_t?) async throws -> String {
+        guard drive, requireAccess() else { throw SkyError("Enable control and allow Accessibility to point at a control.") }
+        guard !label.isEmpty, label.count <= 140 else { throw SkyError("Name one visible control.") }
+        guard let target = await input.target(), target.pid == pid,
+              !SkyVision.isExcluded(target.bundleID, exclusions: exclusions) else { throw SkyDipBlock.changed }
+        try guardCurrent(scope)
+        let view = try await observe(target)
+        guard await input.target() == target else { throw SkyDipBlock.changed }
+        try guardCurrent(scope)
+        let hits = SkyDipIntent.matches(label, in: view.candidates)
+        if hits.count > 1 { return try offer(hits, in: view, marking: true) }
+        if let item = hits.first {
+            let current = try view.unique(item)
+            let hint = ControlHint(view: view, item: current)
+            let reusable = (try? hint.resolve(view, now: uptime)) != nil && (try? control(current)) != nil
+            displayHint(current.bounds, target: target, hint: reusable ? hint : nil)
+            return reusable ? "Highlighted \(current.label). Say “do it” to use it." : "Highlighted \(current.label)."
+        }
+        if canReadImages {
+            screen = true
+            defer { screen = false }
+            _ = try await awareness.record(view, images: true, force: true)
+            try guardCurrent(scope)
+            if let frame = awareness.latest(for: target, age: 1) {
+                let regions = try awareness.regions(for: frame).map {
+                    SkyDipCandidate(label: $0.0, role: "AXStaticText", bounds: $0.1)
+                }
+                let words = ControlHint.visibleText(label)
+                let matches = SkyDipIntent.matches(words, in: regions)
+                guard matches.count <= 1 else { throw SkyDipBlock.ambiguous }
+                if let match = matches.first, target.bounds.contains(match.point) {
+                    let current = try await SkyVision.capture(target)
+                    guard current.windowID == frame.windowID, frame.samePatch(as: current, at: match.point),
+                          await input.target() == target else { throw SkyDipBlock.changed }
+                    try guardCurrent(scope)
+                    displayHint(match.bounds, target: target)
+                    return "Highlighted visible text. I couldn’t verify a clickable control."
+                }
+            }
+        }
+        throw SkyError("I couldn’t see that control. Bring it into view or say its exact label.")
     }
 
     func offer(_ matches: [SkyDipCandidate], in view: SkyDipView, marking: Bool,
@@ -317,7 +388,7 @@ final class Desk: ObservableObject {
             self.transcriptChoice = choice
             self.answer = ""
             self.caption = ""
-            self.status = "Hold to say it again, or edit either version."
+            self.status = Self.repeatWhisper
             self.showBar()
         }
         voice.onText = { [weak self] text, final in
@@ -587,7 +658,7 @@ final class Desk: ObservableObject {
 
     func physicalInput(pointerOnly: Bool = false) {
         if checkingAccess { return }
-        if !pointerOnly && pending != nil { forgetMarks() }
+        if !pointerOnly && (pending != nil || hasHighlight) { forgetMarks() }
         if !pointerOnly && origin != nil { mute(); stop("You took over.", preserve: true); return }
         if working || output.isSpeaking { stop("You took over.", preserve: true) }
     }
@@ -683,6 +754,7 @@ final class Desk: ObservableObject {
         let old = correction ? (inProgress ?? previous) : nil
         let choices = pending
         let numberedStep = pendingStep
+        let hint = highlighted
         let windows = windowOffer
         clearWindows()
         if working || review != nil { stop(preserve: correction) }
@@ -744,6 +816,20 @@ final class Desk: ObservableObject {
                 } else if let windows, let index = SkyDipWindowChoice.number(in: text) {
                     msg = try await self.switchWindow(.number(index), scope: id, generation: generation,
                                                       pid: pid, offer: windows)
+                } else if ControlHint.followUp(text) {
+                    guard let hint else { throw SkyError("Name the control or ask me to highlight it first.") }
+                    let target = hint.view.target
+                    guard drive, target.pid == pid, !SkyVision.isExcluded(target.bundleID, exclusions: exclusions),
+                          await input.target() == target else { throw SkyDipBlock.changed }
+                    try guardCurrent(id)
+                    let fresh = try await observe(target)
+                    guard await input.target() == target else { throw SkyDipBlock.changed }
+                    try guardCurrent(id)
+                    let item = try hint.resolve(fresh, now: uptime)
+                    msg = try await perform(try control(item), expected: target, scope: id,
+                                            generation: generation, pid: pid)
+                } else if let label = ControlHint.request(text) {
+                    msg = try await locate(label, scope: id, pid: pid)
                 } else if old == nil, ReadingSelection.requested(text) {
                     msg = try await self.compareWindows(text, scope: id, generation: generation, pid: pid)
                 } else if old == nil, AnswerRequest.explanation(text) {
@@ -766,7 +852,7 @@ final class Desk: ObservableObject {
                     guard await input.target() == expected else { throw SkyDipBlock.changed }
                     try guardCurrent(id)
                     if choices.marking {
-                        mark(item.bounds)
+                        displayHint(item.bounds, target: now.target)
                         msg = "Marked \(item.label)."
                     } else {
                         msg = try await perform(try self.control(item), expected: expected, scope: id,
@@ -986,7 +1072,7 @@ final class Desk: ObservableObject {
                 if let direct {
                     let item = try view.unique(direct)
                     try guardCurrent(scope)
-                    if marking { mark(item.bounds); return "Marked \(item.label)." }
+                    if marking { displayHint(item.bounds, target: view.target); return "Marked \(item.label)." }
                     return try await perform(try control(item), expected: view.target, scope: scope,
                                              generation: generation, pid: pid)
                 }
@@ -1119,7 +1205,7 @@ final class Desk: ObservableObject {
                 let current = try now.unique(item)
                 guard current == item else { throw SkyDipBlock.changed }
                 try guardCurrent(scope)
-                if marking { mark(current.bounds); return "Marked \(item.label)." }
+                if marking { displayHint(current.bounds, target: now.target); return "Marked \(item.label)." }
                 action = try control(current)
                 let prepared = try await authorize(action, in: view.target, scope: scope, suggested: true)
                 return try await perform(prepared, expected: view.target, scope: scope, generation: generation,

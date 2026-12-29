@@ -188,8 +188,8 @@ struct SkyDipCompanionTests {
             try await draw("comparison", demo, width: 526, scheme: scheme)
             let bar = Companion(desk: desk, close: {}, resize: { _ in })
             try await draw("bar", bar, width: Companion.width, scheme: scheme)
-            desk.transcriptChoice = pair
-            desk.status = "Pick the words you meant, then press Return."
+            desk.transcriptChoice = SkyDipSpeechChoice(apple: "Open Mail", second: "Open Maps", engine: .qwen)
+            desk.status = Desk.repeatWhisper
             try await draw("transcript", bar, width: Companion.width, scheme: scheme)
             desk.transcriptChoice = nil
             desk.didVerifyInput = true
