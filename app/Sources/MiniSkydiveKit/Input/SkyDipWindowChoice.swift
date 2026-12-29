@@ -16,6 +16,7 @@ public struct SkyDipWindow: Equatable, Sendable {
 public enum SkyDipWindowChoice: Equatable, Sendable {
     public enum Side: Sendable { case left, right, above, below }
     case list, recent, otherApp, other(String?), number(Int), title(String), side(Side)
+    case appTitle(String, String)
 
     private static let numbers = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
                                   "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
@@ -43,6 +44,7 @@ public enum SkyDipWindowChoice: Equatable, Sendable {
             "list my windows", "show window picker", "window picker"].contains(phrase) { return .list }
         var directed = false
         for lead in ["switch back to ", "switch to ", "move to ", "go back to ", "go to ", "take me to ",
+                     "get me to ", "bring back ", "jump back to ", "return to ",
                      "jump to ", "select ", "bring ", "open ", "show ", "choose ", "focus "]
             where phrase.hasPrefix(lead) {
             phrase.removeFirst(lead.count)
@@ -66,21 +68,32 @@ public enum SkyDipWindowChoice: Equatable, Sendable {
         }
         if phrase.hasPrefix("window "), let n = number(in: phrase) { return .number(n) }
         guard directed else { return nil }
+        if let split = phrase.range(of: " window in "),
+           let app = SkyDipApplications.resolve(String(phrase[split.upperBound...])),
+           case .title(let title) = titleIfValid(String(phrase[..<split.lowerBound])) {
+            return .appTitle(app, title)
+        }
         if phrase.hasPrefix("other "), phrase.hasSuffix(" window") {
             guard let id = SkyDipApplications.resolve(String(phrase.dropFirst(6).dropLast(7))) else { return nil }
             return .other(id)
         }
         for prefix in ["window titled ", "window named ", "window called ", "window for ",
-                       "window with ", "window showing ", "window containing "] where phrase.hasPrefix(prefix) {
-            phrase.removeFirst(prefix.count)
-            return titleIfValid(phrase)
+                       "window with ", "window showing ", "window containing ", "window that has "] {
+            guard let cut = phrase.range(of: prefix) else { continue }
+            var tail = String(phrase[cut.upperBound...])
+            for lead in ["the ", "my "] where tail.hasPrefix(lead) { tail.removeFirst(lead.count) }
+            if cut.lowerBound == phrase.startIndex { return titleIfValid(tail) }
+            guard let app = SkyDipApplications.resolve(String(phrase[..<cut.lowerBound])),
+                  case .title(let title) = titleIfValid(tail) else { return nil }
+            return .appTitle(app, title)
         }
         if phrase.hasSuffix(" window") {
             let name = String(phrase.dropLast(7))
             if ["this", "current", "new", "a new", "incognito", "private", "a", "browser"].contains(name) { return nil }
             return titleIfValid(name)
         }
-        if (raw.hasPrefix("switch to ") || raw.hasPrefix("go back to ") || raw.hasPrefix("switch back to ")),
+        if ["switch to ", "go back to ", "switch back to ", "take me to ", "bring back ", "get me to ",
+            "jump to ", "return to "].contains(where: raw.hasPrefix),
            !phrase.contains(" tab"), !phrase.contains("window"), SkyDipApplications.resolve(phrase) == nil {
             return titleIfValid(phrase)
         }
@@ -104,6 +117,8 @@ public enum SkyDipWindowChoice: Equatable, Sendable {
         case .recent: return Array(others.lazy.filter { !$0.minimized }.prefix(1))
         case .otherApp: return Array(others.lazy.filter { !$0.minimized && $0.target.pid != source?.pid }.prefix(1))
         case .other(let app): return others.filter { app == nil || $0.target.bundleID == app }
+        case .appTitle(let app, let query):
+            return Self.title(query).choices(items.filter { $0.target.bundleID == app }, from: source)
         case .title(let query):
             func folded(_ name: String) -> String {
                 name.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive],

@@ -101,7 +101,7 @@ struct Companion: View {
                 Spacer(minLength: 1)
                 Button("Resume", action: desk.resume).buttonStyle(.borderedProminent).controlSize(.small)
             } else {
-                TextField(desk.working ? "Correct or pause…" : "Ask SkyDip…", text: $desk.prompt)
+                TextField(desk.review != nil ? "Waiting for you…" : (desk.working ? "Correct or pause…" : "Ask SkyDip…"), text: $desk.prompt)
                     .font(.system(size: 13.5)).textFieldStyle(.plain).focused($typing)
                     .accessibilityLabel("Ask SkyDip")
                     .onSubmit { if hasText { submit() } }
@@ -283,6 +283,8 @@ struct Companion: View {
 
     private var showStatus: Bool {
         if desk.mayCollapse { return false }
+        if desk.listening && !desk.working && !desk.issue && desk.drive && !desk.canContinue &&
+            [Desk.welcome, "Listening", "Speak a command. Esc stops input."].contains(desk.status) { return false }
         if desk.working || desk.issue || desk.canContinue || !desk.drive || desk.answer.isEmpty { return true }
         return !["Response ready.", "Answer ready.", "On this Mac · Response ready."].contains(desk.status)
             && !desk.status.contains("Model response ·")
@@ -315,7 +317,9 @@ struct Companion: View {
                 .font(.headline)
                 .foregroundStyle(review.impact == nil ? Color.primary : MSDesign.amber)
             if let note = review.note { Text(note).font(.callout).fixedSize(horizontal: false, vertical: true) }
-            if let writing = review.writing {
+            if let selection = review.reading {
+                ReadingPicker(desk: desk, id: review.id, selection: selection)
+            } else if let writing = review.writing {
                 WritingEditor(desk: desk, id: review.id, writing: writing)
             } else if review.details.hasPrefix("Review the exact text below.") {
                 Text("Includes your request and the text shown in the preview. Your audio stays on this Mac.")

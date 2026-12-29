@@ -15,6 +15,13 @@ struct SkyDipWindowTests {
             ("switch to the project atlas window", .title("project atlas")),
             ("go back to my last window", .recent),
             ("focus window three", .number(3)),
+            ("Bring back my Project Atlas window", .title("project atlas")),
+            ("I want the window with the flight itinerary", .title("flight itinerary")),
+            ("Switch to the Chrome window with my homework", .appTitle(chrome, "homework")),
+            ("Can you take me to my budget?", .title("budget")),
+            ("Get me to the window showing concert dates", .title("concert dates")),
+            ("Switch back to the window titled Sprint 9", .title("sprint 9")),
+            ("Switch to the Fares window in Chrome", .appTitle(chrome, "fares")),
             ("Window 12", .number(12)),
             ("switch back to the previous app", .otherApp)
         ]
@@ -51,6 +58,9 @@ struct SkyDipWindowTests {
         #expect(SkyDipWindowChoice.side(.right).choices(items, from: a.target) == [c])
         #expect(SkyDipWindowChoice.title("project atlas").choices(items, from: c.target) == [b])
         #expect(SkyDipWindowChoice.title("chrome").choices(items, from: b.target) == [a, c])
+        #expect(SkyDipWindowChoice.appTitle(chrome, "project atlas").choices(items, from: b.target) == [])
+        #expect(SkyDipWindowChoice.appTitle(chrome, "fares").choices(items, from: b.target) == [c])
+        #expect(SkyDipWindowChoice.title("travel fares").choices(items, from: a.target) == [c])
         #expect(SkyDipWindowChoice.title("search").choices(items, from: b.target).isEmpty)
         #expect(SkyDipWindowChoice.number(3).choices(items, from: b.target) == [c])
         #expect(SkyDipWindowChoice.number(99).choices(items, from: a.target).isEmpty)

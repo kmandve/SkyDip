@@ -17,7 +17,8 @@ struct Review: Identifiable {
     var note: String? = nil
     var writing: WritingReview? = nil
     var impact: SkyDipImpact? = nil
-    var canAccept: Bool { writing?.valid ?? true }
+    var reading: ReadingSelection? = nil
+    var canAccept: Bool { (writing?.valid ?? true) && (reading?.valid ?? true) }
 }
 
 @MainActor
@@ -196,6 +197,7 @@ final class Desk: ObservableObject {
         if mayCollapse { return status }
         if !answer.isEmpty { return routeLabel }
         if !drive { return "Set up desktop control" }
+        if listening && !caption.isEmpty { return "Live transcript" }
         return label
     }
 
@@ -586,6 +588,8 @@ final class Desk: ObservableObject {
                 } else if let windows, let index = SkyDipWindowChoice.number(in: text) {
                     msg = try await self.switchWindow(.number(index), scope: id, generation: generation,
                                                       pid: pid, offer: windows)
+                } else if old == nil, ReadingSelection.requested(text) {
+                    msg = try await self.compareWindows(text, scope: id, generation: generation, pid: pid)
                 } else if old == nil, AnswerRequest.explanation(text) {
                     // A how-to question may mention an action. It is never
                     // a command, even without dictation punctuation.

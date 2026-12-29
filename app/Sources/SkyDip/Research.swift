@@ -3,12 +3,15 @@ import MiniSkydiveKit
 
 extension Desk {
     /// Capture is demand driven. No model polling, idle screenshots or remote tab images.
-    private func readPage(_ target: SkyDipTarget, scope: UUID) async throws -> [String] {
-        let view = try await observe(target)
+    func readPage(_ target: SkyDipTarget, scope: UUID) async throws -> [String] {
+        let view: SkyDipView
+        if let testSurface { view = try await testSurface(target) }
+        else { view = try await observe(target) }
+        guard view.target == target else { throw SkyDipBlock.changed }
         guard await input.target() == target else { throw SkyDipBlock.changed }
         try guardCurrent(scope)
         var labels = view.visibleText + view.candidates.filter { $0.role == "AXRow" }.map(\.label)
-        if canReadImages && (!view.complete || labels.count < 3 || labels.joined().utf8.count < 128) {
+        if testSurface == nil && canReadImages && (!view.complete || labels.count < 3 || labels.joined().utf8.count < 128) {
             screen = true
             defer { screen = false }
             let frame = try await SkyVision.capture(target)

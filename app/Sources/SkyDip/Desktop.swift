@@ -17,6 +17,7 @@ enum DesktopContext {
         let terms = Set(text.split { !$0.isLetter })
         if !terms.isDisjoint(with: ["desktop", "windows", "window", "apps", "applications", "elsewhere",
                                     "across", "workspace", "switch", "screens", "displays"]) { return true }
+        if terms.contains(where: { $0.count > 1 && SkyDipApplications.resolve(String($0)) != nil }) { return true }
         // A task may refer to a running app without using the word window.
         return !terms.isDisjoint(with: ["into", "from", "between", "copy", "move", "compare", "bring",
                                          "organize", "gather", "collect", "combine", "paste", "open", "find"])
@@ -67,6 +68,7 @@ extension Desk {
         }
         var app: String?
         if case .other(let id) = choice { app = id }
+        if case .appTitle(let id, _) = choice { app = id }
         let rows = await availableWindows(generation: generation, bundle: app)
         try guardCurrent(scope)
         guard !rows.isEmpty else { throw SkyError("No accessible windows. Check Accessibility or open an app.") }

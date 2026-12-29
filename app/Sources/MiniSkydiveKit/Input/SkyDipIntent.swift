@@ -11,7 +11,11 @@ public enum SkyDipIntent {
         "read ", "find ", "search ", "look ", "summarize ", "summarise ", "draft ", "make ",
         "sort ", "filter ", "focus ", "pull up ", "type ", "dictate ", "enter ", "replace ",
         "use ", "check ", "navigate ", "locate ", "organize ", "browse ", "put ", "list ",
-        "visit ", "take me to ", "google ", "go back", "go forward"
+        "visit ", "take me to ", "get me to ", "jump to ", "return to ", "google ", "go back", "go forward",
+        "expand ", "collapse ", "gather ", "collect ", "arrange ", "explore ", "inspect ",
+        "walk through ", "review ", "go through ", "help me ", "pull together ", "extract ", "combine ",
+        "move ", "add ", "copy ", "paste ", "update ", "set ", "compose ", "translate ",
+        "format ", "clean up ", "turn ", "create ", "jump back to "
     ]
 
     static func literal(_ text: String) -> Bool {
@@ -43,6 +47,10 @@ public enum SkyDipIntent {
         guard raw.utf8.count <= 4096, !raw.contains("\n"), !raw.contains(";") else { return raw }
         let ends = CharacterSet(charactersIn: " .!,…")
         var value = raw
+        // These refer to the user's own destination, never a page suggestion.
+        if value.lowercased().hasPrefix("i want the window ") {
+            value = "switch to " + value.dropFirst(7)
+        }
         for prefix in ["hey sky dip", "hey skydip", "skydip", "sky dip", "please", "go ahead and"] {
             let lower = value.lowercased()
             if lower.hasPrefix(prefix + " ") || lower.hasPrefix(prefix + ",") {
@@ -94,8 +102,11 @@ public enum SkyDipIntent {
                 break
             }
         }
-        if value.lowercased().hasPrefix("go to ") {
-            let rest = String(value.dropFirst(6))
+        if let lead = ["go to ", "go back to ", "take me to ", "get me to ", "jump to ", "jump back to ",
+                       "return to ", "switch to ", "switch back to ", "bring back ", "open my "]
+            .first(where: value.lowercased().hasPrefix) {
+            var rest = String(value.dropFirst(lead.count))
+            if rest.lowercased().hasPrefix("my ") { rest = String(rest.dropFirst(3)) }
             let head = rest.range(of: #"(?i)(?:, | and | then )"#, options: .regularExpression)
                 .map { String(rest[..<$0.lowerBound]) } ?? rest
             if SkyDipApplications.resolve(head) != nil { value = "switch to " + rest }
