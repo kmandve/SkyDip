@@ -4,9 +4,10 @@ import MiniSkydiveKit
 /// Only explicit language from the current user is eligible. A menu item,
 /// model reply, web page, hint or previous action cannot supply this request.
 enum GuardedRequest: Equatable {
-    case trash, button(String)
+    case trash, button(String), menu(SkyDipMenuRequest)
 
     static func parse(_ text: String) -> Self? {
+        if let menu = SkyDipMenuRequest.parse(text) { return .menu(menu) }
         var name = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!… "))
         guard name.count <= 160, !name.contains("?"), !name.contains("\n"),
               ![" then ", " and ", " or ", " if ", " unless ", " how ", " whether ", " not "]
@@ -32,9 +33,9 @@ extension Desk {
     func reviewEffect(_ request: GuardedRequest, scope: UUID, generation: UInt64, pid: pid_t?) async throws -> String {
         guard drive, requireAccess() else { throw SkyError("Enable desktop control in Settings.") }
         let target: SkyDipTarget
-        let label: String
+        var label: String
         let impact: SkyDipImpact
-        let item: SkyDipCandidate?
+        let item: SkyDipReviewTarget
         var frame: Captured?
         switch request {
         case .trash:
@@ -45,8 +46,15 @@ extension Desk {
                   !SkyVision.isExcluded(finder.bundleID, exclusions: exclusions) else { throw SkyDipBlock.changed }
             target = finder
             impact = .destructive
-            item = nil
+            item = .finderTrash
             label = "Empty Trash"
+        case .menu(let menu):
+            guard let focused = await input.target(), focused.pid == pid,
+                  !SkyVision.isExcluded(focused.bundleID, exclusions: exclusions) else { throw SkyDipBlock.changed }
+            target = focused
+            label = menu.label
+            item = .menu(menu)
+            impact = .change
         case .button(let name):
             guard let focused = await input.target(), focused.pid == pid,
                   !SkyVision.isExcluded(focused.bundleID, exclusions: exclusions) else { throw SkyDipBlock.changed }
@@ -61,7 +69,7 @@ extension Desk {
             }
             label = found.label
             impact = effect
-            item = found
+            item = .button(found)
             guard canReadImages else {
                 throw SkyError("I need window images to check this action safely. Use the app directly or allow them in Privacy.")
             }
@@ -69,11 +77,17 @@ extension Desk {
         }
         try guardCurrent(scope)
         guard let binding = await input.reviewedControl(item, target: target, generation: generation) else {
+            if case .menu(let menu) = request {
+                throw SkyError("I couldn’t find an enabled “\(menu.label)” item in the \(menu.menu) menu.")
+            }
             throw SkyError("This action isn’t available for review. No button was pressed.")
         }
+        if let path = binding.menuPath { label = path }
         try guardCurrent(scope)
         let warning: String
-        if request == .trash {
+        if case .menu = request {
+            warning = "Check the app and menu item. I’ll choose it once and leave any follow-up dialog to you."
+        } else if request == .trash {
             warning = "This affects everything in Finder’s Trash and can’t be undone. Check the contents first."
         } else {
             switch impact {

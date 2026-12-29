@@ -1,6 +1,12 @@
 import AppKit
 import ApplicationServices
 
+package enum SkyDipReviewTarget: Sendable {
+    case button(SkyDipCandidate)
+    case finderTrash
+    case menu(SkyDipMenuRequest)
+}
+
 /// A local AX action that cannot be decoded from a provider reply. The binding
 /// expires, includes the exact live node and is consumed even on AX timeout.
 public final class SkyDipReviewedControl: @unchecked Sendable, Equatable, CustomStringConvertible {
@@ -9,7 +15,11 @@ public final class SkyDipReviewedControl: @unchecked Sendable, Equatable, Custom
 
     let target: SkyDipTarget
     let generation: UInt64
-    let choice: SkyDipCandidate?
+    let choice: SkyDipReviewTarget
+    package var menuPath: String? {
+        if case .menu = choice { return fingerprint.prefix(2).joined(separator: "  ›  ") }
+        return nil
+    }
     let node: AXUIElement
     let fingerprint: [String]
     private let expiry: TimeInterval
@@ -17,7 +27,7 @@ public final class SkyDipReviewedControl: @unchecked Sendable, Equatable, Custom
     private var spent = false // mutation only on the owner's serial input queue
 
     fileprivate init(_ owner: SkyDipInput, target: SkyDipTarget, generation: UInt64,
-                     choice: SkyDipCandidate?, node: AXUIElement, fingerprint: [String]) {
+                     choice: SkyDipReviewTarget, node: AXUIElement, fingerprint: [String]) {
         self.owner = owner
         self.target = target
         self.generation = generation
@@ -48,10 +58,15 @@ public final class SkyDipReviewedControl: @unchecked Sendable, Equatable, Custom
         return .unconfirmed
     }
 
-    fileprivate static func locate(_ choice: SkyDipCandidate?, in target: SkyDipTarget) -> (AXUIElement, [String])? {
+    fileprivate static func locate(_ selection: SkyDipReviewTarget, in target: SkyDipTarget) -> (AXUIElement, [String])? {
         guard SkyDipControls.allows(target.bundleID), target.window != nil,
               SkyDipDesktop.target(matching: target.pid) == target else { return nil }
-        guard let choice else { return trashItem(target) }
+        let choice: SkyDipCandidate
+        switch selection {
+        case .finderTrash: return trashItem(target)
+        case .menu(let request): return menuItem(request, target)
+        case .button(let candidate): choice = candidate
+        }
         guard choice.role == "AXButton", SkyDipImpact.classify(choice.label) != nil,
               SkyDipImpact.reviewable(choice.label), target.bounds.contains(choice.bounds),
               let hit = AX.hit(choice.point, target) else { return nil }
@@ -81,6 +96,43 @@ public final class SkyDipReviewedControl: @unchecked Sendable, Equatable, Custom
         return nil
     }
 
+    /// Inspect one level under the exact menu only. Do not traverse recent
+    /// documents, services, Apple menu, arbitrary submenus or disabled items.
+    private static func menuItem(_ request: SkyDipMenuRequest, _ target: SkyDipTarget) -> (AXUIElement, [String])? {
+        let end = ProcessInfo.processInfo.systemUptime + 0.65
+        guard let bar = AX.element(AX.value(AXUIElementCreateApplication(target.pid), "AXMenuBar")) else { return nil }
+        func children(_ element: AXUIElement) -> [AXUIElement] {
+            guard let values = AX.value(element, "AXChildren") as? [AnyObject], values.count <= 160 else { return [] }
+            return values.compactMap { AX.element($0) }
+        }
+        let menus = children(bar).filter {
+            ProcessInfo.processInfo.systemUptime < end &&
+                (AX.value($0, "AXTitle") as? String)?.lowercased() == request.menu
+        }
+        guard menus.count == 1, let top = menus.first, let name = AX.value(top, "AXTitle") as? String,
+              let menu = children(top).first, AX.value(menu, "AXRole") as? String == "AXMenu" else { return nil }
+        var found: (AXUIElement, [String])?
+        for item in children(menu) {
+            guard ProcessInfo.processInfo.systemUptime < end else { return nil }
+            let data = AX.attributes(item, ["AXRole", "AXTitle", "AXEnabled", "AXHidden", "AXChildren",
+                                            "AXIdentifier", "AXHelp", "AXDescription", "AXMenuItemMarkChar"])
+            guard data["AXRole"] as? String == "AXMenuItem", data["AXHidden"] as? Bool != true,
+                  let candidate = data["AXTitle"] as? String, request.matches(candidate) else { continue }
+            var owner = pid_t()
+            guard found == nil, AXUIElementGetPid(item, &owner) == .success, owner == target.pid,
+                  data["AXEnabled"] as? Bool == true, (data["AXChildren"] as? [AnyObject] ?? []).isEmpty else { return nil }
+            let hints = ["AXIdentifier", "AXHelp", "AXDescription"].map { data[$0] as? String ?? "" }
+            guard hints.allSatisfy({ value in
+                if value.isEmpty { return true }
+                guard SkyDipImpact.reviewable(value) else { return false }
+                if let kind = SkyDipImpact.classify(value) { return kind == .change }
+                return true
+            }) else { return nil }
+            found = (item, [name, candidate] + hints + [data["AXMenuItemMarkChar"] as? String ?? ""])
+        }
+        return found
+    }
+
     /// Finder owns the destructive operation. No shell command, guessed
     /// keyboard shortcut, private Trash path or simulated final dialog click.
     private static func trashItem(_ target: SkyDipTarget) -> (AXUIElement, [String])? {
@@ -103,7 +155,7 @@ public final class SkyDipReviewedControl: @unchecked Sendable, Equatable, Custom
 }
 
 extension SkyDipInput {
-    package func reviewedControl(_ candidate: SkyDipCandidate?, target: SkyDipTarget,
+    package func reviewedControl(_ candidate: SkyDipReviewTarget, target: SkyDipTarget,
                                  generation: UInt64) async -> SkyDipReviewedControl? {
         guard !Task.isCancelled, target.window != nil else { return nil }
         return await withCheckedContinuation { reply in

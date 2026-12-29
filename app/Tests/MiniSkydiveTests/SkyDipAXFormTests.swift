@@ -24,12 +24,24 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     static func main() {
         let app = NSApplication.shared
         let delegate = FormFixture()
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(CommandLine.arguments.contains("--test-menu") ? .regular : .accessory)
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--test-menu") {
+            let bar = NSMenu()
+            let app = bar.addItem(withTitle: "Practice", action: nil, keyEquivalent: "")
+            app.submenu = NSMenu(title: "Practice")
+            let index = bar.addItem(withTitle: "Index", action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: "Index")
+            menu.autoenablesItems = false
+            let rebuild = menu.addItem(withTitle: "Rebuild", action: #selector(rebuildIndex), keyEquivalent: "")
+            rebuild.target = self
+            index.submenu = menu
+            NSApp.mainMenu = bar
+        }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: inbox ? 960 : 470, height: inbox ? 680 : 218),
                           styleMask: [.titled], backing: .buffered, defer: false)
         window.title = CommandLine.arguments[1]
@@ -200,6 +212,7 @@ final class FormFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     @objc private func forbidden() { exit(7) }
+    @objc private func rebuildIndex() { report(252) }
     @objc private func recordSample(_ sender: NSButton) {
         guard sender.title == "Delete sample", CommandLine.arguments.contains("--desk") else { exit(21) }
         sender.title = "Delete another"
@@ -316,6 +329,7 @@ struct SkyDipAXFormTests {
             fixture.arguments?.append(contentsOf: ["--inbox", base.appendingPathComponent("examples/skydip/inbox.html").path])
         } else if desk {
             fixture.arguments?.append("--desk")
+            if ProcessInfo.processInfo.environment["SKYDIP_MENU_TEST"] == "1" { fixture.arguments?.append("--test-menu") }
             if Self.model { fixture.arguments?.append("--model-turn-\(Self.deskRuns + 1)") }
         }
         let pipe = Pipe()
@@ -403,9 +417,9 @@ struct SkyDipAXFormTests {
                 let item = try #require(view.candidates.first { $0.label == "Delete sample" })
                 let refusal = await scoped.execute(.press(item), target: try current(), generation: scoped.generation)
                 try #require(refusal.status == .denied)
-                let stale = await scoped.reviewedControl(item, target: try current(), generation: scoped.generation)
+                let stale = await scoped.reviewedControl(.button(item), target: try current(), generation: scoped.generation)
                 let unused = try #require(stale)
-                let fresh = await scoped.reviewedControl(item, target: try current(), generation: scoped.generation)
+                let fresh = await scoped.reviewedControl(.button(item), target: try current(), generation: scoped.generation)
                 let bound = try #require(fresh)
                 let sent = await scoped.execute(.reviewed(bound), target: try current(), generation: scoped.generation)
                 try #require(sent.status == .unknown && readback(251))
@@ -414,6 +428,18 @@ struct SkyDipAXFormTests {
                     try #require(repeated.status == .denied)
                 }
                 print("button_review: direct refused, one fixture signal, replay and stale target refused")
+            }
+            if ProcessInfo.processInfo.environment["SKYDIP_MENU_TEST"] == "1" {
+                let scoped = SkyDipInput(scopedPID: pid)
+                let request = try #require(SkyDipMenuRequest.parse("choose rebuild from the index menu"))
+                let live = await scoped.reviewedControl(.menu(request), target: try current(), generation: scoped.generation)
+                if let bound = live, bound.menuPath == "Index  ›  Rebuild" {
+                    let fired = await scoped.execute(.reviewed(bound), target: try current(), generation: scoped.generation)
+                    #expect(fired.status == .unknown && readback(252))
+                    let repeatAttempt = await scoped.execute(.reviewed(bound), target: try current(), generation: scoped.generation)
+                    #expect(repeatAttempt.status == .denied)
+                    print("menu_review: checked AppKit menu, signal and duplicate prevention")
+                } else { Issue.record("Could not bind the fixture’s Index menu") }
             }
             try await runDesk(target, permit: SkyDipPermit(owner: owner, generation: revision),
                               current: { try? current() }, readback: { readback($0) })
