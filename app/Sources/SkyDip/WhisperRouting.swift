@@ -41,6 +41,19 @@ enum WhisperRouting: Equatable {
             self = .route(first.hasSuffix("?") ? a : b)
             return
         }
+        // The verifier is better at short word endings in quiet speech.
+        // Use that preference only inside a closed, reversible grammar.
+        // Never change an arbitrary name, region, amount or literal payload.
+        if pair.engine == .qwen {
+            if Self.navigation(second, completes: first, as: rhs) {
+                self = .route(b)
+                return
+            }
+            if Self.navigation(first, completes: second, as: lhs) {
+                self = .route(a)
+                return
+            }
+        }
         guard Self.shortCommand(first), Self.shortCommand(second) else { self = .repeatRequest; return }
         if let command = lhs, command == rhs {
             switch command {
@@ -64,6 +77,31 @@ enum WhisperRouting: Equatable {
                   Self.singleTab(lhs, matching: fixed) {
             self = .route(a)
         } else { self = .repeatRequest }
+    }
+
+    /// Recognize disagreement about a clipped function word, not about
+    /// which way to move. Demand a verbatim directional anchor in both.
+    private static func navigation(_ text: String, completes fragment: String, as command: SkyDipCommand?) -> Bool {
+        guard shortCommand(text), shortCommand(fragment) else { return false }
+        let whole = text.lowercased().split(separator: " ").map(String.init)
+        let part = fragment.lowercased().split(separator: " ").map(String.init)
+        guard !part.isEmpty, whole != part else { return false }
+        switch command {
+        case .nextTab, .previousTab, .windows(.recent):
+            guard let end = whole.last, ["tab", "window"].contains(end),
+                  whole.dropLast().last.map({ ["previous", "next", "last"].contains($0) }) == true else { return false }
+            return whole.dropLast().elementsEqual(part) ||
+                (whole.dropLast().elementsEqual(part.dropLast()) && part.last == end + "s")
+        case .scroll(let n) where abs(n) == 1:
+            guard whole.first == "scroll", whole.count >= 2 else { return false }
+            if whole.dropFirst().elementsEqual(part) { return true }
+            guard whole.dropLast().elementsEqual(part.dropLast()), let suffix = part.last else { return false }
+            // An unrecognized variant of a quantity is safe to disregard
+            // only if it is a one-letter substitution in the diminutive.
+            guard whole.last == "bit", suffix.count == 3 else { return false }
+            return zip(suffix, "bit").filter { $0.0 != $0.1 }.count == 1
+        default: return false
+        }
     }
 
     private static func literal(_ text: String) -> Bool {

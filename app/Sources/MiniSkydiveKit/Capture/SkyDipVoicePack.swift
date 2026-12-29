@@ -94,12 +94,25 @@ protocol SkyDipVoiceChecking: AnyObject {
         }
     }
 
+    /// Give a model trained on longer recordings some quiet context at both
+    /// edges of a short hold. No extra recording or waiting beyond key-up.
+    static func edgeContext(_ pcm: Data) -> Data {
+        let before = 160 * 32, after = 120 * 32
+        guard pcm.count >= 8000, pcm.count <= maxBytes - before - after else { return pcm }
+        var padded = Data(capacity: before + pcm.count + after)
+        padded.append(Data(count: before))
+        padded.append(pcm)
+        padded.append(Data(count: after))
+        return padded
+    }
+
     func decode(_ pcm: Data, reply: @escaping @MainActor (String?) -> Void) -> Bool {
         guard !busy, !pcm.isEmpty, pcm.count <= Self.maxBytes else { return false }
         busy = true
         let active = session
+        let signal = engine == .qwen ? Self.edgeContext(pcm) : pcm
         worker.queue.async { [self, worker] in
-            let text = worker.transcribe(pcm)
+            let text = worker.transcribe(signal)
             DispatchQueue.main.async { [self] in
                 self.busy = false
                 if self.session == active { self.hasDecoded = text != nil }

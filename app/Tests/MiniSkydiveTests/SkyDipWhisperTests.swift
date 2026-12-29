@@ -36,6 +36,18 @@ struct SkyDipWhisperTests {
         #expect(Self.complete(expected: 18, comparisons: 18, missing: [0, 0]))
     }
 
+    @Test func edgeContextNeverTrimsTheUsersAudio() {
+        let input = Data(repeating: 67, count: 16_000)
+        let result = SkyDipVoicePack.edgeContext(input)
+        #expect(result.count == input.count + 280 * 32)
+        #expect(result.prefix(160 * 32).allSatisfy { $0 == 0 })
+        #expect(result.suffix(120 * 32).allSatisfy { $0 == 0 })
+        #expect(result.dropFirst(160 * 32).prefix(input.count) == input)
+        let full = Data(repeating: 42, count: SkyDipVoicePack.maxBytes)
+        #expect(SkyDipVoicePack.edgeContext(full) == full)
+        #expect(SkyDipVoicePack.edgeContext(Data()).isEmpty)
+    }
+
     nonisolated static func complete(expected: Int, comparisons: Int, missing: [Int]) -> Bool {
         expected > 0 && comparisons == expected && missing == [0, 0]
     }

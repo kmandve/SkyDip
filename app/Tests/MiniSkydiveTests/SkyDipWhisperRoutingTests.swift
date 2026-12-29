@@ -50,4 +50,42 @@ import Testing
         #expect(route("", nil) == .repeatRequest)
         #expect(route("Type the words foo", "Type the words bar") == .repeatRequest)
     }
+
+    @Test func preferCompleteNavigationOverATruncatedOrInertReading() {
+        for (partial, full) in [("Next", "Next tab."), ("Previous tabs", "Previous tab"),
+                                ("switch to the next tap", "switch to the next tab"),
+                                ("scroll up a bid", "Scroll up a bit."),
+                                ("a little down", "scroll a little down"),
+                                ("switch to the previous", "Switch to the previous window"),
+                                ("Safari", "Launch Safari.")] {
+            #expect(route(partial, full) == .route(full))
+        }
+        #expect(route("Scroll up a bit", "scroll up a bid") == .route("Scroll up a bit"))
+        #expect(route("Can you scroll up slightly?", nil) == .route("Can you scroll up slightly?"))
+    }
+
+    @Test func aSharedSafeTargetIsDifferentFromDifferentTargets() {
+        for (a, b) in [("Next window", "next tab"), ("Next song", "Next tab"),
+                       ("Open the app", "Open Music"), ("Scroll up twice", "Scroll up once"),
+                       ("Scroll up a page", "scroll down a bit"), ("Don't go back", "go back"),
+                       ("Go to the previous tab", "Go to the previous app"), ("Selected", "Select it"),
+                       ("Close", "Close Music"), ("Next Tuesday", "Next tab"),
+                       ("Show me the red button", "Show me the blue button"),
+                       ("Switch to March", "Switch to Mac"), ("Select Ali", "Select Alice"),
+                       ("How do I scroll up?", "Scroll up"), ("I said next tab", "next tab"),
+                       ("type in Notes", "type in Note"), ("Click a link", "click a sink"),
+                       ("Scroll up, actually scroll down", "Scroll down"), ("Tab 3", "tab 2")] {
+            #expect(route(a, b) == .repeatRequest)
+            #expect(route(b, a) == .repeatRequest)
+        }
+    }
+
+    @Test func spokenMagnitudeAndDirectionStayBounded() {
+        #expect(SkyDipCommand.parse("scroll up a little") == .scroll(-1))
+        #expect(SkyDipCommand.parse("scroll a bit down") == .scroll(1))
+        #expect(SkyDipCommand.parse("scroll down a lot") == .scroll(3))
+        #expect(SkyDipCommand.parse("scroll slightly up") == .scroll(-1))
+        #expect(SkyDipCommand.parse("scroll down a little and click send") == nil)
+        #expect(SkyDipCommand.parse("scroll a little up twice") == nil)
+    }
 }

@@ -123,11 +123,20 @@ public enum SkyDipCommand: Equatable, Sendable {
         }
         if lower.hasPrefix("scroll ") {
             let parts = lower.split(separator: " ")
+            let amounts = ["a little": 1, "a bit": 1, "a little bit": 1, "slightly": 1,
+                           "a tiny bit": 1, "a lot": 3]
+            // Spoken adverbs fit on either side of the direction. Consume
+            // the entire phrase so a second clause can never be discarded.
+            if parts.last == "up" || parts.last == "down",
+               let n = amounts[parts.dropFirst().dropLast().joined(separator: " ")] {
+                return .scroll(parts.last == "down" ? n : -n)
+            }
             if parts.count >= 2, parts[1] == "up" || parts[1] == "down" {
                 let counts = ["": 1, "once": 1, "twice": 2, "one time": 1, "two times": 2,
                               "three times": 3, "four times": 4, "five times": 5,
                               "1 time": 1, "2 times": 2, "3 times": 3, "4 times": 4, "5 times": 5]
-                if let n = counts[parts.dropFirst(2).joined(separator: " ")] {
+                let amount = parts.dropFirst(2).joined(separator: " ")
+                if let n = counts[amount] ?? amounts[amount] {
                     return .scroll(parts[1] == "down" ? n : -n)
                 }
                 if parts.last == "times" { return .blocked("Choose one to five scrolls.") }
