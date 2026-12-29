@@ -17,6 +17,7 @@ public enum SkyDipCommand: Equatable, Sendable {
     case draft(String)
     // Desk authorizes these separately. None are reachable from the text grammar.
     case press(SkyDipCandidate)
+    case focus(SkyDipCandidate)
     case fill(SkyDipCandidate, String)
     case replace(SkyDipFieldSnapshot, String)
     case gesture(SkyDipGesture)

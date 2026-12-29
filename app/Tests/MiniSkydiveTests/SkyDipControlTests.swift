@@ -29,6 +29,7 @@ struct SkyDipControlTests {
             .press(item("AXButton", "Preview")),
             .press(.init(label: "Details", role: "AXLink", bounds: rect, url: URL(string: "https://example.invalid/"))),
             .press(item("AXDisclosureTriangle", "More")), .press(item("AXPopUpButton", "Font")),
+            .focus(item("AXTextArea")), .focus(item("AXTextField")),
             .fill(item("AXTextField"), "Café"), .fill(item("AXTextArea"), "Longer β"),
             .fill(item("AXComboBox"), "Lime"), .tap(item("AXGroup").point, "Here")
         ]
@@ -37,6 +38,19 @@ struct SkyDipControlTests {
             #expect(result.verified)
         }
         #expect(actions == commands)
+    }
+
+    @Test func focusRequiresANamedEditorInTheSameApp() async {
+        let target = window()
+        let input = SkyDipInput(observe: { target }) { _, _, _ in
+            Issue.record("Unresolved focus was dispatched")
+            return .unconfirmed
+        }
+        for control in [item("AXButton"), item("AXWebArea"), item("AXTextField", "Password"),
+                        item("AXTextArea", ""), item("AXSecureTextField")] {
+            let result = await input.execute(.focus(control), target: target, generation: input.generation)
+            #expect(result.status == .denied)
+        }
     }
 
     @Test func dangerousNamesAndSensitiveAppsAreVetoed() async {

@@ -211,6 +211,8 @@ public final class SkyDipInput: @unchecked Sendable {
             guard snapshot.accepts(text, in: target) else { return .unavailable }
         case .press(let item):
             guard SkyDipControls.accepts(item, in: target, roles: SkyDipControls.pressable) else { return .unavailable }
+        case .focus(let item):
+            guard SkyDipControls.accepts(item, in: target, roles: SkyDipControls.fields) else { return .unavailable }
         case .fill(let item, let text):
             guard SkyDipControls.accepts(item, in: target, roles: SkyDipControls.fields),
                   SkyDipCommand.validDraft(text), !text.trimmingCharacters(in: .whitespaces).isEmpty
@@ -259,7 +261,7 @@ public final class SkyDipInput: @unchecked Sendable {
         case .closeWindow(let id): return (id == nil || id == bundle) && SkyDipControls.allows(bundle)
         case .quitApp(let id): return id == bundle && bundle != "com.apple.finder" && SkyDipControls.allows(bundle)
         case .nextTab, .previousTab, .selectTab: return browser || bundle == "com.apple.finder"
-        case .press, .fill, .replace, .tap, .gesture: return SkyDipControls.allows(bundle)
+        case .press, .focus, .fill, .replace, .tap, .gesture: return SkyDipControls.allows(bundle)
         case .draft:
             // Only apps with a plain, local document editor. In particular,
             // editable browser controls can include URL bars or JS consoles.

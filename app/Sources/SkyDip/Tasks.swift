@@ -54,7 +54,7 @@ extension Desk {
         guard SkyDipInput.safeLabel(item.label) else { throw SkyDipBlock.unauthorized }
         switch item.role {
         case "AXButton", "AXLink", "AXPopUpButton", "AXDisclosureTriangle": return .press(item)
-        case "AXTextField", "AXTextArea", "AXComboBox": return .tap(item.point, item.label)
+        case "AXTextField", "AXTextArea", "AXComboBox": return .focus(item)
         case "AXRow", "AXCheckBox", "AXRadioButton", "AXTab": return .click(item.point, item.label)
         default: throw SkyDipBlock.unauthorized
         }
@@ -96,6 +96,8 @@ extension Desk {
         case .tap(let point, let label):
             guard target.bounds.contains(point), SkyDipInput.safeLabel(label) else { throw SkyDipBlock.unauthorized }
             detail = "Click “\(label)” at \(Int(point.x - target.bounds.minX)), \(Int(point.y - target.bounds.minY))"
+        case .focus(let item):
+            detail = "Focus the field “\(item.label)”."
         case .fill(let item, let value):
             guard SkyDipInput.safeLabel(item.label) else { throw SkyDipBlock.unauthorized }
             detail = "Fill the empty field “\(item.label)” with\n\(value)"

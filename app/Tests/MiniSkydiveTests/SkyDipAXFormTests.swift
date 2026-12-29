@@ -411,6 +411,10 @@ struct SkyDipAXFormTests {
             let result = await owner.execute(.fill(invalid, "Incorrect"), target: try current(), generation: revision)
             try #require(result.status == .denied)
         }
+        let fieldFocus = await owner.execute(.focus(field), target: try current(), generation: revision)
+        try #require(fieldFocus.verified, "AppKit text field did not become the actual editor: \(fieldFocus.message)")
+        let unchanged = try #require(await owner.fieldSnapshot(field, target: try current(), generation: revision))
+        try #require(unchanged.value.isEmpty)
         // Prove no-overwrite and idempotence before timing fresh, empty fields.
         for (text, expected) in [("Atlas 1 Ω", SkyDipResult.Status.verified),
                                  ("Atlas 1 Ω", .verified), ("Changed", .denied)] {
@@ -439,6 +443,10 @@ struct SkyDipAXFormTests {
                 let turn = web ? index : index + 1
                 let items = try controls()
                 let field = try #require(items[web ? "Web topic" : "Project name"])
+                if web && index == 0 {
+                    let focus = await owner.execute(.focus(field), target: active, generation: revision)
+                    try #require(focus.verified, "WebKit did not focus the requested field: \(focus.message)")
+                }
                 let button = try #require(items[web ? "Review \(turn)" : "Preview \(turn)"])
                 let value = web ? "Birch \(turn) β" : "Atlas \(turn) Ω"
                 let filled = await owner.execute(.fill(field, value), target: active, generation: revision)

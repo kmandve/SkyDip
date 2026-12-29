@@ -143,6 +143,7 @@ enum SkyDipDesktop {
         case .click(let point, let label): return click(point, label, expected, permit)
         case .draft(let text): return draft(text, expected, permit)
         case .press(let item): return SkyDipControls.press(item, expected, permit)
+        case .focus(let item): return SkyDipControls.focus(item, expected, permit)
         case .fill(let item, let text): return SkyDipControls.fill(item, text, expected, permit)
         case .replace(let snapshot, let text): return SkyDipControls.replace(snapshot, text, expected, permit)
         case .gesture(let gesture): return gesture.perform(expected, permit)

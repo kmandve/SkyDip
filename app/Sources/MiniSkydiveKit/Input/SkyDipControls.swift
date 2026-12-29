@@ -311,6 +311,26 @@ enum SkyDipControls {
         return before.verify(node, target, permit)
     }
 
+    /// Focus is a sufficient postcondition only for an explicit editor focus.
+    /// Bind both the preflight and the readback to the same live field. No
+    /// character, click, selection change or clipboard operation is sent.
+    static func focus(_ item: SkyDipCandidate, _ target: SkyDipTarget, _ permit: SkyDipPermit) -> SkyDipResult {
+        guard accepts(item, in: target, roles: fields),
+              let field = locate(item.point, target, candidate: item),
+              SkyDipDesktop.target(matching: target.pid) == target else { return .stale }
+        func exactFocus() -> Bool {
+            guard let editor = AX.focused(target), CFEqual(editor, field),
+                  let current = locate(item.point, target, candidate: item), CFEqual(current, field),
+                  SkyDipDesktop.target(matching: target.pid) == target else { return false }
+            return true
+        }
+        if exactFocus() { return .init(.verified, "Focused \(item.label).") }
+        guard let current = locate(item.point, target, candidate: item), CFEqual(current, field),
+              SkyDipDesktop.target(matching: target.pid) == target else { return .stale }
+        _ = AX.set(field, "AXFocused", kCFBooleanTrue, permit: permit)
+        return SkyDipDesktop.verify(permit, seconds: 0.35, message: "Focused \(item.label).", matches: exactFocus)
+    }
+
     static func tap(_ point: CGPoint, _ label: String, _ target: SkyDipTarget,
                     _ permit: SkyDipPermit) -> SkyDipResult {
         guard SkyDipInput.safeLabel(label), let node = locate(point, target) else { return .stale }
