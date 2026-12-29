@@ -541,7 +541,7 @@ extension Desk {
                     continue
                 case .insertResult:
                     guard job.index > 0, job.index + 1 == job.steps.count,
-                          job.steps[job.index - 1] == .switchTo(job.start.bundleID),
+                          job.steps[job.index - 1].resultDestination,
                           let value = job.stageResult, let command = SkyDipResultTransfer.draft(value) else {
                         throw SkyDipBlock.unauthorized
                     }
@@ -712,7 +712,7 @@ extension Desk {
                     case .answer:
                         answer = AnswerRequest.format(proposed.text ?? "", for: job.adjustments.last ?? goal)
                         if job.index + 1 < job.steps.count {
-                            guard case .switchTo = job.steps[job.index + 1] else {
+                            guard job.steps[job.index + 1].resultDestination else {
                                 throw SkyError("Review this result before continuing to the next action.")
                             }
                             try job.finishStage(answer)

@@ -24,6 +24,13 @@ public enum SkyDipStep: Equatable, Sendable {
     case insertResult
 
     public static let maxSteps = 48
+    package var resultDestination: Bool {
+        switch self {
+        case .switchTo, .key(.windows(.title)), .key(.windows(.appTitle)),
+             .key(.windows(.side)), .key(.windows(.other)): return true
+        default: return false
+        }
+    }
     public var expectation: (text: String, seconds: Int)? {
         switch self {
         case .see(let label): return (label, 15)
@@ -272,7 +279,7 @@ public struct SkyDipProgress: Sendable {
     /// untrusted evidence. It is never parsed as a command or verified effect.
     public mutating func finishStage(_ report: String) throws {
         guard !uncertain, !report.isEmpty, steps.indices.contains(index + 1),
-              case .switchTo = steps[index + 1] else { throw SkyDipBlock.invalid }
+              steps[index + 1].resultDestination else { throw SkyDipBlock.invalid }
         switch current {
         case .goal, .consult: break
         default: throw SkyDipBlock.invalid

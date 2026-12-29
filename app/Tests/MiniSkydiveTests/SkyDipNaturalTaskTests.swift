@@ -14,6 +14,12 @@ struct SkyDipNaturalTaskTests {
             #expect(try SkyDipIntent.plan(text) == [.consult("Summarize this"), notes, review])
         }
         #expect(try SkyDipIntent.plan("Put that in TextEdit") == [.switchTo("com.apple.TextEdit"), review])
+        #expect(try SkyDipIntent.plan("Take the summary to the Planning window in TextEdit") ==
+                [.key(.windows(.appTitle("com.apple.TextEdit", "planning"))), review])
+        #expect(try SkyDipIntent.plan("Summarize this and place it in the other Notes window") ==
+                [.consult("Summarize this"), .key(.windows(.other("com.apple.Notes"))), review])
+        #expect(try SkyDipIntent.plan("Read the title then put it in the window called Draft") ==
+                [.consult("Read the title"), .key(.windows(.title("draft"))), review])
         #expect(try SkyDipIntent.plan("In Chrome, summarize this and put the answer in Notes") ==
             [.switchTo(chrome), .consult("summarize this"), notes, review])
         #expect(try SkyDipIntent.plan("Read the title then copy that to Notes") ==
@@ -24,7 +30,9 @@ struct SkyDipNaturalTaskTests {
         #expect(SkyDipResultTransfer.draft(String(repeating: "X", count: 2049)) == nil)
         for text in ["don't put it in Notes", "Type put that in Notes", "Open Terminal and put it in Notes",
                      "Summarize this and put it in Notes then send it", "Put that in Terminal", "put it in MissingApp",
-                     "Could you explain how to put it in Notes?", "Here’s how I summarize this and put it in Notes"] {
+                     "Could you explain how to put it in Notes?", "Here’s how I summarize this and put it in Notes",
+                     "Put that in window three", "Read the title then put it in the Terminal window",
+                     "Put that in the other window if busy", "Put it in the other Notes window then send"] {
             let result = try? SkyDipIntent.plan(text)
             #expect(result?.contains(review) != true, "\(text)")
         }
