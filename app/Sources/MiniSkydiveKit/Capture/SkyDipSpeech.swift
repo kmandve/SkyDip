@@ -150,7 +150,8 @@ public final class SkyDipSpeech {
     }
 
     static func desktopTerms(name: String, vocabulary: String) -> String {
-        let words = name.prefix(60).split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+        let candidate = name.prefix(60).split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+        let words = spelling(candidate) ? candidate : ""
         var result = (words.isEmpty ? "" : words + ", ") +
             "Mac, Safari, Chrome, Finder, Notes, Calendar, Mail, Photos, Messages, Zoom, " +
             "Maps, Music, Preview, Pages, TextEdit, Slack, Settings, SkyDip, Dock, " +
@@ -254,20 +255,26 @@ public final class SkyDipSpeech {
         return primary
     }
 
+    private static func spelling(_ raw: String) -> Bool {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = SkyDipImpact.normalized(text)
+        return !normalized.isEmpty && SkyDipInput.safeLabel(text) &&
+            !SkyDipIntent.startsAction(normalized) && SkyDipCommand.parse(text) == nil
+    }
+
     static func hints(name: String, vocabulary: String = "") -> [String] {
         let owner = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var terms = ["Chrome", "Google Chrome", "Safari", "next tab", "previous tab",
                      "switch to the next tab", "switch tabs", "new tab", "close tab",
                      "open Chrome", "close Chrome", "profile", "SkyDip", "TextEdit", "Finder"]
-        if !owner.isEmpty, owner.count <= 80 { terms.insert(owner, at: 0) }
+        if owner.count <= 80, spelling(owner) { terms.insert(owner, at: 0) }
         var seen = Set(terms.map { $0.lowercased() })
         for part in vocabulary.prefix(2048).split(whereSeparator: { $0 == "," || $0.isNewline }) {
             let word = part.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !word.isEmpty, word.count <= 48, word.split(separator: " ").count <= 5,
                   word.contains(where: \.isLetter),
                   word.allSatisfy({ $0.isLetter || $0.isNumber || " +#’'&.-".contains($0) }),
-                  !SkyDipIntent.startsAction(word.lowercased()),
-                  SkyDipCommand.parse(word) == nil,
+                  spelling(word),
                   seen.insert(word.lowercased()).inserted else { continue }
             terms.append(word)
             if terms.count == 64 { break }
