@@ -145,19 +145,23 @@ final class Desk: ObservableObject {
     var mark: (CGRect) -> Void = { _ in }
     var number: ([CGRect]) -> Void = { _ in }
     private var pending: SkyDipNumbers?
+    private var pendingStep: SkyDipProgress?
     private var expiry: Task<Void, Never>?
 
     private func forgetMarks() {
         expiry?.cancel()
         expiry = nil
         pending = nil
+        pendingStep = nil
         hideMarks()
     }
 
-    private func offer(_ matches: [SkyDipCandidate], in view: SkyDipView, marking: Bool) throws -> String {
+    func offer(_ matches: [SkyDipCandidate], in view: SkyDipView, marking: Bool,
+               step: SkyDipProgress? = nil) throws -> String {
         let choices = try SkyDipNumbers(view: view, matches: matches, marking: marking)
         forgetMarks()
         pending = choices
+        pendingStep = step
         number(matches.map(\.bounds))
         let token = choices.id
         expiry = Task { [weak self] in
@@ -643,6 +647,7 @@ final class Desk: ObservableObject {
         let anchor = spoken ? reference : nil
         let old = correction ? (inProgress ?? previous) : nil
         let choices = pending
+        let numberedStep = pendingStep
         let windows = windowOffer
         clearWindows()
         if working || review != nil { stop(preserve: correction) }
@@ -695,6 +700,12 @@ final class Desk: ObservableObject {
                 let msg: String
                 if let resumed = resumeFrom {
                     msg = try await runSteps(resumed, scope: id, generation: generation, pid: pid)
+                } else if let choices, let numberedStep, let index = SkyDipNumbers.index(text) {
+                    guard drive, numberedStep.allowsWork(at: uptime),
+                          !SkyVision.isExcluded(choices.view.target.bundleID, exclusions: exclusions),
+                          await input.target() == choices.view.target else { throw SkyDipBlock.changed }
+                    msg = try await runSteps(numberedStep, scope: id, generation: generation, pid: pid,
+                                             selection: (choices, index))
                 } else if let windows, let index = SkyDipWindowChoice.number(in: text) {
                     msg = try await self.switchWindow(.number(index), scope: id, generation: generation,
                                                       pid: pid, offer: windows)

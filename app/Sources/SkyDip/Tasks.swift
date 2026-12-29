@@ -468,7 +468,8 @@ extension Desk {
                                   scope: scope, generation: generation, pid: pid)
     }
 
-    func runSteps(_ initial: SkyDipProgress, scope: UUID, generation: UInt64, pid: pid_t?) async throws -> String {
+    func runSteps(_ initial: SkyDipProgress, scope: UUID, generation: UInt64, pid: pid_t?,
+                  selection: (SkyDipNumbers, Int)? = nil) async throws -> String {
         var job = initial
         defer { if interaction == scope { activeProgress = nil } }
         var refreshes = 0
@@ -493,6 +494,7 @@ extension Desk {
                 var plannedNavigation = false
                 var goalNeedsContext = true
                 var selected: SkyDipCandidate?
+                var numbered: (SkyDipNumbers, Int)?
                 var explicit: SkyDipCandidate?
                 var checkPixels = false
                 var summary = ""
@@ -627,8 +629,23 @@ extension Desk {
                     else { throw SkyError("Can’t find “\(label)” in this window.") }
                     page = found
                     let matches = page.match(label, field: field)
-                    if matches.count > 1 { throw SkyDipBlock.ambiguous }
-                    if let item = matches.first {
+                    if job.index == initial.index, let (choices, index) = selection {
+                        guard !field, page.view.complete, matches == choices.items else { throw SkyDipBlock.changed }
+                        let item = try choices.resolve(index: index, fresh: page.view)
+                        selected = item
+                        numbered = (choices, index)
+                        next = try control(item)
+                    } else if matches.count > 1 {
+                        guard !field, page.view.complete else { throw SkyDipBlock.ambiguous }
+                        let name = String(matches[0].label.prefix(80))
+                        if let prompt = try? offer(matches, in: page.view, marking: false, step: job) {
+                            answer = "I found \(matches.count) controls named “\(name)”. \(prompt)"
+                        } else {
+                            answer = "Which “\(name)” do you mean? Please give a more specific label."
+                        }
+                        suspend(job)
+                        return "Waiting for a choice."
+                    } else if let item = matches.first {
                         guard page.view.complete, try page.view.unique(item) == item else { throw SkyDipBlock.changed }
                         selected = item
                         if case .fill(_, let value) = step { next = .fill(item, value) }
@@ -824,8 +841,16 @@ extension Desk {
                     case .fill(let label, _): name = label; field = true
                     default: throw SkyDipBlock.invalid
                     }
-                    guard fresh.view.complete, fresh.match(name, field: field) == [selected],
-                          try fresh.view.unique(selected) == selected else { throw SkyDipBlock.changed }
+                    guard fresh.view.complete else { throw SkyDipBlock.changed }
+                    if let (choices, index) = numbered {
+                        guard fresh.match(name, field: field) == choices.items,
+                              try choices.resolve(index: index, fresh: fresh.view) == selected else {
+                            throw SkyDipBlock.changed
+                        }
+                    } else {
+                        guard fresh.match(name, field: field) == [selected],
+                              try fresh.view.unique(selected) == selected else { throw SkyDipBlock.changed }
+                    }
                 }
                 if (model && !plannedNavigation) || checkPixels {
                     var same: Bool

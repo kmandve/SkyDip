@@ -186,7 +186,8 @@ extension SkyDipIntent {
             (" button", ["AXButton", "AXPopUpButton", "AXRadioButton", "AXDisclosureTriangle"]),
             (" link", ["AXLink"]), (" field", ["AXTextField", "AXComboBox", "AXTextArea"]),
             (" text box", ["AXTextField", "AXTextArea"]), (" checkbox", ["AXCheckBox"]),
-            (" tab", ["AXTab", "AXRadioButton"]), (" row", ["AXRow"])
+            (" tab", ["AXTab", "AXRadioButton"]), (" row", ["AXRow"]),
+            (" section", ["AXButton", "AXLink", "AXDisclosureTriangle", "AXRow", "AXTab", "AXRadioButton"])
         ]
         for (suffix, allowed) in roles where key.hasSuffix(suffix) {
             let title = String(key.dropLast(suffix.count))

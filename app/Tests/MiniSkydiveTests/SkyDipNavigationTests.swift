@@ -4,6 +4,49 @@ import Testing
 @testable import SkyDip
 
 struct SkyDipNavigationTests {
+    @Test @MainActor func aNumberResumesTheOriginalGoalAfterOneFreshBinding() async throws {
+        let target = SkyDipTarget(pid: 91, bundleID: "com.apple.Safari", windowTitle: "Test",
+                                  bounds: CGRect(x: 0, y: 0, width: 640, height: 450))
+        let items = [22, 168].map { x in
+            SkyDipCandidate(label: "Gallery", role: "AXButton", bounds: CGRect(x: x, y: 30, width: 80, height: 22))
+        }
+        let view = SkyDipView(target: target, candidates: items, pointer: .zero)
+        let choices = try SkyDipNumbers(view: view, matches: items, marking: false)
+        var calls = [SkyDipCommand]()
+        let input = SkyDipInput(observe: { target }) { action, _, _ in
+            calls.append(action)
+            return .init(.verified, "Shown")
+        }
+        let desk = Desk(input: input)
+        desk.drive = true
+        desk.direct = true
+        defer { desk.privacyPause() }
+        desk.testSurface = {
+            SkyDipView(target: $0, candidates: calls.isEmpty ? items : [], pointer: .zero,
+                       visibleText: calls.isEmpty ? [] : ["Curator: Julie"])
+        }
+        let job = SkyDipProgress(start: target, steps: [.goal("Open the Gallery section and tell me the curator")])
+        _ = try await desk.runSteps(job, scope: desk.interaction, generation: input.generation, pid: target.pid)
+        #expect(desk.canContinue && calls.isEmpty && desk.answer.contains("Gallery") && desk.answer.contains("?"))
+        let paused = try #require(desk.checkpoint)
+        desk.clearProgress()
+        _ = try await desk.runSteps(paused, scope: desk.interaction, generation: input.generation, pid: target.pid,
+                                    selection: (choices, 1))
+        #expect(calls == [.press(items[1])])
+        #expect(desk.answer == "Julie")
+    }
+
+    @Test func preserveExactSectionTitlesAndReturnAllOtherwiseMatchingControls() {
+        func item(_ name: String, _ slot: Int, role: String = "AXButton") -> SkyDipCandidate {
+            .init(label: name, role: role, bounds: CGRect(x: slot * 90, y: 12, width: 80, height: 27))
+        }
+        let names = [item("Explore", 1), item("Explore", 2), item("Explore", 3, role: "AXTextField")]
+        #expect(SkyDipIntent.matches("the Explore section", in: names) == Array(names.prefix(2)))
+        let exact = item("Explore section", 4)
+        #expect(SkyDipIntent.matches("the Explore section", in: names + [exact]) == [exact])
+        #expect(SkyDipIntent.matches("Explore section next", in: names).isEmpty)
+    }
+
     @Test func parseOnlyCommittedPaths() throws {
         let examples: [(String, [String], String)] = [
             ("Open Workspace / Team / Details and show me the workspace ID", ["Workspace","Team","Details"], "workspace ID"),
