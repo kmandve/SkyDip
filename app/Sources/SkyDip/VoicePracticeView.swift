@@ -98,9 +98,9 @@ struct VoicePracticeView: View {
         VStack(alignment: .leading, spacing: 13) {
             Text("Which got your words right?").font(.system(size: 17, weight: .semibold, design: .rounded))
             VStack(spacing: 10) {
-                TranscriptRow(engine: "Apple", text: pair.apple)
+                TranscriptRow(engine: "Apple", text: pair.apple, comparedTo: pair.second)
                 Divider()
-                TranscriptRow(engine: pair.engine.rawValue, text: pair.second)
+                TranscriptRow(engine: pair.engine.rawValue, text: pair.second, comparedTo: pair.apple)
             }.padding(16).background(SkyColor.inset, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
             HStack(spacing: 6) {
                 Button("Apple") { session.vote(apple: true, other: false) }.disabled(pair.apple.isEmpty)

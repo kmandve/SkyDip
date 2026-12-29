@@ -101,6 +101,7 @@ final class Desk: ObservableObject {
     @Published var paused = false
     @Published var listening = false
     @Published private(set) var startingVoice = false
+    @Published private(set) var checkingWords = false
     @Published var pushing = false
     @Published var holdShortcutAvailable = false
     @Published var holdShortcut = HoldShortcut.saved()
@@ -210,6 +211,7 @@ final class Desk: ObservableObject {
 
     var label: String {
         if paused { return "Paused" }
+        if checkingWords { return "Checking words…" }
         if startingVoice { return "Starting microphone…" }
         if review != nil { return "Awaiting confirmation" }
         if listening && !working { return pushing ? "Push to talk" : "Listening" }
@@ -236,6 +238,7 @@ final class Desk: ObservableObject {
         if mayCollapse { return status }
         if !answer.isEmpty { return routeLabel }
         if !drive { return "Set up desktop control" }
+        if checkingWords { return "Checking words…" }
         if listening && !caption.isEmpty { return "Live transcript" }
         return label
     }
@@ -408,7 +411,8 @@ final class Desk: ObservableObject {
     }
 
     func finishHold() {
-        guard pushing else { return }
+        guard pushing, !checkingWords else { return }
+        checkingWords = true
         voiceTiming?.record(.release)
         keyboardHold = false
         voice.finish()
@@ -421,6 +425,7 @@ final class Desk: ObservableObject {
         keyboardHold = false
         listening = false
         startingVoice = false
+        checkingWords = false
         interrupting = false
         awareness.cancelPreview()
         origin = nil

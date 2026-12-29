@@ -31,16 +31,45 @@ struct SkyButton: ButtonStyle {
     }
 }
 
+/// Mark changed words on each side, keeping all spaces, punctuation and
+/// capitalization in the original string. The text sent to the editor is
+/// always the unmodified recognizer result.
+enum TranscriptDifference {
+    static func emphasis(in text: String, against other: String?) -> [Range<String.Index>] {
+        guard let other, !other.isEmpty, other != text,
+              text.utf8.count <= 1600, other.utf8.count <= 1600 else { return [] }
+        let words = text.split(whereSeparator: \.isWhitespace)
+        let baseline = other.split(whereSeparator: \.isWhitespace)
+        guard words.count <= 96, baseline.count <= 96 else { return [] }
+        return words.difference(from: baseline).compactMap { change in
+            if case let .insert(i, _, _) = change { return words[i].startIndex..<words[i].endIndex }
+            return nil
+        }
+    }
+}
+
 struct TranscriptRow: View {
     let engine: String
     let text: String?
     var selectable = false
+    var comparedTo: String?
+
+    private func highlighted(_ value: String) -> AttributedString {
+        var shown = AttributedString(value)
+        for part in TranscriptDifference.emphasis(in: value, against: comparedTo) {
+            if let range = Range(part, in: shown) {
+                shown[range].foregroundColor = SkyColor.blue
+                shown[range].inlinePresentationIntent = .stronglyEmphasized
+            }
+        }
+        return shown
+    }
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(engine).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                 .frame(width: 58, alignment: .leading)
             if let text, !text.isEmpty {
-                Text(verbatim: text).font(.system(size: 14, weight: .medium))
+                Text(highlighted(text)).font(.system(size: 14, weight: .medium))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 if selectable {

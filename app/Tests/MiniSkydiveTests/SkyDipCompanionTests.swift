@@ -6,6 +6,17 @@ import Testing
 
 @MainActor
 struct SkyDipCompanionTests {
+    @Test func disagreementHighlightsPreserveExactTypedContentsAndWordOrder() {
+        let source = "Switch to the next time."
+        let other = "Switch to the next tab."
+        let result = TranscriptDifference.emphasis(in: source, against: other)
+        #expect(result.map { String(source[$0]) } == ["time."])
+        let repeated = "Type  15 15 42!"
+        #expect(TranscriptDifference.emphasis(in: repeated, against: "Type 15 42!").count == 1)
+        #expect(TranscriptDifference.emphasis(in: source, against: source).isEmpty)
+        #expect(TranscriptDifference.emphasis(in: source, against: nil).isEmpty)
+        #expect(!TranscriptDifference.emphasis(in: "Open?", against: "Open").isEmpty)
+    }
     @Test func requestReceiptsNeverFinishTwiceOrReplayLateWork() async {
         let desk = Desk()
         var traces = [RequestTrace]()

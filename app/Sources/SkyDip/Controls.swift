@@ -11,6 +11,7 @@ struct CompanionPhase {
         if desk.paused { (label, color) = ("Paused", MSDesign.amber) }
         else if desk.review != nil { (label, color) = ("Review", MSDesign.amber) }
         else if desk.working { (label, color) = ("Working", MSDesign.indigoHi) }
+        else if desk.checkingWords { (label, color) = ("Checking words", MSDesign.indigoHi) }
         else if desk.startingVoice { (label, color) = ("Starting", MSDesign.amber) }
         else if desk.listening { (label, color) = ("Listening", MSDesign.emerald) }
         else { (label, color) = ("Voice off", .secondary) }
@@ -62,7 +63,8 @@ struct Companion: View {
             }
             bar
         }
-        .modifier(CompanionSurface(active: desk.listening, reviewing: desk.review != nil, focused: typing))
+        .modifier(CompanionSurface(active: desk.listening && !desk.startingVoice && !desk.checkingWords,
+                                   reviewing: desk.review != nil, focused: typing))
         .padding(12)
         .frame(width: Self.width).fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { proxy in
@@ -96,7 +98,9 @@ struct Companion: View {
     private var placeholder: String {
         if desk.review != nil { return "Waiting for you" }
         if desk.working { return "Correct or pause…" }
+        if desk.checkingWords { return "Checking words…" }
         if desk.startingVoice { return "Starting microphone…" }
+        if desk.pushing { return desk.compareVoice ? "Ready to whisper" : "Ready to talk" }
         if desk.listening { return "Listening…" }
         if desk.compareVoice { return "Ask SkyDip quietly" }
         return "Ask SkyDip"
@@ -133,7 +137,8 @@ struct Companion: View {
             else if desk.listening { desk.mute(); desk.status = Desk.welcome }
             else { typing = false; desk.listen() }
         } label: {
-            VoiceDisc(listening: desk.listening, starting: desk.startingVoice, paused: desk.paused, level: desk.level)
+            VoiceDisc(listening: desk.listening, starting: desk.startingVoice || desk.checkingWords,
+                      paused: desk.paused, level: desk.level)
         }.buttonStyle(.plain)
             .help(desk.paused ? "Resume SkyDip" : "Toggle continuous voice (⌃⌥⌘V)")
             .accessibilityLabel(desk.listening ? "Mute microphone" : (desk.paused ? "Resume" : "Start hands-free listening"))
@@ -162,6 +167,9 @@ struct Companion: View {
             }.buttonStyle(SkyButton(fill: Color(red: 0.78, green: 0.15, blue: 0.24))).help("Stop now (Esc)")
         } else if desk.review != nil {
             Image(systemName: "hand.raised").foregroundStyle(SkyColor.warning).accessibilityLabel("Review required")
+        } else if desk.checkingWords {
+            Button("Cancel") { desk.mute(); desk.status = Desk.welcome }.buttonStyle(SkyButton())
+                .help("Discard this recording (Esc)")
         } else if hasText {
             Button(action: submit) {
                 Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold))
@@ -250,13 +258,15 @@ struct Companion: View {
                         }
                     }
                     Button { desk.editTranscript(id: choice.id, secondary: false) } label: {
-                        TranscriptRow(engine: "Apple", text: choice.apple, selectable: true)
+                        TranscriptRow(engine: "Apple", text: choice.apple, selectable: true, comparedTo: choice.second)
                     }.buttonStyle(.plain).disabled(choice.apple.isEmpty || !desk.prompt.isEmpty)
+                        .keyboardShortcut("1", modifiers: .option).help("Edit the first version (⌥1)")
                     if let other = choice.second {
                         Divider()
                         Button { desk.editTranscript(id: choice.id, secondary: true) } label: {
-                            TranscriptRow(engine: choice.engine.rawValue, text: other, selectable: true)
+                            TranscriptRow(engine: choice.engine.rawValue, text: other, selectable: true, comparedTo: choice.apple)
                         }.buttonStyle(.plain).disabled(!desk.prompt.isEmpty)
+                            .keyboardShortcut("2", modifiers: .option).help("Edit the second version (⌥2)")
                     }
                     Text(desk.prompt.isEmpty ? desk.status : "Clear your draft to pick a transcript.")
                         .font(.callout).foregroundStyle(.secondary)
