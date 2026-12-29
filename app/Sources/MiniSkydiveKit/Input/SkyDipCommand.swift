@@ -6,6 +6,8 @@ import Foundation
 public enum SkyDipCommand: Equatable, Sendable {
     case stop, pause, clearMarks
     case nextTab, previousTab, newTab
+    case closeTab, closeWindow(String?), quitApp(String)
+    case selectProfile(SkyDipProfile, String)
     case find(String)
     case scroll(Int) // positive down, negative up
     case openApp(String) // allowlisted bundle identifier
@@ -73,7 +75,7 @@ public enum SkyDipCommand: Equatable, Sendable {
         }
         if question || raw.contains("\n") || raw.contains(";") ||
             raw.hasPrefix("\"") || raw.hasPrefix("“") || raw.hasPrefix("'") ||
-            words.contains(where: { ["never", "don't", "dont", "cannot", "can't", "won't"].contains($0) }) ||
+            words.contains(where: { ["never", "don't", "dont", "cannot", "can't", "won't", "not"].contains($0) }) ||
             lower.hasPrefix("do not ") || lower.hasPrefix("not ") || lower.hasPrefix("no ") {
             return .blocked("I won't act on a quotation, question or negated request.")
         }
@@ -89,6 +91,10 @@ public enum SkyDipCommand: Equatable, Sendable {
              "open a new browser tab", "open a new tab and focus search",
              "open a new browser tab and focus search": return .newTab
         case "find", "find on page", "find in page": return .find("")
+        case "close this window", "close the window", "close window", "close the current window",
+             "close this app", "close the current app": return .closeWindow(nil)
+        case "close this tab", "close the tab", "close tab", "close the current tab",
+             "close current tab", "close this browser tab": return .closeTab
         default: break
         }
         if lower.hasPrefix("find ") {
@@ -119,9 +125,19 @@ public enum SkyDipCommand: Equatable, Sendable {
                 return .calculate(a, b)
             }
         }
-        for prefix in ["open ", "launch ", "switch to "] where lower.hasPrefix(prefix) {
+        for prefix in ["close ", "quit ", "exit "] where lower.hasPrefix(prefix) {
+            var name = String(lower.dropFirst(prefix.count))
+            if prefix == "close ", name.hasSuffix(" window") {
+                name.removeLast(7)
+                if name.hasPrefix("the ") { name.removeFirst(4) }
+            }
+            if let id = SkyDipApplications.resolve(name) {
+                return prefix == "close " ? .closeWindow(id) : .quitApp(id)
+            }
+        }
+        for prefix in ["open ", "launch ", "switch to ", "start "] where lower.hasPrefix(prefix) {
             let name = String(lower.dropFirst(prefix.count))
-            if let bundle = apps[name] { return .openApp(bundle) }
+            if let bundle = SkyDipApplications.resolve(name) { return .openApp(bundle) }
             let correction = name.split(whereSeparator: { $0.isWhitespace || ",.…".contains($0) })
             if let pivot = correction.firstIndex(of: "actually") {
                 var replacement = correction.dropFirst(pivot + 1)

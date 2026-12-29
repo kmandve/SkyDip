@@ -27,6 +27,16 @@ public final class SkyDipSpeech {
     private static let longPause = 450 * 16
     private var endpoint = SkyDipSpeech.longPause
     private var locale = Locale(identifier: "en-US")
+    public var preferredName = ""
+
+    static func hints(name: String) -> [String] {
+        let owner = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var terms = ["Chrome", "Google Chrome", "Safari", "next tab", "previous tab",
+                     "switch to the next tab", "switch tabs", "new tab", "close tab",
+                     "open Chrome", "close Chrome", "profile", "SkyDip", "TextEdit", "Finder"]
+        if !owner.isEmpty, owner.count <= 80 { terms.insert(owner, at: 0) }
+        return terms
+    }
 
     private var capture: SkyDipMicrophone?
     private var inputTask: Task<Void, Never>?
@@ -95,6 +105,7 @@ public final class SkyDipSpeech {
     private func openMicrophone(afterRouteChange: Bool) {
         let token = generation
         let requested = locale
+        let owner = preferredName
         inputTask = Task { [weak self] in
             do {
                 if afterRouteChange { try await Task.sleep(for: .milliseconds(250)) }
@@ -102,11 +113,11 @@ public final class SkyDipSpeech {
                 try await Self.authorizeMicrophone()
                 try Task.checkCancellation()
                 let make: Factory
-                if let installed = await Self.installedAnalyzer(locale: requested) {
+                if let installed = await Self.installedAnalyzer(locale: requested, name: owner) {
                     make = installed
                 } else {
                     try Task.checkCancellation()
-                    make = try await Self.localFallback(locale: requested)
+                    make = try await Self.localFallback(locale: requested, name: owner)
                 }
                 guard self?.generation == token else { return }
                 let mic = try SkyDipMicrophone()
@@ -227,14 +238,15 @@ public final class SkyDipSpeech {
     private static func needsCheckpoint(_ text: String) -> Bool {
         let first = text.lowercased().split { !$0.isLetter }.first
         guard let first else { return true }
-        return ["next", "previous", "switch", "scroll", "stop", "cancel", "pause", "new"].contains(first)
+        return ["next", "previous", "switch", "scroll", "stop", "cancel", "pause", "new", "open", "close", "launch"].contains(first)
     }
 
     // Decide once per revised partial. Cut the tail on clearly punctuated
     // questions, leaving the correction window intact for open-ended actions.
     static func pauseFrames(for text: String) -> Int {
-        switch SkyDipCommand.parse(text) {
+        switch SkyDipCommand.parse(SkyDipIntent.canonical(text)) {
         case .nextTab, .previousTab, .newTab, .stop, .pause, .clearMarks: return shortPause
+        case .openApp, .closeWindow, .closeTab: return 340 * 16
         case .scroll(let count) where abs(count) > 1: return shortPause
         case nil where text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?"):
             let words = text.lowercased().split(whereSeparator: { !$0.isLetter })
@@ -310,21 +322,21 @@ public final class SkyDipSpeech {
         }
     }
 
-    static func installedAnalyzer(locale: Locale = Locale(identifier: "en-US")) async -> Factory? {
+    static func installedAnalyzer(locale: Locale = Locale(identifier: "en-US"), name: String = "") async -> Factory? {
         // FoundationModels serves only as a macOS 26 SDK availability check.
         #if compiler(>=6.2) && canImport(FoundationModels)
         if #available(macOS 26.0, *), SpeechTranscriber.isAvailable {
             let installed = await SpeechTranscriber.installedLocales
             if let tag = SkyDipLanguages.match(locale, among: installed.map(\.identifier).sorted()),
                let match = installed.first(where: { $0.identifier == tag }) {
-                return { AnalyzerRecognition(locale: match, report: $0) }
+                return { AnalyzerRecognition(locale: match, hints: hints(name: name), report: $0) }
             }
         }
         #endif
         return nil
     }
 
-    private static func localFallback(locale: Locale) async throws -> Factory {
+    private static func localFallback(locale: Locale, name: String) async throws -> Factory {
         let supported = SFSpeechRecognizer.supportedLocales().map(\.identifier).sorted()
         guard let tag = SkyDipLanguages.match(locale, among: supported),
               let recognizer = SFSpeechRecognizer(locale: Locale(identifier: tag)),
@@ -341,7 +353,7 @@ public final class SkyDipSpeech {
             throw SpeechFailure("Allow speech recognition in System Settings → Privacy & Security → Speech Recognition.")
         }
         guard recognizer.isAvailable else { throw SpeechFailure("On-device speech recognition is unavailable.") }
-        return { LegacyRecognition(recognizer: recognizer, report: $0) }
+        return { LegacyRecognition(recognizer: recognizer, hints: hints(name: name), report: $0) }
     }
 }
 
@@ -505,8 +517,9 @@ private final class LegacyRecognition: SkyDipRecognition {
     private let request = SFSpeechAudioBufferRecognitionRequest()
     private let task: SFSpeechRecognitionTask
 
-    init(recognizer: SFSpeechRecognizer, report: @escaping SkyDipSpeech.Report) {
+    init(recognizer: SFSpeechRecognizer, hints: [String], report: @escaping SkyDipSpeech.Report) {
         request.requiresOnDeviceRecognition = true
+        request.contextualStrings = hints
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
         task = recognizer.recognitionTask(with: request) { result, error in
@@ -582,13 +595,16 @@ private final class AnalyzerRecognition: SkyDipRecognition {
     private let report: SkyDipSpeech.Report
     private var frames: Int64 = 0
 
-    init(locale: Locale, report: @escaping SkyDipSpeech.Report) {
+    init(locale: Locale, hints: [String], report: @escaping SkyDipSpeech.Report) {
         self.report = report
         let module = SpeechTranscriber(locale: locale, preset: .timeIndexedProgressiveTranscription)
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .bufferingOldest(128))
         input = continuation
+        let context = AnalysisContext()
+        context.contextualStrings[.general] = hints
         analyzer = SpeechAnalyzer(inputSequence: stream, modules: [module],
-                                  options: .init(priority: .userInitiated, modelRetention: .lingering))
+                                  options: .init(priority: .userInitiated, modelRetention: .lingering),
+                                  analysisContext: context)
         results = Task {
             do {
                 var transcript = SkyDipSpeechTranscript()

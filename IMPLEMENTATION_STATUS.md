@@ -1,5 +1,15 @@
 # SkyDip development record
 
+## Companion rebuild in progress
+
+Work continues on `skydip/rebuild`. The last installed release is 0.5.1. Use synthetic voices and disposable test windows. Never commit credentials, raw screen captures, contact names or speech recordings.
+
+- Baseline on Apple M5, 16 GiB, macOS 27.3.1. The [voice matrix](app/Tests/MiniSkydiveTests/SkyDipVoiceMatrix.swift) at 2a89c33 returned 40/40 single finals, 31/40 exact normalized transcripts. End of speech to final was 516.5 ms median and 537 ms p95. These are transcription measurements. Every voice transcribed “Close Chrome” correctly while the app lacked an action for it.
+- ccc56e1 accepts a verified Sail promotional balance including starter bonuses. A single key replaces the manual account, price and date form. Release Swift tests passed 113 enabled and 11 skipped. The 125 targeted Python tests passed. Three live [synthetic checks](scripts/skydip_sail_smoke.py) from Linux answered text, identified an item from one frame and located it after a swap in a second frame. The estimated total cost was $0.00015147 in promotional credit.
+- Next verification covers committed voice through the desktop controller and the two-profile Chrome fixture. Then exercise general tasks, the shared companion, packaging and rollback before promoting to main.
+
+## Historical 0.5.x notes
+
 **SkyDip 0.5.1 for Apple silicon · 2026-12-29.** The app is installable from source. Default interaction is local. Keep experimental cloud profiles disabled for ordinary regression tests. See [first run](README.md#your-first-minute) and [recovery](docs/SkyDip-build.md#restore-or-remove). Check the [desktop exercise](examples/skydip/controls.html) and [workbook example](docs/SkyDip-sheets.md) when resuming work.
 
 ## What ships

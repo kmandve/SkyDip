@@ -132,6 +132,10 @@ enum SkyDipDesktop {
         switch command {
         case .nextTab, .previousTab, .newTab:
             return tab(command, expected, window, permit)
+        case .closeWindow, .closeTab, .quitApp:
+            return close(command, expected, window, permit)
+        case .selectProfile(let profile, let owner):
+            return ChromePicker.select(profile, owner: owner, expected: expected, window: window, permit: permit)
         case .find(let query): return find(query, expected, permit)
         case .scroll(let count): return scroll(count, expected, permit)
         case .click(let point, let label): return click(point, label, expected, permit)
@@ -187,20 +191,70 @@ enum SkyDipDesktop {
     }
 
     private static func activate(_ bundle: String, _ permit: SkyDipPermit) -> SkyDipResult {
-        guard SkyDipCommand.apps.values.contains(bundle),
+        guard SkyDipApplications.allowed(bundle),
               let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle),
               Bundle(url: url)?.bundleIdentifier == bundle else {
             return SkyDipResult(.denied, "That app isn't installed.")
         }
-        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundle {
+        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundle ||
+            (AXIsProcessTrusted() && target() == nil) {
             let options = NSWorkspace.OpenConfiguration()
             options.activates = true
             guard permit.issue({
                 NSWorkspace.shared.openApplication(at: url, configuration: options) { _, _ in }
             }) else { return .stopped }
         }
-        return verify(permit, seconds: 2, message: "App in front.") {
-            NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle
+        let name = url.deletingPathExtension().lastPathComponent
+        return verify(permit, seconds: 4, message: "\(name) is in front.") {
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                  app.bundleIdentifier == bundle, !app.isHidden, app.isFinishedLaunching else { return false }
+            guard AXIsProcessTrusted() else { return true }
+            let application = AXUIElementCreateApplication(app.processIdentifier)
+            return AX.element(AX.value(application, "AXFocusedWindow")) != nil
+        }
+    }
+
+    /// Verify disappearance of the specific window or tab that received the action.
+    private static func close(_ command: SkyDipCommand, _ expected: SkyDipTarget,
+                              _ window: AXUIElement, _ permit: SkyDipPermit) -> SkyDipResult {
+        guard let app = NSRunningApplication(processIdentifier: expected.pid),
+              app.bundleIdentifier == expected.bundleID, app.activationPolicy == .regular,
+              stillFocused(expected) else { return .stale }
+        let application = AXUIElementCreateApplication(expected.pid)
+        func vanished() -> Bool {
+            if app.isTerminated { return true }
+            guard let raw = AX.value(application, "AXWindows") as? [AnyObject],
+                  raw.allSatisfy({ AX.element($0) != nil }) else { return false }
+            return !raw.contains(where: { CFEqual($0, window) })
+        }
+        switch command {
+        case .quitApp(let bundle):
+            guard bundle == expected.bundleID, target(matching: expected.pid) == expected else { return .stale }
+            var requested = false
+            guard permit.issue({ requested = app.terminate() }) else { return .stopped }
+            guard requested else { return .init(.denied, "The app declined to quit.") }
+            return verify(permit, seconds: 3, message: "Quit \(app.localizedName ?? "the app").") { app.isTerminated }
+        case .closeWindow(let bundle):
+            guard bundle == nil || bundle == expected.bundleID,
+                  let button = AX.element(AX.value(window, "AXCloseButton")),
+                  AX.inWindow(button, expected), AX.value(button, "AXEnabled") as? Bool == true,
+                  target(matching: expected.pid) == expected else { return .unavailable }
+            var status: AXError = .failure
+            guard permit.issue({ status = AXUIElementPerformAction(button, kAXPressAction as CFString) }) else { return .stopped }
+            guard status == .success || status == .cannotComplete else { return .unconfirmed }
+            return verify(permit, seconds: 1.6, message: "Closed the window.", matches: vanished)
+        case .closeTab:
+            guard let before = tabStrip(window), target(matching: expected.pid) == expected else {
+                return .init(.denied, "I can’t identify the active tab in this window.")
+            }
+            let selected = before.tabs[before.selected]
+            guard key(kVK_ANSI_W, .maskCommand, expected, permit) else { return .stale }
+            return verify(permit, seconds: 1.4, message: "Closed the tab.") {
+                if before.tabs.count == 1 { return vanished() }
+                guard let after = tabs(before.group), after.tabs.count == before.tabs.count - 1 else { return false }
+                return !after.tabs.contains(where: { CFEqual($0, selected) })
+            }
+        default: return .unavailable
         }
     }
 
@@ -266,13 +320,18 @@ enum SkyDipDesktop {
         return nil
     }
 
-    private static func tab(_ command: SkyDipCommand, _ expected: SkyDipTarget,
-                            _ window: AXUIElement, _ permit: SkyDipPermit) -> SkyDipResult {
+    private static func tabStrip(_ window: AXUIElement) -> Tabs? {
         var before: Tabs?
-        AX.search(window, limit: 20, seconds: 0.022) { node, role in
+        AX.search(window, limit: 60, seconds: 0.05) { node, role in
             if role == "AXTabGroup" { before = tabs(node) }
             return before != nil
         }
+        return before
+    }
+
+    private static func tab(_ command: SkyDipCommand, _ expected: SkyDipTarget,
+                            _ window: AXUIElement, _ permit: SkyDipPermit) -> SkyDipResult {
+        let before = tabStrip(window)
         let oldDocument = AX.value(window, "AXDocument") as? String
         let isNew = command == .newTab
         let backwards = command == .previousTab

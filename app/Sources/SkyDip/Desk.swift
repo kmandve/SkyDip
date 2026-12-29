@@ -18,7 +18,13 @@ struct Review: Identifiable {
 @MainActor
 final class Desk: ObservableObject {
     let input: SkyDipInput
-    init(input: SkyDipInput = SkyDipInput()) { self.input = input }
+    init(input: SkyDipInput = SkyDipInput()) {
+        self.input = input
+        Task.detached(priority: .utility) { SkyDipApplications.warm() }
+    }
+    @Published var displayName = UserDefaults.standard.string(forKey: "DisplayName") ?? NSFullUserName() {
+        didSet { UserDefaults.standard.set(displayName, forKey: "DisplayName") }
+    }
     let awareness = SkyAwareness()
     @Published var direct = false
     @Published var workbook = WorkbookState()
@@ -209,6 +215,7 @@ final class Desk: ObservableObject {
         listening = true
         pushing = hold
         status = hold ? "Release to finish." : "Speak a command. Esc stops input."
+        voice.preferredName = displayName
         voice.start(pushToTalk: hold, locale: useSystemDictation ? .current : Locale(identifier: "en-US"))
     }
 
@@ -346,7 +353,7 @@ final class Desk: ObservableObject {
     }
 
     func run(_ raw: String, spoken: Bool = false) {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = SkyDipIntent.canonical(raw)
         guard !text.isEmpty, !paused else { return }
         if text.utf8.count > 4096 { status = "Shorten the request."; return }
         if !spoken && origin != nil { mute() }
@@ -386,7 +393,7 @@ final class Desk: ObservableObject {
         reference = nil
         prompt = ""
         answer = ""
-        caption = text
+        caption = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         previous = nil
         clearProgress()
         let simple = SkyDipCommand.parse(text)
@@ -400,14 +407,6 @@ final class Desk: ObservableObject {
             mailbox = MailWorkspace()
             mailbox.query = filter
             showMail()
-            return
-        }
-        if ["edit workbook", "edit spreadsheet", "open workbook", "edit excel"].contains(lower) {
-            showWorkbook()
-            return
-        }
-        if ["reconcile invoices", "compare invoices", "compare these sheets", "reconcile payments"].contains(text.lowercased().trimmingCharacters(in: .punctuationCharacters)) {
-            showFiles()
             return
         }
         let id = UUID()
@@ -447,12 +446,7 @@ final class Desk: ObservableObject {
                 } else if let command = simple, old == nil, !lower.contains(" then ") {
                     msg = try await self.perform(command, expected: nil, scope: id, generation: generation, pid: pid)
                 } else if let steps = try SkyDipStep.steps(text), old == nil {
-                    guard drive, requireAccess(), let start = await input.target(), start.pid == pid,
-                          !SkyVision.isExcluded(start.bundleID, exclusions: exclusions) else {
-                        throw SkyError("Enable control and focus a supported window.")
-                    }
-                    msg = try await runSteps(SkyDipProgress(start: start, steps: steps),
-                                             scope: id, generation: generation, pid: pid)
+                    msg = try await startSteps(steps, scope: id, generation: generation, pid: pid)
                 } else if let command = simple, old == nil {
                     msg = try await self.perform(command, expected: nil, scope: id, generation: generation, pid: pid)
                 } else if let workflow = SkyDipWorkflow.parse(text), old == nil {

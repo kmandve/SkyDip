@@ -11,6 +11,7 @@ public enum SkyDipStep: Equatable, Sendable {
     case replace(String, String)
     case copyField(source: String, destination: String, app: String?)
     case switchTo(String)
+    case profile(SkyDipProfile)
     case see(String)
     case waitUntil(String, seconds: Int)
 
@@ -42,7 +43,8 @@ public enum SkyDipStep: Equatable, Sendable {
             // The Task button must not turn a shortcut into an inference.
             if let command = SkyDipCommand.parse(goal) {
                 switch command {
-                case .nextTab, .previousTab, .newTab, .scroll: return [.key(command)]
+                case .nextTab, .previousTab, .newTab, .closeTab, .closeWindow, .quitApp, .scroll: return [.key(command)]
+                case .openApp(let bundle): return [.switchTo(bundle)]
                 case .blocked: throw SkyDipBlock.unauthorized
                 default: break
                 }
@@ -61,7 +63,7 @@ public enum SkyDipStep: Equatable, Sendable {
         // gestures and mail commands never grant a model these privileges.
         func extended(_ part: String) -> Bool {
             let phrase = part.lowercased()
-            return isMailOrLink(part) || ["copy field ", "replace ", "hover ", "drag ", "double click ",
+            return isMailOrLink(part) || SkyDipProfile.parse(part) != nil || ["copy field ", "replace ", "hover ", "drag ", "double click ",
                 "right click ", "double-click ", "right-click ", "shortcut ", "press command ", "press cmd+",
                 "switch to ", "wait up to "].contains(where: phrase.hasPrefix)
         }
@@ -84,8 +86,12 @@ public enum SkyDipStep: Equatable, Sendable {
             if case .blocked = SkyDipCommand.parse(part) { throw SkyDipBlock.unauthorized }
             if isMailOrLink(part) {
                 result.append(try mailOrLink(part))
-            } else if phrase.hasPrefix("switch to "), case .openApp(let app) = SkyDipCommand.parse(part) {
+            } else if let profile = SkyDipProfile.parse(part) {
+                result.append(.profile(profile))
+            } else if case .openApp(let app) = SkyDipCommand.parse(part) {
                 result.append(.switchTo(app))
+            } else if phrase == "close it", case .switchTo(let bundle) = result.last {
+                result.append(.key(.closeWindow(bundle)))
             } else if phrase.hasPrefix("task "), i == pieces.count - 1, i > 0 {
                 let goal = String(part.dropFirst(5))
                 guard !goal.isEmpty else { throw SkyDipBlock.invalid }
@@ -98,7 +104,7 @@ public enum SkyDipStep: Equatable, Sendable {
                 var app: String?
                 if let suffix = to.range(of: " in ", options: [.caseInsensitive, .backwards]) {
                     let name = String(to[suffix.upperBound...]).lowercased()
-                    guard let bundle = SkyDipCommand.apps[name] else { throw SkyDipBlock.unauthorized }
+                    guard let bundle = SkyDipApplications.resolve(name) else { throw SkyDipBlock.unauthorized }
                     app = bundle
                     to = String(to[..<suffix.lowerBound])
                 }
@@ -147,7 +153,8 @@ public enum SkyDipStep: Equatable, Sendable {
                 result.append(.consult(part))
             } else if let cmd = SkyDipCommand.parse(part) {
                 switch cmd {
-                case .nextTab, .previousTab, .newTab, .scroll, .find: result.append(.key(cmd))
+                case .nextTab, .previousTab, .newTab, .scroll, .find, .closeTab, .closeWindow, .quitApp:
+                    result.append(.key(cmd))
                 default: throw SkyDipBlock.unauthorized
                 }
             } else { throw SkyDipBlock.invalid }
@@ -330,6 +337,7 @@ public struct SkyDipProgress: Sendable {
         guard target.pid > 0, target.bundleID == bundle, uncertain else { throw SkyDipBlock.changed }
         switch current {
         case .switchTo(let requested) where requested == bundle: break
+        case .profile where bundle == "com.google.Chrome" && start.pid == target.pid && bundle == start.bundleID: break
         case .copyField(_, _, let requested) where requested == bundle: break
         default: throw SkyDipBlock.unauthorized
         }

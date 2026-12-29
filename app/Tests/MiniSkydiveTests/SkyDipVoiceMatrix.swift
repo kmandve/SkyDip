@@ -13,7 +13,7 @@ struct SkyDipVoiceMatrix {
 
     @Test(.enabled(if: enabled))
     func phrases() async throws {
-        let factory = try #require(await SkyDipSpeech.installedAnalyzer())
+        let factory = try #require(await SkyDipSpeech.installedAnalyzer(name: "Keiran Bell"))
         let cases = ["Open Chrome", "Close Chrome", "Click on the profile with my name on it",
                      "Click the profile for Keiran Bell", "Switch to the next tab", "Don't open Chrome",
                      "Can you open Google Chrome please", "Open Chrome then close Chrome"]
@@ -23,11 +23,19 @@ struct SkyDipVoiceMatrix {
                 let replay = try await Self.recognize(voice: voice, phrase: phrase, factory: factory)
                 let text = replay.transcripts.joined(separator: " / ")
                 let exact = Self.normalize(text) == Self.normalize(phrase)
-                let parsed = SkyDipCommand.parse(text)
+                let canonical = SkyDipIntent.canonical(text)
+                let parsed = SkyDipCommand.parse(canonical)
+                let steps = try? SkyDipStep.steps(canonical)
                 let actionable: Bool
                 switch (index, parsed) {
                 case (0, .openApp("com.google.Chrome")), (6, .openApp("com.google.Chrome")),
-                     (4, .nextTab), (5, .blocked): actionable = true
+                     (1, .closeWindow("com.google.Chrome")), (4, .nextTab), (5, .blocked): actionable = true
+                case (2, _): actionable = steps == [.profile(.owner)]
+                case (3, _):
+                    if case .profile(let name) = steps?.first {
+                        actionable = try SkyDipIdentity(name: "Keiran Bell").index(for: name, among: ["Alex Parker", "Keiran Bell"]) == 1
+                    } else { actionable = false }
+                case (7, _): actionable = steps == [.switchTo("com.google.Chrome"), .key(.closeWindow("com.google.Chrome"))]
                 default: actionable = false
                 }
                 print("VOICE \(voice) \(index) exact=\(exact) local=\(actionable) ms=\(replay.ms) segments=\(replay.transcripts.count) transcript=\(text)")
@@ -42,7 +50,8 @@ struct SkyDipVoiceMatrix {
     }
 
     static func recognize(voice: String, phrase: String, factory: @escaping SkyDipSpeech.Factory,
-                          hold: Bool = false, rate: Int = 184) async throws -> (transcripts: [String], ms: Int) {
+                          hold: Bool = false, rate: Int = 184,
+                          desk: Desk? = nil) async throws -> (transcripts: [String], ms: Int) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aiff")
         defer { try? FileManager.default.removeItem(at: url) }
         let say = Process()
@@ -61,7 +70,7 @@ struct SkyDipVoiceMatrix {
         let block = try #require(AVAudioPCMBuffer(pcmFormat: pcm.format, frameCapacity: AVAudioFrameCount(step)))
         block.frameLength = block.frameCapacity
         let dst = try #require(block.floatChannelData?[0])
-        let speech = SkyDipSpeech()
+        let speech = desk?.voice ?? SkyDipSpeech()
         let converter = SkyDipSpeechConverter()
         var finals = [String](), errors = [String]()
         var ms = -1
@@ -69,8 +78,15 @@ struct SkyDipVoiceMatrix {
         defer { speech.stop() }
         let start = ContinuousClock.now
         let lastSample = start.advanced(by: .seconds(0.28 + Double(end+1) / hz))
+        if let desk {
+            desk.listening = true
+            desk.pushing = hold
+            desk.connect()
+        }
+        let applicationHandler = speech.onText
         speech.onError = { errors.append($0) }
         speech.onText = { text, final in
+            applicationHandler?(text, final)
             if final {
                 finals.append(text)
                 let d = lastSample.duration(to: .now).components

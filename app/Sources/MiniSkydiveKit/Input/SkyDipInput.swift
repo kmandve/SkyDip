@@ -81,6 +81,20 @@ public final class SkyDipInput: @unchecked Sendable {
         self.perform = SkyDipDesktop.perform
     }
 
+    /// Native test runs may affect only the disposable instance, even if a
+    /// second copy of the same app is running under the same bundle ID.
+    init(scopedPID: pid_t) {
+        fixtureApps = []
+        observe = { _ in SkyDipDesktop.target(matching: scopedPID) }
+        perform = { command, target, permit in
+            guard let target, target.pid == scopedPID else { return .stale }
+            switch command {
+            case .openApp, .calculate, .quitApp: return .unavailable
+            default: return SkyDipDesktop.perform(command, target, permit)
+            }
+        }
+    }
+
     /// Isolated fixture path. A supplied observer and executor replace both native hooks.
     public init(fixtureApps: Set<String> = [], observe: @escaping () -> SkyDipTarget?,
                 perform: @escaping (SkyDipCommand, SkyDipTarget?, @escaping () -> Bool) -> SkyDipResult) {
@@ -162,7 +176,21 @@ public final class SkyDipInput: @unchecked Sendable {
         case .stop, .pause, .clearMarks: return .unavailable // handled in the app
         case .blocked(let reason): return SkyDipResult(.denied, reason)
         case .openApp(let bundle):
-            guard SkyDipCommand.apps.values.contains(bundle) || fixtureApps.contains(bundle) else { return .unavailable }
+            guard fixtureApps.contains(bundle) || SkyDipApplications.allowed(bundle) else { return .unavailable }
+        case .closeWindow(let bundle):
+            guard let target, bundle == nil || target.bundleID == bundle else {
+                return .init(.denied, "Bring the window you want to close to the front.")
+            }
+        case .selectProfile(let profile, let owner):
+            guard target?.bundleID == "com.google.Chrome" else { return .unavailable }
+            switch profile {
+            case .owner: guard Self.safeLabel(owner) else { return .init(.denied, "Add your profile name in Settings.") }
+            case .named(let name): guard Self.safeLabel(name) else { return .unavailable }
+            }
+        case .quitApp(let bundle):
+            guard target?.bundleID == bundle, SkyDipApplications.allowed(bundle) else {
+                return .init(.denied, "Bring the app you want to quit to the front.")
+            }
         case .calculate(let a, let b):
             guard SkyDipCommand.validProduct(a, b) else { return .unavailable }
         case .draft(let text):
@@ -186,7 +214,7 @@ public final class SkyDipInput: @unchecked Sendable {
             else { return .unavailable }
         case .scroll(let count):
             guard count != 0, (-5...5).contains(count) else { return .unavailable }
-        case .nextTab, .previousTab, .newTab: break
+        case .nextTab, .previousTab, .newTab, .closeTab: break
         }
         let action: SkyDipCommand
         let repeats: Int
@@ -221,7 +249,10 @@ public final class SkyDipInput: @unchecked Sendable {
         let browser = SkyDipCommand.browsers.contains(bundle)
         switch action {
         case .openApp, .calculate: return true
-        case .newTab, .find: return browser
+        case .newTab, .find, .closeTab: return browser
+        case .selectProfile: return bundle == "com.google.Chrome"
+        case .closeWindow(let id): return (id == nil || id == bundle) && SkyDipControls.allows(bundle)
+        case .quitApp(let id): return id == bundle && bundle != "com.apple.finder" && SkyDipControls.allows(bundle)
         case .nextTab, .previousTab: return browser || bundle == "com.apple.finder"
         case .press, .fill, .replace, .tap, .gesture: return SkyDipControls.allows(bundle)
         case .draft:
@@ -229,7 +260,7 @@ public final class SkyDipInput: @unchecked Sendable {
             // editable browser controls can include URL bars or JS consoles.
             return ["com.apple.TextEdit", "com.apple.Notes", "com.apple.mail"].contains(bundle)
         case .click, .scroll:
-            return browser || SkyDipCommand.apps.values.contains(bundle)
+            return browser || SkyDipControls.allows(bundle)
         default: return false
         }
     }

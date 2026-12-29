@@ -65,6 +65,18 @@ extension Desk {
         let detail: String
         var alwaysReview = false
         switch command {
+        case .quitApp:
+            alwaysReview = true
+            detail = "Quit the whole app, including any other windows. You’ll handle any save prompts."
+        case .closeWindow:
+            detail = "Close this window, including its tabs."
+        case .closeTab:
+            detail = "Close the current tab."
+        case .selectProfile(let profile, let owner):
+            switch profile {
+            case .owner: detail = "Open the Chrome profile for \(owner)."
+            case .named(let name): detail = "Open the Chrome profile for \(name)."
+            }
         case .gesture(let gesture):
             alwaysReview = true
             detail = gesture.detail
@@ -331,6 +343,31 @@ extension Desk {
                        advance: !job.pendingModel, control: job.pendingControl)
     }
 
+    func startSteps(_ steps: [SkyDipStep], scope: UUID, generation: UInt64, pid: pid_t?) async throws -> String {
+        guard drive, requireAccess() else { throw SkyError("Enable control in SkyDip settings.") }
+        try guardCurrent(scope)
+        // An explicit launch can start on an empty desktop or in an excluded app.
+        // Only read the requested application's window.
+        if case .switchTo(let bundle) = steps.first {
+            let message = try await perform(.openApp(bundle), expected: nil, scope: scope,
+                                            generation: generation, pid: pid)
+            guard steps.count > 1 else { return message }
+            guard let target = await input.target(), target.bundleID == bundle else { throw SkyDipBlock.changed }
+            try guardCurrent(scope)
+            var progress = SkyDipProgress(start: target, steps: steps)
+            try progress.begin("open " + bundle)
+            try progress.arrived(target, bundle: bundle)
+            try progress.verify(.init(.verified, message))
+            return try await runSteps(progress, scope: scope, generation: generation, pid: target.pid)
+        }
+        guard let start = await input.target(), start.pid == pid,
+              !SkyVision.isExcluded(start.bundleID, exclusions: exclusions) else {
+            throw SkyError("Focus the window you want me to use.")
+        }
+        return try await runSteps(SkyDipProgress(start: start, steps: steps),
+                                  scope: scope, generation: generation, pid: pid)
+    }
+
     func runSteps(_ initial: SkyDipProgress, scope: UUID, generation: UInt64, pid: pid_t?) async throws -> String {
         var job = initial
         defer { if interaction == scope { activeProgress = nil } }
@@ -361,6 +398,20 @@ extension Desk {
                 var summary = ""
                 let expected = job.steps.dropFirst(job.index + 1).first?.expectation?.text
                 switch step {
+                case .profile(let profile):
+                    page = try await snapshot(job, scope: scope, pixels: false, targetOnly: job.start.bundleID == "com.google.Chrome")
+                    if job.start.bundleID == "com.google.Chrome" {
+                        next = .selectProfile(profile, displayName)
+                    } else {
+                        let identity = SkyDipIdentity(name: displayName)
+                        let candidates = page.view.candidates.filter { ["AXButton", "AXRadioButton"].contains($0.role) }
+                        guard page.view.complete,
+                              let index = try identity.index(for: profile, among: candidates.map(\.label)) else {
+                            throw SkyError("I can’t identify that profile. Check your name in Settings or say the visible label.")
+                        }
+                        next = try control(candidates[index])
+                        summary = "Selected \(candidates[index].label)"
+                    }
                 case .switchTo(let bundle):
                     try job.begin("switch " + bundle)
                     activeProgress = job
@@ -612,6 +663,10 @@ extension Desk {
                 let result = await input.execute(next, target: target, generation: generation)
                 try guardCurrent(scope)
                 if result.verified {
+                    if case .selectProfile = next, let arrived = await input.target() {
+                        try guardCurrent(scope)
+                        try job.arrived(arrived, bundle: target.bundleID)
+                    }
                     try job.verify(SkyDipResult(.verified, summary.isEmpty ? result.message : summary),
                                    advance: !model, control: selected)
                 } else if result.status == .unknown, job.pendingProof != nil {
@@ -625,7 +680,7 @@ extension Desk {
                 stepsDone = job.history
                 refreshes = 0
             }
-            return "\(job.history.count) steps verified."
+            return job.history.count == 1 ? job.history[0] : "\(job.history.count) steps verified."
         } catch {
             try guardCurrent(scope)
             if job.resumable { suspend(job) }
