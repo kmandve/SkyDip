@@ -16,6 +16,43 @@ def message(raw):
     return struct.pack("<I", len(raw)) + raw
 
 
+def test_offline_voice_install_requires_complete_cache_and_no_index(tmp_path):
+    archive = tmp_path / (voice.MODEL + ".tar.bz2")
+    with pytest.raises(ValueError, match="archive"):
+        voice.install_source(tmp_path, None)
+    archive.write_bytes(b"placeholder")
+    selected, flags = voice.install_source(tmp_path, None)
+    assert selected == archive
+    assert flags == ["--no-index", "--no-cache-dir", "--find-links", str(tmp_path)]
+    assert voice.install_source(None, archive) == (archive, [])
+    assert voice.install_source(None, None) == (None, [])
+    with pytest.raises(ValueError, match="wheelhouse"):
+        voice.install_source(archive, archive)
+    # A broken archive is rejected before extracting a single file.
+    with pytest.raises(ValueError, match="integrity"):
+        voice.unpack(archive, tmp_path / "weights")
+    assert not (tmp_path / "weights").exists()
+
+
+def test_downloaded_voice_archive_is_only_published_after_validation(tmp_path, monkeypatch):
+    import hashlib
+    import subprocess
+    archive = tmp_path / (voice.MODEL + ".tar.bz2")
+    def fake_download(command, **kwargs):
+        Path(command[command.index("-o") + 1]).write_bytes(b"truncated")
+    monkeypatch.setattr(subprocess, "run", fake_download)
+    with pytest.raises(ValueError, match="integrity"):
+        voice.cache_archive(tmp_path)
+    assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(voice, "ARCHIVE_HASH", hashlib.sha256(b"truncated").hexdigest())
+    assert voice.cache_archive(tmp_path) == archive
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("unexpected network"))
+    assert voice.cache_archive(tmp_path) == archive
+    archive.write_bytes(b"manual replacement")
+    with pytest.raises(ValueError, match="integrity"):
+        voice.cache_archive(tmp_path)
+
+
 def test_isolated_decoder_only_writes_framed_utf8():
     samples = struct.pack("<hhhh", 0, 32767, -32768, 42)
     received = []

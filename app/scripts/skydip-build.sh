@@ -19,6 +19,9 @@ esac
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || fail "Use a native arm64 macOS shell."
 [[ "$HOME" == /* && "$HOME" != / && $EUID != 0 ]] || fail "Run as the signed-in user."
 support="$HOME/Library/Application Support/SkyDip"
+if [[ -n "${SKYDIP_WHEELHOUSE:-}" && "$SKYDIP_WHEELHOUSE" != /* ]]; then
+    SKYDIP_WHEELHOUSE="$PWD/$SKYDIP_WHEELHOUSE"
+fi
 runtime="$support/Runtime"
 target="$out/SkyDip.app"
 prior="$out/.SkyDip.previous"
@@ -54,11 +57,12 @@ prepare_runtime() {
         creating=1
         "$python" -I -m venv "$runtime"
         local -a install
-        install=(-I -m pip --isolated --disable-pip-version-check --no-input install --only-binary=:all:)
+        install=(-I -m pip --isolated --disable-pip-version-check --no-input install --only-binary=:all: --require-hashes)
         if [[ -n "${SKYDIP_WHEELHOUSE:-}" ]]; then
-            install+=(--no-index --find-links "$SKYDIP_WHEELHOUSE")
+            [[ -d "$SKYDIP_WHEELHOUSE" && ! -L "$SKYDIP_WHEELHOUSE" ]] || fail "Choose a local wheelhouse directory."
+            install+=(--no-index --no-cache-dir --find-links "$SKYDIP_WHEELHOUSE")
         fi
-        "$runtime/bin/python" "${install[@]}" 'httpx[http2]>=0.27,<1' 'websockets>=14,<18'
+        "$runtime/bin/python" "${install[@]}" -r "$root/app/scripts/skydip-runtime.txt"
         printf '%s\n' "$identifier" > "$runtime/.skydip-local"
     fi
     [[ -O "$runtime" && -x "$runtime/bin/python" && -f "$runtime/.skydip-local" &&

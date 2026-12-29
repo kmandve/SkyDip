@@ -109,6 +109,37 @@ def unpack(archive: Path, directory: Path) -> None:
     verify(directory)
 
 
+def install_source(wheelhouse: Path | None, archive: Path | None) -> tuple[Path | None, list[str]]:
+    """A requested local install must never fall through to a network download."""
+    if wheelhouse is None:
+        return archive, []
+    if not wheelhouse.is_dir() or wheelhouse.is_symlink():
+        raise ValueError("Choose a local wheelhouse directory.")
+    archive = archive or wheelhouse / (MODEL + ".tar.bz2")
+    if not archive.is_file() or archive.is_symlink():
+        raise ValueError("Missing voice archive. Pass --archive or prepare the voice cache.")
+    return archive, ["--no-index", "--no-cache-dir", "--find-links", str(wheelhouse.absolute())]
+
+
+def cache_archive(folder: Path) -> Path:
+    import subprocess
+    import tempfile
+
+    target = folder / (MODEL + ".tar.bz2")
+    if target.exists() or target.is_symlink():
+        check_file(target, ARCHIVE_HASH)
+        return target
+    print("Downloading NVIDIA Parakeet TDT 0.6B v2 (482 MB, CC BY 4.0)…", flush=True)
+    url = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{MODEL}.tar.bz2"
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        archive = Path(tmp) / "partial"
+        subprocess.run(["/usr/bin/curl", "-q", "-fL", "--proto", "=https", "--retry", "2",
+                        "--connect-timeout", "20", "--max-time", "1200", "-o", archive, url], check=True)
+        check_file(archive, ARCHIVE_HASH)
+        os.link(archive, target)
+    return target
+
+
 def install() -> None:
     import argparse
     import platform
@@ -118,7 +149,11 @@ def install() -> None:
     import venv
 
     parser = argparse.ArgumentParser(description="Install verified Parakeet voice files for SkyDip.")
-    parser.add_argument("--install", action="store_true", required=True)
+    command = parser.add_mutually_exclusive_group(required=True)
+    command.add_argument("--install", action="store_true")
+    command.add_argument("--cache", type=Path, help="Download verified voice wheels and archive for later use")
+    parser.add_argument("--wheelhouse", type=Path, default=os.environ.get("SKYDIP_WHEELHOUSE") or None,
+                        help="Install offline using this directory, or SKYDIP_WHEELHOUSE")
     parser.add_argument("--archive", type=Path, help="Use a cached .tar.bz2 instead of downloading")
     parser.add_argument("--destination", type=Path,
                         default=Path.home() / "Library/Application Support/SkyDip/Voice")
@@ -127,6 +162,20 @@ def install() -> None:
             platform.machine() != "arm64" or os.getuid() == 0):
         parser.error("Run as your Mac user with arm64 Python 3.11 or newer.")
     os.umask(0o077)
+    if args.cache:
+        folder = args.cache.absolute()
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if folder.is_symlink() or folder.stat().st_uid != os.getuid():
+            parser.error("Choose a local cache directory you own.")
+        with tempfile.TemporaryDirectory(dir=folder) as stage:
+            requirements = Path(stage) / "voice.txt"
+            requirements.write_text(WHEELS)
+            subprocess.run([sys.executable, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
+                            "--no-input", "download", "--only-binary=:all:", "--require-hashes",
+                            "--dest", folder, "-r", requirements], check=True)
+        cache_archive(folder)
+        print("Voice cache ready.")
+        return
     root = args.destination.absolute()
     weights = root / "parakeet-v2"
     python = root / "venv/bin/python"
@@ -140,23 +189,22 @@ def install() -> None:
         subprocess.run([python, "-I", "-B", __file__, "--check", weights], check=True)
         print("Verified existing English voice pack.")
         return
+    try:
+        archive, flags = install_source(args.wheelhouse, args.archive)
+    except ValueError as error:
+        parser.error(str(error))
     root.mkdir(parents=True, mode=0o700)
     try:
         with tempfile.TemporaryDirectory(dir=root) as stage:
-            archive = args.archive
             if archive is None:
-                archive = Path(stage) / "pack.tar.bz2"
-                print("Downloading NVIDIA Parakeet TDT 0.6B v2 (482 MB, CC BY 4.0)…", flush=True)
-                url = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{MODEL}.tar.bz2"
-                subprocess.run(["/usr/bin/curl", "-q", "-fL", "--proto", "=https", "--retry", "2",
-                                "--connect-timeout", "20", "--max-time", "1200", "-o", archive, url], check=True)
+                archive = cache_archive(Path(stage))
             unpack(archive, weights)
             venv.EnvBuilder(with_pip=True).create(root / "venv")
             requirements = Path(stage) / "voice.txt"
             requirements.write_text(WHEELS)
             subprocess.run([python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
                             "--no-input", "install", "--only-binary=:all:", "--require-hashes",
-                            "-r", requirements], check=True)
+                            *flags, "-r", requirements], check=True)
         subprocess.run([python, "-I", "-B", __file__, "--check", weights], check=True)
         ready.write_text(MODEL)
     except BaseException:
@@ -177,7 +225,7 @@ sherpa-onnx==2.0.4 \\
 
 
 if __name__ == "__main__":
-    if "--install" in sys.argv:
+    if any(flag in sys.argv for flag in ("--install", "--cache", "--help")):
         install()
     elif len(sys.argv) == 3 and sys.argv[1] == "--check":
         decoder(Path(sys.argv[2]))(bytes(16_000))
