@@ -69,18 +69,29 @@ enum GoalEvidence {
 
     /// A request for one exact labeled value can bypass another inference.
     /// Reject multiple matches, explanatory prose, URLs and sensitive labels.
-    static func exactAnswer(_ goal: String, lines: [String]) -> String? {
+    static func requestedLabel(_ goal: String) -> String? {
         let request = tokens(goal)
         guard let verb = request.lastIndex(where: { ["reply", "answer", "return", "report", "give"].contains($0) })
         else { return nil }
         let tail = request.suffix(from: verb + 1)
         let label = tail.drop { ["with", "only", "the", "just", "me"].contains($0) }
+        let name = label.joined(separator: " ")
         guard tail.contains("only") || tail.contains("just"),
-              (1...6).contains(label.count), SkyDipInput.safeLabel(label.joined(separator: " ")) else { return nil }
+              (1...6).contains(label.count), SkyDipInput.safeLabel(name) else { return nil }
+        return name
+    }
+
+    static func exactAnswer(_ goal: String, lines: [String]) -> String? {
+        guard let label = requestedLabel(goal) else { return nil }
+        return value(for: label, lines: lines)
+    }
+
+    static func value(for label: String, lines: [String]) -> String? {
+        let expected = tokens(label)
         var matches = [String]()
         for line in lines {
             let parts = line.split(whereSeparator: { $0.isWhitespace || $0 == ":" })
-            guard let last = parts.last, tokens(parts.dropLast().joined(separator: " ")) == Array(label) else { continue }
+            guard let last = parts.last, tokens(parts.dropLast().joined(separator: " ")) == expected else { continue }
             guard (1...48).contains(last.count),
                   last.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
             matches.append(String(last))

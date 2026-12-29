@@ -136,6 +136,52 @@ struct SkyDipRecoveryTests {
         #expect(calls == 0 && desk.stepsDone.count == 2)
     }
 
+    @Test func aNewlyExposedFieldCanProveNavigationWithoutReplayingTheClick() async throws {
+        let target = a
+        let edit = SkyDipCandidate(label: "Edit details", role: "AXButton", bounds: target.bounds)
+        let field = SkyDipCandidate(label: "City", role: "AXTextField", bounds: target.bounds)
+        var calls = [SkyDipCommand]()
+        let input = SkyDipInput(observe: { target }) { action, _, _ in
+            calls.append(action)
+            return calls.count == 1 ? .init(.unknown, "No local button change") : .init(.verified, "Inserted")
+        }
+        let desk = Desk(input: input)
+        desk.drive = true
+        desk.direct = true
+        desk.testSurface = { SkyDipView(target: $0, candidates: calls.isEmpty ? [edit] : [field], pointer: .zero) }
+        defer { desk.privacyPause() }
+        let steps = try #require(try SkyDipIntent.plan("Click Edit details then fill City with Austin"))
+        _ = try await desk.runSteps(.init(start: target, steps: steps), scope: desk.interaction,
+                                    generation: input.generation, pid: target.pid)
+        #expect(calls == [.press(edit), .fill(field, "Austin")])
+        #expect(desk.stepsDone.count == 2 && !desk.canContinue)
+    }
+
+    @Test func aTransitionRequiresNewUnambiguousEvidenceOfTheRightKind() throws {
+        let city = SkyDipCandidate(label: "City", role: "AXTextField", bounds: a.bounds)
+        let other = SkyDipCandidate(label: "City", role: "AXButton", bounds: a.bounds)
+        func page(_ controls: [SkyDipCandidate], complete: Bool = true, lines: [String] = []) -> SkyDipView {
+            SkyDipView(target: a, candidates: controls, pointer: .zero, visibleText: lines, complete: complete)
+        }
+        let start = page([])
+        let proof = StepEvidence.control("City", field: true)
+        #expect(proof.isAbsent(in: start))
+        #expect(!proof.isAbsent(in: page([city])))
+        #expect(!proof.isAbsent(in: page([], complete: false)))
+        #expect(!proof.isSatisfied(by: page([], lines: ["City"])))
+        #expect(!proof.isSatisfied(by: page([other])))
+        #expect(!proof.isSatisfied(by: page([city, city])))
+        #expect(!proof.isSatisfied(by: page([city], complete: false)))
+        #expect(proof.isSatisfied(by: page([city])))
+        let goal = "Open the timetable. Reply with only the platform number."
+        let result = try #require(StepEvidence.result(for: goal))
+        #expect(!result.isSatisfied(by: page([], lines: ["Platform number"])))
+        #expect(!result.isSatisfied(by: page([], lines: ["Platform number 4", "Platform number 11"])))
+        #expect(result.isSatisfied(by: page([], lines: ["Platform number 11"])))
+        #expect(!result.isAbsent(in: page([], lines: ["Platform number 4"])))
+        #expect(StepEvidence.result(for: "Find the entrance and tell me more") == nil)
+    }
+
     @Test func backgroundConversationCannotTakeOverAnActiveTask() throws {
         let target = a
         let desk = Desk(input: SkyDipInput(observe: { target }) { _, _, _ in .stopped })

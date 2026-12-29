@@ -162,7 +162,8 @@ extension Desk {
     /// Retry missing observations, never retry input. An unknown result needs an
     /// explicit expected postcondition that was absent before dispatch.
     private func readiness(_ text: String, job: SkyDipProgress, scope: UUID, field: Bool = false,
-                           assertion: Bool = false, allowOCR: Bool = true, timeout: Int? = nil) async throws -> TaskPage? {
+                           assertion: Bool = false, allowOCR: Bool = true, timeout: Int? = nil,
+                           evidence: StepEvidence? = nil) async throws -> TaskPage? {
         let end = uptime + Double(timeout ?? (assertion ? 15 : 4))
         var nextOCR: TimeInterval = 0
         var delay = 55
@@ -170,8 +171,10 @@ extension Desk {
             // AX odds are best for native and HTML controls. No screenshots on
             // this path if the name is present in the existing accessibility tree.
             var page = try await snapshot(job, scope: scope, pixels: false)
-            if assertion ? page.contains(text) : !page.match(text, field: field).isEmpty { return page }
-            if images && !field && allowOCR && uptime >= nextOCR {
+            if let evidence {
+                if evidence.isSatisfied(by: page.view) { return page }
+            } else if assertion ? page.contains(text) : !page.match(text, field: field).isEmpty { return page }
+            if evidence == nil && images && !field && allowOCR && uptime >= nextOCR {
                 page = try await snapshot(job, scope: scope, pixels: true, reusing: page.view)
                 nextOCR = uptime + 0.55
                 if assertion && page.contains(text) { return page }
@@ -362,11 +365,15 @@ extension Desk {
 
     private func verifyPending(_ job: inout SkyDipProgress, scope: UUID) async throws {
         guard let label = job.pendingProof else { throw SkyDipBlock.stalled }
-        let timeout = job.steps.dropFirst(job.index + 1).first?.expectation?.seconds
-        guard try await readiness(label, job: job, scope: scope, assertion: true, allowOCR: false, timeout: timeout) != nil
+        let expected = job.steps.dropFirst(job.index + 1).first?.expectation
+        let evidence = StepEvidence.expected(job)
+        guard expected?.text == label || evidence?.label == label else { throw SkyDipBlock.stalled }
+        guard try await readiness(label, job: job, scope: scope, assertion: true, allowOCR: false,
+                                  timeout: expected?.seconds ?? 6, evidence: evidence) != nil
         else { throw SkyError("Still waiting for “\(label)”. Continue checks again without repeating input.") }
         try job.verify(SkyDipResult(.verified, "Observed “\(label)” after input."),
                        advance: !job.pendingModel, control: job.pendingControl)
+        didVerifyInput = true
     }
 
     func startSteps(_ steps: [SkyDipStep], scope: UUID, generation: UInt64, pid: pid_t?) async throws -> String {
@@ -708,6 +715,9 @@ extension Desk {
                 if let expected, page.view.complete, fresh.view.complete,
                    !page.contains(expected), !fresh.contains(expected) {
                     proof = expected
+                } else if case .press = next, let witness = StepEvidence.expected(job),
+                          witness.isAbsent(in: page.view), witness.isAbsent(in: fresh.view) {
+                    proof = witness.label
                 } else { proof = nil }
                 if !job.uncertain {
                     let signature: String
