@@ -6,6 +6,11 @@ import MiniSkydiveKit
 @main
 enum SkyDipApp {
     @MainActor static func main() {
+        if CommandLine.arguments.contains("--startup-test"),
+           !SkyDipPolicy.localOnly || CommandLine.arguments.count != 2 {
+            fputs("Use SKYDIP_LOCAL_ONLY=1 and --startup-test alone.\n", stderr)
+            exit(2)
+        }
         if SkyDipPolicy.localOnly && CommandLine.arguments.contains(where: {
             $0.hasPrefix("--connect-") || $0.hasPrefix("--check-saved-") || $0.hasPrefix("--evaluate-sail")
         }) {
@@ -221,6 +226,10 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.async { self?.resize(height) }
         }, move: { [weak self] point in self?.move(to: point) })
         bar.contentView = NSHostingView(rootView: view)
+        if CommandLine.arguments.contains("--startup-test") {
+            checkRestoration()
+            return
+        }
         // Exercise the installed app's normal launch and termination handlers
         // without showing a window or subscribing to global input.
         if CommandLine.arguments.contains("--idle-test") {
@@ -271,6 +280,42 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             name: Notification.Name("com.apple.screenIsLocked"), object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(displayChange),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    /// The launch path above is shared with the installed app. Exercise
+    /// restoration and screen-lock handling before registering any hotkeys.
+    /// Never read or change the owner's service profile.
+    private func checkRestoration() {
+        let domain = "SkyDip-startup-\(UUID().uuidString)"
+        guard let prefs = UserDefaults(suiteName: domain), desk.service.localOnly else { exit(1) }
+        var reads = 0
+        func restore() {
+            desk.paused = false
+            desk.restorePreferences(prefs) { _ in reads += 1; return nil }
+            bar.contentView?.layoutSubtreeIfNeeded()
+            guard !bar.isVisible, !desk.working, !desk.listening, !desk.screen, !desk.consent,
+                  desk.route == .local, desk.cloudAccess == nil, desk.backups.isEmpty,
+                  desk.review == nil, desk.service.providerAttempts == 0, reads == 0 else {
+                fputs("Unexpected activity during local startup.\n", stderr)
+                exit(1)
+            }
+        }
+        restore()
+        CloudEnrollment.remember(CloudAccess(route: .sail, key: "", balance: "1"),
+                                 approved: true, defaults: prefs)
+        CloudEnrollment.allowBackup(.vultr, enabled: true, defaults: prefs)
+        prefs.set(false, forKey: "AllowControl")
+        prefs.set(false, forKey: "WindowVision")
+        prefs.set(true, forKey: "WhisperCompare")
+        restore()
+        lock()
+        guard desk.paused, !desk.drive, !desk.images else { exit(1) }
+        restore()
+        guard desk.compareVoice, !desk.drive, !desk.images, CloudEnrollment.selected(prefs) == .sail,
+              CloudEnrollment.approvedBackups(prefs) == [.vultr] else { exit(1) }
+        prefs.removePersistentDomain(forName: domain)
+        print("Local startup passed. Clean, remembered and after simulated lock. Key reads 0. Provider attempts 0.")
+        DispatchQueue.main.async { self.quit() }
     }
 
     func installMonitors() {
@@ -443,7 +488,9 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func togglePrivacy() { if desk.paused { desk.resume() } else { desk.privacyPause() }; openBar() }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {
-        if !CommandLine.arguments.contains("--idle-test") { desk.rememberPreferences() }
+        if !CommandLine.arguments.contains("--idle-test") && !CommandLine.arguments.contains("--startup-test") {
+            desk.rememberPreferences()
+        }
         desk.privacyPause()
         hotkeys.stop()
         monitors.forEach { NSEvent.removeMonitor($0) }

@@ -141,7 +141,8 @@ extension Desk {
             "Removed \(backup.rawValue) from backups. Its saved key is unchanged."
     }
 
-    func restorePreferences(_ prefs: UserDefaults = .standard) {
+    func restorePreferences(_ prefs: UserDefaults = .standard,
+                            read: (Route) -> String? = { Credentials.get($0.id, CloudAccess.account) }) {
         drive = prefs.object(forKey: "AllowControl") as? Bool ?? AXIsProcessTrusted()
         direct = drive && prefs.bool(forKey: "DirectControl")
         showsCursor = prefs.object(forKey: "ShowAgentCursor") as? Bool ?? true
@@ -151,7 +152,7 @@ extension Desk {
         reviewPerTask = prefs.object(forKey: "ReviewPerTask") as? Bool ?? true
         localFallback = prefs.object(forKey: "LocalFallback") as? Bool ?? true
         aloud = prefs.bool(forKey: "ReadAloud")
-        do { try restoreCloud(prefs) }
+        do { try restoreCloud(prefs, read: read) }
         catch { cloudMessage = "Couldn’t restore the key. Reconnect in Reasoning." }
         if drive && !AXIsProcessTrusted() { status = "Allow Accessibility in Settings to control other apps." }
     }

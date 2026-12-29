@@ -73,6 +73,7 @@ enum SkyDipPolicy {
 @MainActor
 final class Service {
     let localOnly: Bool
+    private(set) var providerAttempts = 0
     init(localOnly: Bool = SkyDipPolicy.localOnly) { self.localOnly = localOnly }
     private var child: Process?
     private var stdinPipe: Pipe?
@@ -168,9 +169,9 @@ final class Service {
     }
 
     func call(_ method: String, _ payload: JSONObject) async throws -> JSONObject {
-        if (localOnly || SkyDipPolicy.localOnly) &&
-            !["reconcile", "mail.inspect", "workbook.inspect", "workbook.preview"].contains(method) {
-            throw SkyError(SkyDipPolicy.blocked)
+        if !["reconcile", "mail.inspect", "workbook.inspect", "workbook.preview"].contains(method) {
+            providerAttempts += 1
+            if localOnly || SkyDipPolicy.localOnly { throw SkyError(SkyDipPolicy.blocked) }
         }
         guard active == nil else { throw SkyError("The local service is busy.") }
         idle?.cancel()
