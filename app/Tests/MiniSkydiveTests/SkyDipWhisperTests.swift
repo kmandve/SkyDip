@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Testing
 @testable import MiniSkydiveKit
+@testable import SkyDip
 
 /// File-only replay of public human speech. No Desk, microphone, network or
 /// input executor. References are never supplied to either recognizer.
@@ -42,8 +43,37 @@ struct SkyDipWhisperTests {
         let reserved = env["SKYDIP_RESERVED"] == "1"
         let expected = Set((0..<96).filter { ($0 % 4 != 0) == reserved })
         try #require(Set(input.map(\.id)) == expected && input.count == expected.count)
+        try await replay(input, name: "", personal: false)
+    }
+
+    static nonisolated let allowSamples = ProcessInfo.processInfo.environment["SKYDIP_SCORE_SAMPLES"] == "1"
+
+    /// Opt-in local scoring only. The fixture ID is not a transcript. Never
+    /// supply reference sentences or the name of the fixture to a recognizer.
+    @Test(.enabled(if: allowSamples))
+    func recordedHolds() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let source = env["SKYDIP_SAMPLES"] else { throw SkyDipBlock.invalid }
+        let file = URL(fileURLWithPath: source).standardizedFileURL
+        let directory = file.deletingLastPathComponent()
+        let store = VoiceSampleStore(directory: directory)
+        guard directory.lastPathComponent == "VoiceSamples",
+              try store.saved().contains(file),
+              (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max) <= 10_000_000
+        else { throw SkyDipBlock.invalid }
+        let rows = try JSONDecoder().decode([VoiceSample].self, from: Data(contentsOf: file))
+        guard (1...32).contains(rows.count), rows.enumerated().allSatisfy({ index, sample in
+            sample.id == index && (8_000...256_000).contains(sample.audio.count) &&
+                sample.audio.count.isMultiple(of: 2) && (1...140).contains(sample.prompt.count)
+        }) else { throw SkyDipBlock.invalid }
+        let input = rows.map { Clip(id: $0.id, reference: $0.prompt, pcm: $0.audio) }
+        try await replay(input, name: NSFullUserName(), personal: true)
+    }
+
+    private func replay(_ input: [Clip], name: String, personal: Bool) async throws {
+        let env = ProcessInfo.processInfo.environment
         let factory = try #require(await SkyDipSpeech.installedAnalyzer(locale: Locale(identifier: "en-US"),
-                                   name: "", dictation: nil, shortForm: false))
+                                   name: name, dictation: nil, shortForm: false))
         let installed = try SkyDipVoiceMatrix.voicePack()
         let pack = try #require(installed)
         defer { pack.retire(immediate: true) }
@@ -54,7 +84,8 @@ struct SkyDipWhisperTests {
         var words = 0, joint = 0
         let realTime = env["SKYDIP_WHISPERS_REALTIME"] == "1"
         for clip in input {
-            try #require(!clip.pcm.isEmpty && clip.pcm.count <= 240_000 && clip.pcm.count % 2 == 0)
+            guard !clip.pcm.isEmpty, clip.pcm.count <= (personal ? 256_000 : 240_000),
+                  clip.pcm.count.isMultiple(of: 2) else { throw SkyDipBlock.invalid }
             let samples = clip.pcm.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
             var heard: SkyDipSpeechChoice?, done = false, errored = false
             speech.checker = pack
@@ -97,7 +128,11 @@ struct SkyDipWhisperTests {
             }
             if missed.contains(0) { joint += 1 }
             words += reference.count
-            print("whisper id=\(clip.id) words=\(reference.count) apple=\(missed[0]) parakeet=\(missed[1]) release_ms=\(elapsed) failed=\(errored || !done)")
+            if !personal {
+                print("whisper id=\(clip.id) words=\(reference.count) apple=\(missed[0]) parakeet=\(missed[1]) release_ms=\(elapsed) failed=\(errored || !done)")
+            } else {
+                print("sample id=\(clip.id) apple=\(missed[0]) parakeet=\(missed[1]) release_ms=\(elapsed) failed=\(errored || !done)")
+            }
             #expect(!errored && done)
         }
         print("whisper_result n=\(input.count) realtime=\(realTime) words=\(words) errors=\(totals) exact=\(exact) missing=\(absent) eitherExact=\(joint)")
