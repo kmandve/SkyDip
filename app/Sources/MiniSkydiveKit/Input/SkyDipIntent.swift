@@ -19,7 +19,7 @@ public enum SkyDipIntent {
         for prefix in ["hey sky dip", "hey skydip", "skydip", "sky dip", "please", "go ahead and"] {
             let lower = value.lowercased()
             if lower.hasPrefix(prefix + " ") || lower.hasPrefix(prefix + ",") {
-                value = String(value.dropFirst(prefix.count)).trimmingCharacters(in: ends)
+                value = String(value.dropFirst(prefix.count).drop(while: { $0.isWhitespace || $0 == "," }))
                 break
             }
         }
@@ -123,7 +123,8 @@ public enum SkyDipProfile: Equatable, Sendable {
         let request = name.lowercased()
         if ["my profile", "my chrome profile", "profile with my name", "profile with my name on it",
             "profile that has my name", "profile that has my name on it", "profile with my name in it",
-            "profile with my name on there", "one with my name on it", "my personal profile"].contains(request) {
+            "profile with my name on there", "profile with my name it",
+            "one with my name on it", "my personal profile"].contains(request) {
             return .owner
         }
         for prefix in ["profile for ", "profile called ", "profile named ", "profile with the name ",
@@ -148,8 +149,8 @@ public struct SkyDipIdentity: Sendable {
         SkyDipCandidate.normalized(input).split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 
-    /// Prefer the literal request. An adjacent-letter inversion in the given
-    /// name can resolve only to the local owner's full name, never a stranger.
+    /// Prefer a literal match. A single omitted letter or adjacent inversion
+    /// in a given name can resolve only to the owner's exact full name.
     public func index(for profile: SkyDipProfile, among labels: [String]) throws -> Int? {
         let owner = Self.words(name)
         let wanted: [String]
@@ -173,7 +174,15 @@ public struct SkyDipIdentity: Sendable {
         }
         if let match = try find(wanted) { return match }
         guard wanted.count > 1, wanted.count == owner.count, wanted.dropFirst() == owner.dropFirst(),
-              wanted[0].count >= 4, wanted[0].count == owner[0].count else { return nil }
+              wanted[0].count >= 4, wanted[0].first == owner[0].first else { return nil }
+        if wanted[0].count + 1 == owner[0].count {
+            let full = Array(owner[0])
+            for i in 1..<full.count where String(full.prefix(i) + full.dropFirst(i + 1)) == wanted[0] {
+                return try find(owner)
+            }
+            return nil
+        }
+        guard wanted[0].count == owner[0].count else { return nil }
         var letters = Array(wanted[0])
         for i in 1..<letters.count {
             letters.swapAt(i - 1, i)

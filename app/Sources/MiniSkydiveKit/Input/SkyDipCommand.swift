@@ -60,9 +60,11 @@ public enum SkyDipCommand: Equatable, Sendable {
         }
 
         // Literal dictation cannot turn into a launch, shortcut or submission.
-        for prefix in ["type the words ", "write the words ", "type ", "dictate "] {
-            if lower.hasPrefix(prefix) {
-                let literal = String(phrase.dropFirst(prefix.count))
+        var original = raw
+        if original.lowercased().hasPrefix("please ") { original.removeFirst(7) }
+        for prefix in ["type the words ", "write the words ", "type the word ", "write the word ", "type ", "dictate "] {
+            if original.lowercased().hasPrefix(prefix) {
+                let literal = String(original.dropFirst(prefix.count))
                 return validDraft(literal) ? .draft(literal) : .blocked("Use a short, single-line draft.")
             }
         }

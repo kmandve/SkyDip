@@ -16,8 +16,16 @@ struct SkyDipVoiceMatrix {
         let env = ProcessInfo.processInfo.environment
         let engine = env["SKYDIP_MATRIX_ENGINE"] ?? "auto"
         let dictation: Bool? = engine == "auto" ? nil : engine != "speech"
+        var vocabulary: URL?
+        #if compiler(>=6.2) && canImport(FoundationModels)
+        if #available(macOS 26.0, *), engine == "custom" {
+            let start = ContinuousClock.now
+            vocabulary = try await SkyDipVocabulary.prepare(locale: Locale(identifier: "en-US"))
+            print("Prepared fixed command vocabulary in \(start.duration(to: .now)).")
+        }
+        #endif
         let factory = try #require(await SkyDipSpeech.installedAnalyzer(name: "Keiran Bell",
-                                     dictation: dictation, shortForm: engine == "short"))
+                                     dictation: dictation, shortForm: engine == "short", vocabulary: vocabulary))
         var cases = ["Open Chrome", "Close Chrome", "Click on the profile with my name on it",
                      "Click the profile for Keiran Bell", "Switch to the next tab", "Don't open Chrome",
                      "Can you open Google Chrome please", "Open Chrome then close Chrome"]
@@ -26,6 +34,10 @@ struct SkyDipVoiceMatrix {
                       "Could you bring Safari to the front", "Click on the settings button", "Do not close this tab",
                       "Type the words open Chrome", "Please switch to Finder", "Close this window",
                       "Can you open Chrome and click on the profile with my name on it", "Stop", "Next tab"]
+        }
+        if env["SKYDIP_EXTENDED_SPEECH"] == "1", env["SKYDIP_CONTROL_SPEECH"] == "1" {
+            cases += ["Next time", "Previous time", "How do I open Chrome", "Never close the window",
+                      "Can we try this next time", "You said click on my profile"]
         }
         let voices = ["Samantha", "Daniel", "Karen", "Rishi", "Tessa"]
         for voice in voices {
@@ -56,6 +68,10 @@ struct SkyDipVoiceMatrix {
                         SkyDipIntent.matches(String(canonical.dropFirst(6)), in: [button]) == [button]
                 case (14, .draft(let draft)): actionable = Self.normalize(draft) == "open chrome"
                 case (17, _): actionable = (try? SkyDipIntent.plan(text)) == [.switchTo("com.google.Chrome"), .profile(.owner)]
+                case (20..., _):
+                    let plan = try? SkyDipIntent.plan(text)
+                    if case .blocked = parsed { actionable = true }
+                    else { actionable = parsed == nil && plan == nil && !canonical.lowercased().hasPrefix("click ") }
                 default: actionable = false
                 }
                 print("VOICE \(voice) \(index) exact=\(exact) local=\(actionable) ms=\(replay.ms) segments=\(replay.transcripts.count) transcript=\(text)")
