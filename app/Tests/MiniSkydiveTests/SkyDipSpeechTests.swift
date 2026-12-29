@@ -79,6 +79,53 @@ struct SkyDipSpeechTests {
         }
     }
 
+    @Test func compareKeepsBothFinalsApartAndDoesNotCommitEither() throws {
+        let r = Replay(ptt: true), verifier = Verifier()
+        r.speech.checker = verifier
+        r.speech.compareHeld = true
+        var comparisons = [SkyDipSpeechChoice]()
+        r.speech.onComparison = { comparisons.append($0) }
+        r.feed(ms: 360, amplitude: 1270)
+        let decoder = try #require(r.decoders.first)
+        decoder.report(.partial("close"))
+        r.feed(ms: 210)
+        r.feed(ms: 380, amplitude: 1400)
+        #expect(verifier.requests.isEmpty)
+        r.speech.finish()
+        decoder.report(.finished("Clothes crawl"))
+        #expect(comparisons.isEmpty && r.finals.isEmpty)
+        let last = try #require(verifier.requests.last)
+        last.1("Close Chrome.")
+        last.1("late")
+        let choice = try #require(comparisons.first)
+        #expect(comparisons.count == 1 && r.finals.isEmpty)
+        #expect(choice.apple == "Clothes crawl" && choice.parakeet == "Close Chrome." && !choice.agree)
+        #expect(SkyDipSpeechChoice(apple: "Open Chrome", parakeet: "open Chrome.").agree)
+        #expect(!SkyDipSpeechChoice(apple: "Type $10", parakeet: "Type 10").agree)
+        #expect(!SkyDipSpeechChoice(apple: "Open Chrome?", parakeet: "Open Chrome").agree)
+        #expect(!SkyDipSpeechChoice(apple: "Type This", parakeet: "type this").agree)
+        #expect(!SkyDipSpeechChoice(apple: "Next tab", parakeet: nil).agree)
+    }
+
+    @Test func comparingEmptyAppleSpeechCanRecoverWithoutActingAndCancelLateReplies() throws {
+        let r = Replay(ptt: true), verifier = Verifier()
+        r.speech.checker = verifier
+        r.speech.compareHeld = true
+        var choices = [SkyDipSpeechChoice]()
+        r.speech.onComparison = { choices.append($0) }
+        for cancel in [true, false] {
+            r.start(ptt: true)
+            r.feed(ms: 320, amplitude: 1630)
+            let decoder = try #require(r.decoders.last)
+            r.speech.finish()
+            decoder.report(.finished(""))
+            if cancel { r.speech.stop() }
+            try #require(verifier.requests.last).1("Next tab")
+            #expect(choices.count == (cancel ? 0 : 1))
+        }
+        #expect(choices.first?.parakeet == "Next tab" && r.finals.isEmpty)
+    }
+
     @Test func twoRecognizersAgreeOnTheWholeRequest() {
         func check(_ a: String, _ b: String) -> String { SkyDipSpeech.verified(a, by: b) }
         #expect(check("Next time", "Next tab.") == "Next tab.")

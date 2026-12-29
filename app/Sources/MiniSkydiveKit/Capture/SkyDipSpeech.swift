@@ -18,6 +18,33 @@ struct SkyDipAudioHealth {
     }
 }
 
+/// Both transcripts of a single held utterance. A missing second opinion is
+/// never agreement. In particular, do not normalize a payload, number or URL.
+public struct SkyDipSpeechChoice: Sendable, Identifiable {
+    public let id = UUID()
+    public let apple: String
+    public let parakeet: String?
+    public init(apple: String, parakeet: String?) {
+        self.apple = apple.trimmingCharacters(in: .whitespacesAndNewlines)
+        let second = parakeet?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.parakeet = second?.isEmpty == false ? second : nil
+    }
+    public var agree: Bool {
+        guard let parakeet, !apple.isEmpty else { return false }
+        if apple == parakeet { return true }
+        func normal(_ s: String) -> String {
+            String(s.lowercased().dropLast(s.last == "." ? 1 : 0))
+        }
+        guard normal(apple) == normal(parakeet), let first = SkyDipCommand.parse(apple),
+              first == SkyDipCommand.parse(parakeet) else { return false }
+        switch first {
+        case .nextTab, .previousTab, .newTab, .scroll, .openApp, .windows,
+             .stop, .pause, .clearMarks, .browserBack, .browserForward: return true
+        default: return false
+        }
+    }
+}
+
 /// On-device dictation. The native command grammar is English. Partial text is for display only.
 /// Continuous listening rearms after each utterance. Release PTT with finish()
 /// and use stop() for Escape, including while the decoder is finalizing.
@@ -51,6 +78,9 @@ public final class SkyDipSpeech {
     /// Opt-in and push-to-talk only. Ambient and hands-free thresholds
     /// stay unchanged so a quiet room does not become a wake signal.
     public var boostQuietSpeech = false
+    public var compareHeld = false
+    public var onComparison: ((SkyDipSpeechChoice) -> Void)?
+    private var comparing: Bool { pushToTalk && compareHeld && onComparison != nil }
     private var softInput = SkyDipSoftInput()
     public var onVoicedSample: ((TimeInterval) -> Void)?
     public static var voicePackInstalled: Bool {
@@ -473,7 +503,7 @@ public final class SkyDipSpeech {
             guard recognition?.append(buffer) == true else { return fail("Speech input fell behind. Please try again.") }
         }
 
-        if checker != nil, gate.quietFrames >= 130 * 16 { checkSpeech() }
+        if checker != nil, !comparing, gate.quietFrames >= 130 * 16 { checkSpeech() }
         guard !pushToTalk, gate.quietFrames >= Self.shortPause else {
             checkedPause = false
             return
@@ -516,7 +546,7 @@ public final class SkyDipSpeech {
     private func finalize() {
         guard !finalizing, let recognition else { return }
         finalizing = true
-        checkSpeech()
+        checkSpeech(force: comparing)
         gate.resetSpeech()
         let id = utterance
         deadline = Task { [weak self] in
@@ -548,13 +578,14 @@ public final class SkyDipSpeech {
             guard finalizing else { return fail("Speech recognition ended early. Please repeat the command.") }
             let final = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard waitingForCheck == nil else { return }
-            if checker != nil, Self.ambiguous(final) {
+            if checker != nil, comparing || Self.ambiguous(final) {
                 checkSpeech(force: true)
                 if pending {
                     waitingForCheck = final
                     let id = checkID
+                    let limit = comparing ? 950 : 125
                     checkDeadline = Task { [weak self] in
-                        do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
+                        do { try await Task.sleep(for: .milliseconds(limit)) } catch { return }
                         guard let self, self.checkID == id else { return }
                         self.commit(final)
                     }
@@ -568,6 +599,13 @@ public final class SkyDipSpeech {
     }
 
     private func commit(_ primary: String) {
+        if comparing, let onComparison {
+            let choices = SkyDipSpeechChoice(apple: primary, parakeet: alternate)
+            stop()
+            if choices.apple.isEmpty && choices.parakeet == nil { onEmptyUtterance?() }
+            else { onComparison(choices) }
+            return
+        }
         let final = Self.verified(primary, by: alternate)
         let clearPreview = !preview.isEmpty
         if pushToTalk { stop() }
