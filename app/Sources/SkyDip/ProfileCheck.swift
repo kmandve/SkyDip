@@ -20,7 +20,7 @@ extension Desk {
             defer { if interaction == scope { working = false; task = nil } }
             do {
                 try guardCurrent(scope)
-                let raw = try await remote(Self.sampleQuestion, effort: route == .vercel ? "none" : "low", target: nil, scope: scope)
+                let raw = try await remote(Self.sampleQuestion, effort: "none", target: nil, scope: scope)
                 try guardCurrent(scope)
                 // Never display or execute a tool proposal from a connection test.
                 let reply = try SkyDipChoice.decode(raw)
@@ -28,11 +28,11 @@ extension Desk {
                       reply.text?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "green"
                 else { throw SkyError("The provider replied but failed the sample check.") }
                 status = "\(name) answered Green. Sample passed."
-                if route == .vercel { vercelMessage = status }
+                cloudMessage = status
             } catch {
                 if interaction == scope {
                     status = error.localizedDescription
-                    if route == .vercel { vercelMessage = status }
+                    cloudMessage = status
                 }
             }
         }
@@ -46,8 +46,7 @@ extension Desk {
         desk.checkCloudProfile()
         guard !desk.working else { throw SkyDipBlock.invalid }
         desk.consent = true
-        desk.account = "offline-fixture"
-        desk.reset = Date().addingTimeInterval(600)
+        desk.cloudAccess = CloudAccess(route: .sail, key: "sk-synthetic", balance: "6")
         desk.caption = "private fixture"
         desk.answer = "private fixture"
         desk.rememberTurn("private fixture")

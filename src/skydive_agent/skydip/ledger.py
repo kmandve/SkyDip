@@ -51,7 +51,7 @@ class Account:
 
     def __post_init__(self) -> None:
         if self.expires is None and (
-            self.provider != "vercel" or self.account != "SkyDip"
+            self.provider not in ("vercel", "sail") or self.account != "SkyDip"
             or not isinstance(self.cap, Decimal) or dollars(self.cap) != _CAP
         ):
             raise ProviderError("Unexpected automatic credit settings.")

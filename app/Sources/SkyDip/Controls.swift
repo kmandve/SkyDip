@@ -171,7 +171,6 @@ struct Companion: View {
 
 struct OptionsView: View {
     @ObservedObject var desk: Desk
-    @State private var keyMessage = ""
     @State private var access = AXIsProcessTrusted()
     @State private var capture = CGPreflightScreenCaptureAccess()
     @State private var audio = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -261,48 +260,11 @@ struct OptionsView: View {
         Form {
             Picker("Reasoning", selection: $desk.route) {
                 ForEach(Route.allCases, id: \.self) { r in Text(r.rawValue).tag(r) }
-            }.onChange(of: desk.route) { _ in desk.resetProfile(); keyMessage = "" }
+            }.onChange(of: desk.route) { _ in desk.resetProfile() }
             if desk.route == .local {
-                Text("Uses Apple Intelligence when available. Shortcuts work independently. Speech and CSV files stay local.").font(.callout)
-            } else if desk.route == .vercel {
-                VercelSettings(desk: desk)
+                Text("Use Apple Intelligence when available. Speech and everyday shortcuts always run locally.").font(.callout)
             } else {
-                Text("DeepSeek V4.1 Flash 1214 · Review the exact text and optional crop each time. They can contain personal data. Providers may retain requests.").font(.caption)
-                TextField("Dedicated free account ID", text: $desk.account)
-                    .onChange(of: desk.account) { _ in desk.credential = ""; desk.consent = false; keyMessage = "" }
-                SecureField("API key or leave empty for Keychain", text: $desk.credential)
-                    .onChange(of: desk.credential) { _ in desk.consent = false }
-                HStack {
-                    Button("Save to Keychain") {
-                        do {
-                            try Credentials.save(desk.credential, provider: desk.route.rawValue.lowercased(), account: desk.account)
-                            desk.credential = ""
-                            keyMessage = "Saved on this Mac."
-                        } catch { keyMessage = error.localizedDescription }
-                    }.disabled(desk.account.isEmpty || desk.credential.isEmpty)
-                    Button("Remove key") {
-                        do {
-                            try Credentials.remove(desk.route.rawValue.lowercased(), desk.account)
-                            desk.credential = ""; desk.consent = false; desk.service.stop()
-                            keyMessage = "Key removed."
-                        } catch { keyMessage = error.localizedDescription }
-                    }.disabled(desk.account.isEmpty)
-                }
-                if !keyMessage.isEmpty { Text(keyMessage).font(.caption) }
-                TextField("Verified remaining free USD", text: $desk.allocation)
-                    .onChange(of: desk.allocation) { _ in desk.consent = false }
-                DatePicker("Free credits expire", selection: $desk.reset)
-                    .onChange(of: desk.reset) { _ in desk.consent = false }
-                Toggle("I verified this dedicated free-only account has no automatic billing, paid credits, extra fees or provider keys.", isOn: $desk.consent)
-                    .onChange(of: desk.consent) { enabled in if !enabled { desk.stop("Cloud disabled.") } }
-                if desk.route == .sail {
-                    Text("Only enable for verified Sail Starter ASAP rates of $0.09 / $0.006 / $0.30 per million fresh / cached / output tokens.").font(.caption)
-                }
-                Button("Test with sample", action: desk.checkCloudProfile)
-                    .disabled(!desk.consent || desk.working || desk.paused || desk.reset <= Date() ||
-                              desk.account.isEmpty || desk.allocation.isEmpty)
-                Text("Review a fixed price comparison in the floating bar. A test uses free credit.").font(.caption)
-                Text(desk.spending).font(.caption).textSelection(.enabled)
+                CloudSettings(desk: desk)
             }
         }.formStyle(.grouped)
     }

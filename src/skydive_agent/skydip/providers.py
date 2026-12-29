@@ -49,6 +49,7 @@ class Profile:
     allow_images: bool = False
     sail_rates_verified: bool = False
     automatic_vercel: bool = False
+    automatic_sail: bool = False
 
     def validate(self) -> Account:
         # Admission APIs don't distinguish every billing source. Enrollment
@@ -59,11 +60,12 @@ class Profile:
         if (not isinstance(self.account, str) or not self.account.strip() or
                 not isinstance(self.api_key, str) or not re.fullmatch(r"[!-~]{1,4096}", self.api_key)):
             raise ProviderError("Missing provider account or key.")
-        if self.automatic_vercel is not False:
-            if (self.automatic_vercel is not True or self.provider != "vercel" or
+        if self.automatic_vercel is not False or self.automatic_sail is not False:
+            if ((self.automatic_sail is not (self.provider == "sail")) or
+                    (self.automatic_vercel is not (self.provider == "vercel")) or
                     self.account != "SkyDip" or self.cycle_end != 0 or self.free_usd != "0"):
                 raise ProviderError("Unexpected automatic credit settings.")
-            return Account("vercel", "SkyDip", None, Decimal("4.50"))
+            return Account(self.provider, "SkyDip", None, Decimal("4.50"))
         if self.provider == "sail" and self.sail_rates_verified is not True:
             raise ProviderError("Confirm Sail Starter ASAP pricing and no surcharges.")
         if (type(self.cycle_end) is not int or
@@ -127,6 +129,14 @@ def _verify_particle(catalog: dict, endpoints: dict, model: str, effort: str) ->
 async def _read_metadata(client: httpx.AsyncClient, path: str) -> dict:
     response = await client.get(path)
     if response.status_code != 200:
+        if response.request.url.host == "api.sailresearch.com":
+            reasons = {
+                401: "Sail rejected this key. Paste an active key from Sail.",
+                402: "No Sail credit available. Check your Starter balance.",
+                403: "This key cannot access Sail usage or models. Check its permissions.",
+                429: "Sail is rate limited. Wait a minute and try again.",
+            }
+            raise ProviderError(reasons.get(response.status_code, f"Sail access check failed (HTTP {response.status_code})."))
         if response.request.url.host == "ai-gateway.vercel.sh":
             reasons = {
                 401: "Vercel rejected the key. Use an active AI Gateway API key.",
@@ -183,6 +193,58 @@ async def check_vercel(api_key: str, *, transport: httpx.AsyncBaseTransport | No
         raise ProviderError("Cannot reach Vercel. Check the connection and try again.") from None
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         raise ProviderError("Vercel returned unexpected access or pricing information. Stay local.") from None
+
+
+def _verify_sail(catalog: dict) -> None:
+    model = _MODELS["sail"][1]
+    row = _row(catalog["data"], "id", model)
+    if ("asap" not in row["service_tiers"] or
+            not {"text", "image"}.issubset(row["input_modalities"]) or
+            not {"none", "low", "high"}.issubset(row["reasoning"]["supported_efforts"]) or
+            not 0 < row["context_length"] <= _CONTEXT):
+        raise ProviderError("Sail no longer lists the required DeepSeek Flash capabilities.")
+    rates = row["pricing_usd_per_million_tokens"]["asap"]
+    if (tuple(dollars(rates[k]) for k in ("input", "cached_input", "output")) != _SAIL or
+            any(dollars(v) for k, v in rates.items() if k not in ("input", "cached_input", "output"))):
+        raise ProviderError("Sail’s ASAP rates changed. Update SkyDip before using this route.")
+
+
+async def _sail_metadata(client: httpx.AsyncClient, refresh_model: bool = True) -> Decimal:
+    # Sail infers the organization from the key. Its billing_window describes
+    # the *query*, not a free-credit reset. Never use it to reset the ledger.
+    if refresh_model:
+        summary, catalog = await asyncio.gather(
+            _read_metadata(client, "/v2/usage/summary"), _read_metadata(client, "/v1/models"))
+        _verify_sail(catalog)
+    else:
+        summary = await _read_metadata(client, "/v2/usage/summary")
+    if summary.get("available") is not True or summary.get("balance_unavailable") is not False:
+        raise ProviderError("Sail cannot verify the balance right now. Try again in a moment.")
+    balance = dollars(summary["balance"]) / 100
+    if balance <= 0:
+        raise ProviderError("No Sail credit available. Check Starter credits in your Sail dashboard.")
+    # A signup grant can coexist with the monthly allowance. This is NOT
+    # proof of the billing plan. Free-only enrollment is independently required.
+    if summary.get("promotional") is not True:
+        raise ProviderError("Sail did not confirm promotional credit. Use a free Starter account.")
+    return balance
+
+
+async def check_sail(api_key: str, *, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, str]:
+    if not isinstance(api_key, str) or not re.fullmatch(r"[!-~]{6,1024}", api_key) or api_key.startswith("vck_"):
+        raise ProviderError("Paste a Sail API key without spaces.")
+    origin, model = _MODELS["sail"]
+    try:
+        async with asyncio.timeout(12), httpx.AsyncClient(
+            base_url=origin, transport=transport, trust_env=False, follow_redirects=False,
+            headers={"Authorization": "Bearer " + api_key}, timeout=httpx.Timeout(10, connect=4),
+        ) as client:
+            balance = await _sail_metadata(client)
+            return {"model": model, "balance": format(balance, "f")}
+    except (TimeoutError, httpx.HTTPError):
+        raise ProviderError("Cannot reach Sail. Check your connection and retry.") from None
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        raise ProviderError("Unexpected Sail usage or pricing data. No prompt was sent.") from None
 
 
 async def _events(response: httpx.Response) -> AsyncIterator[dict]:
@@ -266,6 +328,7 @@ class Provider:
         self._session = uuid.uuid4().hex
         self._verified: tuple[float, dict, dict] | None = None
         self._balance: Decimal | None = None
+        self._rates_until = 0.0
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -281,6 +344,14 @@ class Provider:
         provider = self._profile.provider
         if provider == "vercel":
             balance, self._verified = await _vercel_metadata(self._client, self._verified, effort)
+        elif self._profile.automatic_sail:
+            refresh = time.monotonic() >= self._rates_until
+            balance = await _sail_metadata(self._client, refresh)
+            if refresh:
+                self._rates_until = time.monotonic() + 120
+            # Promotional balances can exceed $5. Only put the bounded
+            # allowance at the disposal of the rolling reservation ledger.
+            balance = min(balance, Decimal("4.50"))
         elif provider == "sail":
             summary = await _read_metadata(self._client, "/v2/usage/summary")
             _check(summary["available"] is True and summary["balance_unavailable"] is False)
@@ -380,6 +451,8 @@ class Provider:
                 raise _Transient(delay)
             if self._profile.provider == "vercel" and status in (401, 402, 403):
                 raise ProviderError(f"Vercel refused the request (HTTP {status}). Check the key budget, model access and free balance.")
+            if self._profile.provider == "sail" and status in (401, 402, 403):
+                raise ProviderError(f"Sail refused the request (HTTP {status}). Check the key and Starter balance.")
             if status != 200:
                 raise ProviderError(f"Inference rejected (HTTP {status}). Check free eligibility.")
             return await self._read(response, attempt)

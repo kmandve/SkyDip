@@ -24,7 +24,7 @@ def clock(monkeypatch):
 
 
 @pytest.mark.parametrize("change", [
-    {"provider": "sail"}, {"provider": "vultr"}, {"account": "other"},
+    {"provider": "unknown"}, {"provider": "vultr"}, {"account": "other"},
     {"account": "skydip"}, {"account": " SkyDip "}, {"cap": D("4.49")}, {"cap": D("5")},
     {"cap": "4.50"},
 ])

@@ -120,12 +120,13 @@ class Session:
             return await asyncio.to_thread(_mail, data)
         if method in ("workbook.inspect", "workbook.preview"):
             return await asyncio.to_thread(_workbook, method, data)
-        if method == "vercel.check":
-            from .providers import check_vercel, ProviderError
+        if method in ("vercel.check", "sail.check"):
+            from .providers import check_sail, check_vercel, ProviderError
             if set(data) != {"api_key"}:
-                raise Invalid("The access check only accepts a Vercel AI Gateway key.")
+                raise Invalid("The access check accepts only an API key.")
             try:
-                return await check_vercel(_text(data, "api_key", 1024))
+                check = check_sail if method == "sail.check" else check_vercel
+                return await check(_text(data, "api_key", 1024))
             except ProviderError as e:
                 raise Invalid(str(e)[:200]) from None
         if method != "reason":
@@ -138,15 +139,18 @@ class Session:
         provider = _text(options, "provider", 16)
         if provider not in ("vercel", "sail") or options.get("dedicated_free") is not True or options.get("auto_billing") is not False:
             raise Invalid("Only a dedicated free account with billing disabled is allowed.")
-        if provider == "sail" and options.get("sail_rates_verified") is not True:
+        if provider == "sail" and options.get("automatic_sail") is not True and options.get("sail_rates_verified") is not True:
             raise Invalid("Confirm Sail Starter ASAP pricing and no surcharges.")
-        automatic = options.get("automatic_vercel", False)
+        flag = "automatic_" + provider
+        if ("automatic_sail" if provider == "vercel" else "automatic_vercel") in options:
+            raise Invalid("Mismatched cloud settings.")
+        automatic = options.get(flag, False)
         if automatic is not False and (
-            automatic is not True or provider != "vercel" or
+            automatic is not True or
             set(options) != {"provider", "api_key", "consent", "dedicated_free", "auto_billing",
-                             "allow_images", "automatic_vercel"}
+                             "allow_images", flag}
         ):
-            raise Invalid("Invalid automatic Vercel profile.")
+            raise Invalid("Invalid automatic cloud profile.")
         if (not automatic and type(options.get("cycle_end")) is not int) or data.get("confirmed") is not True:
             raise Invalid("Confirm this request and the free credit period.")
         prompt = _text(data, "prompt", MAX_TEXT)
@@ -167,7 +171,8 @@ class Session:
         try:
             if self._profile != options:
                 await self.close()
-                profile = Profile(provider=provider, automatic_vercel=automatic,
+                profile = Profile(provider=provider, automatic_vercel=automatic and provider == "vercel",
+                                  automatic_sail=automatic and provider == "sail",
                                   account="SkyDip" if automatic else _text(options, "account", 128),
                                   api_key=_text(options, "api_key", 1024),
                                   cycle_end=0 if automatic else options["cycle_end"],

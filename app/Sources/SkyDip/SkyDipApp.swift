@@ -149,6 +149,10 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return
         }
+        CompanionMenu.install(settingsAction: #selector(optionsMenu), quitAction: #selector(quit), title: "SkyDip")
+        if let monitor = CompanionMenu.monitor(settings: { [weak self] in self?.settings(0) }) {
+            monitors.append(monitor)
+        }
         place()
         openBar()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)

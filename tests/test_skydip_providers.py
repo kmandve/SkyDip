@@ -464,3 +464,90 @@ def test_vercel_automatic_session_end_to_end(tmp_path, monkeypatch):
             await session.close()
 
     asyncio.run(exercise())
+
+
+def sail_catalog():
+    return {"data": [{
+        "id": SAIL, "context_length": 1048576, "input_modalities": ["image", "text"],
+        "service_tiers": ["asap", "flex"], "reasoning": {"supported_efforts": ["none", "low", "high"]},
+        "pricing_usd_per_million_tokens": {"asap": {"input": .09, "cached_input": .006, "output": .30}},
+    }]}
+
+
+@pytest.mark.parametrize("balance", [600, 500, 12.375])
+def test_starter_with_promotion_does_not_increase_spending_limit(tmp_path, monkeypatch, balance):
+    from skydive_agent.skydip.server import Session, Invalid
+
+    gateway = Service(events=chunks(text='{"action":"answer","text":"Green"}'))
+    gateway.sail.update(balance=balance, promotional=True)
+    calls = []
+
+    async def dispatch(client, request, **kwargs):
+        assert request.url.host == "api.sailresearch.com"
+        assert not client.trust_env and not client.follow_redirects
+        calls.append(request.url.path)
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json=sail_catalog(), request=request)
+        result = await gateway(request)
+        result.request = request
+        return result
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", dispatch)
+
+    async def exercise():
+        session = Session(tmp_path / "usage")
+        creds = {"api_key": "sk-synthetic"}
+        settings = {**creds, "provider": "sail", "automatic_sail": True, "consent": True,
+                    "dedicated_free": True, "auto_billing": False, "allow_images": False}
+        packet = {"profile": settings, "effort": "none", "prompt": "Blue or Green?", "confirmed": True}
+        with pytest.raises(Invalid):
+            await session.handle("sail.check", {**creds, "prompt": "private"})
+        assert not calls
+        access = await session.handle("sail.check", creds)
+        assert access["model"] == SAIL and D(access["balance"]) == D(str(balance)) / 100
+        assert set(calls) == {"/v1/models", "/v2/usage/summary"} and not list(tmp_path.iterdir())
+        for bad in ({"account": "reopen"}, {"automatic_sail": 1}, {"provider": "vercel"},
+                    {"consent": False}, {"free_usd": "6"}, {"cycle_end": EXPIRY}, {"auto_billing": True}):
+            with pytest.raises(Invalid):
+                await session.handle("reason", {**packet, "profile": {**settings, **bad}})
+        assert not gateway.posts
+        result = await session.handle("reason", packet)
+        assert json.loads(result["answer"])["text"] == "Green"
+        cap = min(D("4.50"), D(str(balance)) / 100)
+        # 900 fresh tokens, 100 cached, 200 generated, at Sail ASAP rates.
+        assert D(result["budget"]["remaining"]) == cap - D(".0001416")
+        gateway.sail["balance"] = 0
+        with pytest.raises(Invalid, match="credit"):
+            await session.handle("reason", packet)
+        assert len(gateway.posts) == 1
+        await session.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("state", ["no-credit", "mixed", "price", "effort", "tier", "unknown", "denied", "wrong-model"])
+def test_sail_rejects_missing_credit_or_route(state, tmp_path, monkeypatch):
+    from skydive_agent.skydip.server import Session, Invalid
+    catalog = sail_catalog()
+    row = catalog["data"][0]
+    summary = {"available": True, "balance_unavailable": False, "balance": 600, "promotional": True}
+    if state == "no-credit": summary["balance"] = 0
+    if state == "mixed": summary["promotional"] = False
+    if state == "unknown": summary["balance_unavailable"] = True
+    if state == "price": row["pricing_usd_per_million_tokens"]["asap"]["input"] = 1
+    if state == "effort": row["reasoning"]["supported_efforts"].remove("none")
+    if state == "tier": row["service_tiers"].remove("asap")
+    if state == "wrong-model": row["id"] = "similar"
+    calls = []
+
+    async def dispatch(client, request, **kwargs):
+        calls.append(request.method)
+        if state == "denied":
+            return httpx.Response(401, text="sk-synthetic", request=request)
+        return httpx.Response(200, json=catalog if request.url.path == "/v1/models" else summary, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", dispatch)
+    with pytest.raises(Invalid) as failure:
+        asyncio.run(Session(tmp_path / "ledger").handle("sail.check", {"api_key": "sk-synthetic"}))
+    assert "sk-synthetic" not in str(failure.value)
+    assert calls and set(calls) == {"GET"}

@@ -4,7 +4,7 @@ import MiniSkydiveKit
 import os
 
 enum Route: String, CaseIterable {
-    case local = "On this Mac", vercel = "Vercel", sail = "Sail"
+    case local = "On this Mac", sail = "Sail", vercel = "Vercel"
 }
 
 struct Review: Identifiable {
@@ -61,12 +61,10 @@ final class Desk: ObservableObject {
     @Published var includeCrop = false
     @Published var answer = ""
     @Published var route: Route = .local
-    @Published var vercelAccess: VercelAccess?
-    @Published var vercelMessage = ""
-    @Published var account = ""
+    @Published var cloudAccess: CloudAccess?
+    @Published var cloudMessage = ""
+    @Published var checkingAccess = false
     @Published var credential = ""
-    @Published var allocation = ""
-    @Published var reset = Date()
     @Published var consent = false
     @Published var spending = "No cloud requests"
     @Published var exclusions = UserDefaults.standard.string(forKey: "ExcludedApps") ?? "" {
@@ -230,6 +228,7 @@ final class Desk: ObservableObject {
         input.cancel()
         output.stop()
         interaction = UUID()
+        checkingAccess = false
         observeTask?.cancel()
         task?.cancel()
         task = nil
@@ -281,8 +280,8 @@ final class Desk: ObservableObject {
         sources = SkyDipSources()
         images = false
         credential = ""
-        vercelAccess = nil
-        vercelMessage = ""
+        cloudAccess = nil
+        cloudMessage = ""
         consent = false
         route = .local
         drive = false
@@ -311,6 +310,7 @@ final class Desk: ObservableObject {
     }
 
     func physicalInput(pointerOnly: Bool = false) {
+        if checkingAccess { return }
         if !pointerOnly && pending != nil { forgetMarks() }
         if !pointerOnly && origin != nil { mute(); stop("You took over.", preserve: true); return }
         if working || output.isSpeaking { stop("You took over.", preserve: true) }
@@ -321,12 +321,9 @@ final class Desk: ObservableObject {
         clearConversation()
         stop("Profile changed.")
         credential = ""
-        vercelAccess = nil
-        vercelMessage = ""
+        cloudAccess = nil
+        cloudMessage = ""
         consent = false
-        allocation = ""
-        account = ""
-        reset = Date()
         spending = "No cloud requests"
     }
 
@@ -762,41 +759,24 @@ final class Desk: ObservableObject {
     }
 
     func remote(_ prompt: String, effort: String, target: SkyDipTarget?, scope: UUID, crop: Data? = nil) async throws -> String {
-        guard consent, (route == .vercel && vercelAccess != nil) ||
-              (route == .sail && reset > Date() && !account.isEmpty) else {
-            throw SkyError("Check a free account in Reasoning first.")
+        guard consent, let access = cloudAccess, access.route == route, route != .local else {
+            throw SkyError("Connect \(route.rawValue) in Settings → Reasoning or choose On this Mac.")
         }
-        let provider = route.rawValue.lowercased()
-        let profileID = account
-        let expiry = Int(reset.timeIntervalSince1970)
-        let amount = allocation
+        let provider = route.id
         let details = "Review the exact text below. No audio is sent.\n\n" + prompt
         guard await ask(Review(title: "Share with \(route.rawValue) and DeepSeek?",
                                details: details, accept: "Share once", crop: crop)) else { throw CancellationError() }
         try guardCurrent(scope)
         let attachment = includeCrop && images ? crop : nil
         includeCrop = false
-        guard route.rawValue.lowercased() == provider, account == profileID, consent, expiry == Int(reset.timeIntervalSince1970),
-              allocation == amount else { throw SkyDipBlock.changed }
+        guard route == access.route, cloudAccess?.id == access.id, consent else { throw SkyDipBlock.changed }
         if let target, await input.target() != target { throw SkyDipBlock.changed }
         try guardCurrent(scope)
-        var profile: JSONObject = [
+        let profile: JSONObject = [
             "provider": provider, "consent": true, "dedicated_free": true,
-            "auto_billing": false, "allow_images": attachment != nil
+            "auto_billing": false, "allow_images": attachment != nil,
+            "api_key": access.key, "automatic_" + provider: true
         ]
-        if route == .vercel {
-            guard let access = vercelAccess else { throw SkyDipBlock.changed }
-            profile["api_key"] = access.key
-            profile["automatic_vercel"] = true
-        } else {
-            let value = credential.isEmpty ? Credentials.get(provider, account) : credential
-            guard let key = value, !key.isEmpty else { throw SkyError("Add the key for this account first.") }
-            profile["api_key"] = key
-            profile["account"] = account
-            profile["cycle_end"] = expiry
-            profile["free_usd"] = amount
-            profile["sail_rates_verified"] = route == .sail
-        }
         status = "Checking free balance and requesting a decision…"
         var packet: JSONObject = ["profile": profile, "prompt": prompt, "effort": effort, "confirmed": true]
         if let attachment { packet["jpeg"] = attachment.base64EncodedString() }
