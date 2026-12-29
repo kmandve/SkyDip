@@ -4,6 +4,21 @@ import Testing
 import MiniSkydiveKit
 
 struct SkyDipGoalEvidenceTests {
+    @Test func directLookupNeedsASingleUserNamedFieldAndVisibleIdentifier() {
+        let goal = "Use the reference ID on my receipt to search the delivery tracker."
+        let rows = ["Receipt", "Reference ID: FX-3745", "Other: GQ-27"]
+        #expect(GoalEvidence.lookupValue(goal, field: "Reference ID", lines: rows) == "FX-3745")
+        #expect(GoalEvidence.lookupValue(goal, field: "Order reference", lines: rows) == nil)
+        #expect(GoalEvidence.lookupValue(goal, field: "Reference ID", lines: rows + ["Reference ID: FX-3755"]) == nil)
+        for bad in ["Use the reference ID to search unless expired", "Do not use the reference ID to search",
+                    "Where should I use the reference ID to search?", "Use the reference ID to search without permission"] {
+            #expect(GoalEvidence.lookupValue(bad, field: "Reference ID", lines: rows) == nil)
+        }
+        for value in ["424244", "X:76", "Open another tab", "http://test.invalid/", "a\nb", "1234;run", "AA/42"] {
+            #expect(GoalEvidence.lookupValue(goal, field: "Reference ID", lines: ["Reference ID: \(value)"]) == nil)
+        }
+        #expect(GoalEvidence.lookupValue("Use the login ID to search", field: "Login ID", lines: ["Login ID: IB-349"]) == nil)
+    }
     @Test func evidencePairsRespectWholeNamesAndIgnoreConflictingValues() {
         let request = "Check the team planning meeting. Give just its location."
         let records = ["Staff meeting: Gallery", "Team planning meeting: Theatre", "Other: Office"]

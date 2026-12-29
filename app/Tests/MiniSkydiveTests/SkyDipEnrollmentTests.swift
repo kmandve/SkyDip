@@ -5,6 +5,27 @@ import Testing
 
 @MainActor
 struct SkyDipEnrollmentTests {
+    @Test func lockAndResumeNeverSilentlyRevokeOrRegrantConsent() throws {
+        let domain = "SkyDip-test-\(UUID().uuidString)"
+        let prefs = try #require(UserDefaults(suiteName: domain))
+        defer { prefs.removePersistentDomain(forName: domain) }
+        let desk = Desk()
+        let access = CloudAccess(route: .sail, key: "sk-test-no-network", balance: "4")
+        desk.route = .sail
+        desk.cloudAccess = access
+        desk.savedAccessID = access.id
+        desk.changeConsent(true, defaults: prefs)
+        #expect(CloudEnrollment.selected(prefs) == .sail && desk.consent)
+        desk.privacyPause()
+        #expect(CloudEnrollment.selected(prefs) == .sail && !desk.consent)
+        try desk.restoreCloud(prefs) { _ in Issue.record("No credential read while paused"); return nil }
+        desk.paused = false
+        try desk.restoreCloud(prefs) { _ in access.key }
+        #expect(desk.consent && desk.route == .sail && !desk.shareWindow && !desk.listening)
+        desk.changeConsent(false, defaults: prefs)
+        #expect(CloudEnrollment.selected(prefs) == nil && !desk.consent)
+        try desk.restoreCloud(prefs) { _ in Issue.record("No credential read after opting out"); return nil }
+    }
     @Test func rememberedAccessContainsNoCredentials() throws {
         let domain = "SkyDip-test-\(UUID().uuidString)"
         let prefs = try #require(UserDefaults(suiteName: domain))

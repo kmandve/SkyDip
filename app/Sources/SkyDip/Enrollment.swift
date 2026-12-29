@@ -58,6 +58,20 @@ enum CloudEnrollment {
 }
 
 extension Desk {
+    /// Privacy pause discards the active credential. Only a deliberate
+    /// change in Settings should edit the user's saved enrollment.
+    func changeConsent(_ enabled: Bool, defaults: UserDefaults = .standard) {
+        guard !paused, let access = cloudAccess, access.route == route, enabled != consent else { return }
+        consent = enabled
+        if enabled {
+            if access.id == savedAccessID { CloudEnrollment.remember(access, approved: true, defaults: defaults) }
+            status = "DeepSeek ready via \(route.rawValue)."
+        } else {
+            CloudEnrollment.clear(defaults)
+            stop("Cloud disabled.")
+        }
+    }
+
     func restoreCloud(_ defaults: UserDefaults = .standard,
                       read: (Route) -> String? = { Credentials.get($0.id, CloudAccess.account) }) throws {
         // This restores an explicitly remembered account. Recheck actual

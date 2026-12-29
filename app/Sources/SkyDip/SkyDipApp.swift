@@ -156,6 +156,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         desk.showBar = { [weak self] in self?.openBar() }
+        desk.editRequest = { [weak self] in self?.editRequest() }
         desk.showSettings = { [weak self] in self?.settings(0) }
         desk.showVoiceSettings = { [weak self] in self?.settings(2) }
         desk.showMail = { [weak self] in self?.settings(4) }
@@ -215,7 +216,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "SkyDip")
         let menu = NSMenu()
-        for (text, action) in [("Show SkyDip", #selector(openBar)), ("Settings…", #selector(optionsMenu)),
+        for (text, action) in [("Show SkyDip", #selector(editRequest)), ("Settings…", #selector(optionsMenu)),
                                ("Search mail…", #selector(mailMenu)), ("Stop", #selector(halt)),
                                ("Pause or resume", #selector(togglePrivacy)), ("Quit SkyDip", #selector(quit))] {
             let entry = menu.addItem(withTitle: text, action: action, keyEquivalent: "")
@@ -239,7 +240,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkeys.onEscapePressed = { [weak self] _ in self?.halt() }
         hotkeys.onToggleFloatingBar = { [weak self] in
             guard let self else { return }
-            if self.bar.isVisible { self.hideBar() } else { self.openBar() }
+            if self.bar.isVisible { self.hideBar() } else { self.editRequest() }
         }
         hotkeys.onToggleVoiceMute = { [weak self] in self?.openBar(); self?.desk.listen() }
         hotkeys.onVoiceHold = { [weak self] down in
@@ -361,10 +362,23 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         desk.rememberPreferences()
         desk.closeMailbox()
         if !desk.paused && !desk.canContinue && !desk.issue { desk.status = Desk.welcome }
+        if NSApp.isActive { NSApp.hide(nil) }
         openBar()
     }
     func hideBar() { desk.mute(); desk.stop(); bar.orderOut(nil) }
     @objc func openBar() { NSApp.unhideWithoutActivation(); bar.orderFrontRegardless() }
+    @objc func editRequest() {
+        if options?.isVisible == true {
+            options?.orderOut(nil)
+            desk.rememberPreferences()
+            desk.closeMailbox()
+            if NSApp.isActive { NSApp.hide(nil) }
+        }
+        openBar()
+        guard !desk.paused, !desk.checkingAccess, desk.review == nil, !desk.working, !desk.listening else { return }
+        bar.makeKey()
+        desk.focusRequest = UUID()
+    }
     @objc func optionsMenu() { settings(0) }
     @objc func mailMenu() { settings(4) }
     @objc func halt() { desk.mute(); desk.stop() }

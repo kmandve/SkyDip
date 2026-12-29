@@ -6,6 +6,20 @@ import Testing
 
 @MainActor
 struct SkyDipCompanionTests {
+    @Test func exampleOnlyPrefillsAnEmptyIdleBar() {
+        let desk = Desk()
+        desk.drive = true
+        desk.direct = true
+        #expect(desk.prefillExample("Show windows"))
+        #expect(desk.prompt == "Show windows" && !desk.working && !desk.listening && desk.review == nil)
+        #expect(!desk.prefillExample("Close this tab") && desk.prompt == "Show windows")
+        desk.prompt = ""
+        desk.canContinue = true
+        #expect(!desk.prefillExample("Next tab") && desk.prompt.isEmpty)
+        desk.canContinue = false
+        desk.privacyPause()
+        #expect(!desk.prefillExample("Show windows") && desk.prompt.isEmpty)
+    }
     @Test func ambiguousSpeechHasNoActionOrModelAuthority() {
         let desk = Desk()
         desk.drive = true

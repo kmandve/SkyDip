@@ -240,6 +240,15 @@ extension Desk {
         let pixels = page.image != nil && (route == .local ? SkyVision.supportsVision : shareWindow && route.permitsWindow)
         let items = page.view.candidates
         let proposals = job.proposals(for: goal, candidates: items)
+        if case .goal = job.current, job.history.isEmpty, job.adjustments.isEmpty, windows.isEmpty,
+           page.view.complete, !pixels, proposals.values.filter({ $0 == .fill }).count == 1,
+           let id = proposals.first(where: { $0.value == .fill })?.key, (1...80).contains(id),
+           let value = GoalEvidence.lookupValue(goal, field: items[id - 1].label, lines: page.view.visibleText) {
+            // Rejoin the common live control and context checks, review
+            // policy and postcondition verification before any next step.
+            let data = try JSONSerialization.data(withJSONObject: ["action": "fill", "id": id, "text": value])
+            return try SkyDipChoice.decode(String(decoding: data, as: UTF8.self))
+        }
         // Never infer offered IDs from a count after filtering. URLs and
         // long rows can occur anywhere in the candidate list.
         var controls = [String](), offered = [Int]()

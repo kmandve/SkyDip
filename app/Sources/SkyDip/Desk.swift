@@ -67,6 +67,7 @@ final class Desk: ObservableObject {
     let signposts = OSSignposter(subsystem: "io.github.kmandve.SkyDip", category: "interaction")
     private(set) var lastRequestFinished: ContinuousClock.Instant?
     @Published var prompt = ""
+    @Published var focusRequest = UUID()
     @Published var caption = ""
     nonisolated static let welcome = "Try “next tab” or type a request."
     @Published var status = Desk.welcome
@@ -119,6 +120,7 @@ final class Desk: ObservableObject {
     var showSettings: () -> Void = {}
     var showVoiceSettings: () -> Void = {}
     var showBar: () -> Void = {}
+    var editRequest: () -> Void = {}
     var hideMarks: () -> Void = {}
     var mark: (CGRect) -> Void = { _ in }
     var number: ([CGRect]) -> Void = { _ in }
@@ -369,6 +371,17 @@ final class Desk: ObservableObject {
         reference = nil
         forgetMarks()
         status = finalMessage
+    }
+
+    var acceptsExample: Bool {
+        prompt.isEmpty && !paused && !working && !listening && !canContinue && !checkingAccess &&
+            review == nil && windowOffer == nil
+    }
+
+    func prefillExample(_ text: String) -> Bool {
+        guard acceptsExample else { return false }
+        prompt = text
+        return true
     }
 
     func prepareReasoning(_ text: String) {

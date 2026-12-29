@@ -58,6 +58,16 @@ struct AnswerRequest: Sendable {
     /// Keep uncertainty, ranges, compound units, times and codes intact.
     static func format(_ answer: String, for request: String) -> String {
         let goal = tokens(request).joined(separator: " ")
+        if answer.utf8.count <= 256, let colon = answer.firstIndex(of: ":") {
+            let label = tokens(String(answer[..<colon])).joined(separator: " ")
+            let value = answer[answer.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            let exact = [label, label + " name"].contains { field in
+                ["just ", "only ", "just its ", "only its ", "just the ", "only the "]
+                    .contains { (" " + goal).hasSuffix(" " + $0 + field) }
+            }
+            if exact, !label.isEmpty, !value.isEmpty, !answer.contains(where: \.isNewline),
+               value.allSatisfy({ $0.isLetter || $0.isNumber || "-'_ ’".contains($0) }) { return value }
+        }
         guard ["just the number", "only the number", "number only", "only a number", "just a number"]
             .contains(where: { goal.hasSuffix($0) }),
             answer.utf8.count <= 256, !answer.contains(where: { ",:/–—~≈<>?".contains($0) }),

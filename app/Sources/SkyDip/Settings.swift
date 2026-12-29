@@ -31,13 +31,7 @@ struct OptionsView: View {
                     if desk.paused {
                         Button("Resume", action: desk.resume).buttonStyle(.borderedProminent)
                     } else {
-                        Button("Back to SkyDip") {
-                            desk.rememberPreferences()
-                            desk.closeMailbox()
-                            NSApp.keyWindow?.orderOut(nil)
-                            NSApp.hide(nil)
-                            desk.showBar()
-                        }.keyboardShortcut(.escape, modifiers: [])
+                        Button("Back to SkyDip") { leaveSettings() }.keyboardShortcut(.escape, modifiers: [])
                     }
                 }.padding(.horizontal, 22).frame(height: 56)
                 Divider()
@@ -169,13 +163,13 @@ struct OptionsView: View {
             } header: { Text("From any app") }
             Section {
                 example("Show windows")
-                example("Switch to the other Chrome window")
-                example("Open Chrome, then click the profile with my name on it")
-                example("Switch to the next tab")
+                example("Open Chrome and choose my profile")
                 example("Compare these two tabs and tell me which is cheaper")
                 example("Summarize this and put it in Notes")
-                example("Continue task")
-            } header: { Text("Try saying") }
+            } header: { Text("Try a request") } footer: {
+                Text(desk.acceptsExample ? "Choose an example to edit in the bar. Press Return to run it." :
+                    "Finish your current request before choosing an example.")
+            }
         }.formStyle(.grouped)
     }
 
@@ -215,14 +209,17 @@ struct OptionsView: View {
     private var models: some View {
         Form {
             Section {
-                Picker("Reasoning", selection: $desk.route) {
+                Picker("Reasoning", selection: Binding(get: { desk.route }, set: { route in
+                    guard route != desk.route, !desk.working, !desk.checkingAccess else { return }
+                    desk.route = route
+                    desk.resetProfile()
+                })) {
                     Text("On this Mac").tag(Route.local)
                     Text("Sail").tag(Route.sail)
                     Text("Vultr").tag(Route.vultr)
                     Text("Vercel").tag(Route.vercel)
                 }.pickerStyle(.segmented).labelsHidden()
-                    .disabled(desk.working)
-                    .onChange(of: desk.route) { _ in desk.resetProfile() }
+                    .disabled(desk.working || desk.checkingAccess)
                 note("Everyday commands run locally. Choose a model for questions and tasks that need interpretation.")
             }
             if desk.route == .local {
@@ -289,7 +286,25 @@ struct OptionsView: View {
     }
 
     private func example(_ text: String) -> some View {
-        Text("“\(text)”").font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        Button {
+            guard desk.prefillExample(text) else { return }
+            leaveSettings(editing: true)
+        } label: {
+            HStack {
+                Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(.secondary)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(!desk.acceptsExample)
+            .help("Edit this request in SkyDip").accessibilityHint("Opens the request for editing.")
+    }
+
+    private func leaveSettings(editing: Bool = false) {
+        desk.rememberPreferences()
+        desk.closeMailbox()
+        NSApp.keyWindow?.orderOut(nil)
+        NSApp.hide(nil)
+        if editing { desk.editRequest() } else { desk.showBar() }
     }
 
     private func refreshPermissions() {

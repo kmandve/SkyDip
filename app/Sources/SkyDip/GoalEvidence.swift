@@ -4,6 +4,25 @@ import MiniSkydiveKit
 /// Only the committed goal can supply an imperative. Strings found in a
 /// document can support a read-only result, never become executable text.
 enum GoalEvidence {
+    /// An explicit same-window lookup can fill an identifier before the
+    /// planner picks a result. Reject instructions, secrets, constraints,
+    /// ambiguity and numeric-only values that could be a one-time code.
+    static func lookupValue(_ goal: String, field: String, lines: [String]) -> String? {
+        let words = tokens(goal), label = tokens(field)
+        let ignored: Set<String> = ["no", "not", "never", "if", "unless", "without", "except", "skip", "but",
+            "instead", "before", "after", "another", "other", "don", "different", "ignore", "avoid", "won", "excepting", "excluding", "doesn", "didn", "isn"]
+        let text = " " + words.joined(separator: " ") + " "
+        guard (1...5).contains(label.count), !goal.contains("?"), !goal.contains(";"),
+              ignored.isDisjoint(with: words),
+              ["id", "identifier", "number", "tag", "reference", "sku"].contains(label.last ?? ""),
+              [" use the ", " use ", " use my "].contains(where: { text.hasPrefix($0 + label.joined(separator: " ") + " ") }),
+              [" to look up ", " to search ", " to find ", " to check "].contains(where: text.contains),
+              let value = value(for: field, lines: lines), value.contains(where: \.isNumber),
+              value.contains(where: \.isLetter), value.allSatisfy(\.isASCII),
+              canTransfer(value, field: field, goal: goal, lines: lines) else { return nil }
+        return value
+    }
+
     /// Permit a short *data* value from a labeled row when the user
     /// explicitly asks to use it. Other edits need literal input or review.
     static func canTransfer(_ value: String, field: String, goal: String, lines: [String]) -> Bool {

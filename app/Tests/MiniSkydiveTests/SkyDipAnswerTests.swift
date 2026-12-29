@@ -24,6 +24,13 @@ struct SkyDipAnswerTests {
     }
 
     @Test func strictNumericRepliesRequireOneUnambiguousQuantity() {
+        let title = "Which was the first speaker? Give only the speaker name."
+        #expect(AnswerRequest.format("Speaker: Kai Moore", for: title) == "Kai Moore")
+        #expect(AnswerRequest.format("Room ID: HA-32", for: "Just the room ID.") == "HA-32")
+        for unchanged in ["Moderator: Kai Moore", "Speaker: https://example.net", "Speaker: Who?", "Speaker: Kai\nRoom: 2"] {
+            #expect(AnswerRequest.format(unchanged, for: title) == unchanged)
+        }
+        #expect(AnswerRequest.format("Room: Auditorium", for: "Explain the room") == "Room: Auditorium")
         let numbers = "How many spaces remain? Reply with just the number."
         #expect(AnswerRequest.format("There are 18 spaces open.", for: numbers) == "18")
         #expect(AnswerRequest.format("18 of 25", for: numbers) == "18 of 25")

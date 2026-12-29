@@ -65,6 +65,9 @@ struct Companion: View {
         })
         .onChange(of: desk.interaction) { _ in dismissed = false; details = false; activity = false }
         .onChange(of: desk.answer) { _ in copied = false }
+        .onChange(of: desk.focusRequest) { _ in
+            if !desk.paused && desk.review == nil && !desk.checkingAccess { typing = true }
+        }
         .onChange(of: desk.caption) { _ in dismissed = false }
         .onChange(of: desk.review?.id) { _ in details = false }
         .onChange(of: desk.status) { _ in dismissed = false }

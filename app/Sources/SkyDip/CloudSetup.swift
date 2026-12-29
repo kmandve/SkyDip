@@ -167,16 +167,8 @@ struct CloudSettings: View {
         if desk.cloudAccess?.route == desk.route {
             Section {
                 Toggle(desk.route == .vultr ? "Use only the free model on Vultr." :
-                       "I use free credits only, with auto top-up and paid extras off.", isOn: $desk.consent)
-                    .onChange(of: desk.consent) { enabled in
-                        if !enabled { CloudEnrollment.clear(); desk.stop("Cloud disabled.") }
-                        else {
-                            if let access = desk.cloudAccess, access.id == desk.savedAccessID {
-                                CloudEnrollment.remember(access, approved: true)
-                            }
-                            desk.status = "DeepSeek ready via \(desk.route.rawValue)."
-                        }
-                    }
+                       "I use free credits only, with auto top-up and paid extras off.",
+                       isOn: Binding(get: { desk.consent }, set: { desk.changeConsent($0) }))
                 Text(desk.route == .vultr ? "SkyDip checks the free rate on every request. No images or audio are sent." :
                      "SkyDip can use up to $4.50 in credits over 32 days. Review what you share before sending. Speech stays on your Mac.")
                     .font(.caption).foregroundStyle(.secondary)
