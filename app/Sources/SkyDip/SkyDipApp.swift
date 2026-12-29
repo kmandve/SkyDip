@@ -18,6 +18,30 @@ enum SkyDipApp {
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        if CommandLine.arguments.count == 2, CommandLine.arguments.last == "--check-saved-sail" {
+            app.setActivationPolicy(.prohibited)
+            Task { @MainActor in
+                do {
+                    let desk = Desk()
+                    guard CloudEnrollment.selected() == .sail else { throw SkyDipBlock.invalid }
+                    try desk.restoreCloud()
+                    guard desk.route == .sail, desk.consent, let access = desk.cloudAccess else {
+                        throw SkyDipBlock.invalid
+                    }
+                    defer { desk.service.stop() }
+                    _ = try await CloudAccess.check(.sail, access.key) { method, packet in
+                        try await desk.service.call(method, packet)
+                    }
+                    print("Saved Sail profile restored. Promotional balance and model access verified without inference.")
+                } catch {
+                    fputs("Couldn’t verify the saved Sail profile. Check Settings → Reasoning.\n", stderr)
+                    exit(1)
+                }
+                exit(0)
+            }
+            app.run()
+            return
+        }
         if CommandLine.arguments.contains("--connect-sail") || CommandLine.arguments.contains("--evaluate-sail") {
             app.setActivationPolicy(.prohibited)
             guard CommandLine.arguments.count == 3,
