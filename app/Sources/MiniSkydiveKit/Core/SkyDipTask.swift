@@ -44,7 +44,8 @@ public enum SkyDipStep: Equatable, Sendable {
             // The Task button must not turn a shortcut into an inference.
             if let command = SkyDipCommand.parse(goal) {
                 switch command {
-                case .nextTab, .previousTab, .newTab, .selectTab, .closeTab, .closeWindow, .quitApp, .scroll: return [.key(command)]
+                case .nextTab, .previousTab, .newTab, .selectTab, .closeTab, .closeWindow, .quitApp, .scroll,
+                     .web, .browserBack, .browserForward: return [.key(command)]
                 case .openApp(let bundle): return [.switchTo(bundle)]
                 case .blocked: throw SkyDipBlock.unauthorized
                 default: break
@@ -154,7 +155,8 @@ public enum SkyDipStep: Equatable, Sendable {
                 result.append(.consult(part))
             } else if let cmd = SkyDipCommand.parse(part) {
                 switch cmd {
-                case .nextTab, .previousTab, .newTab, .selectTab, .scroll, .find, .closeTab, .closeWindow, .quitApp:
+                case .nextTab, .previousTab, .newTab, .selectTab, .scroll, .find, .closeTab, .closeWindow, .quitApp,
+                     .web, .browserBack, .browserForward:
                     result.append(.key(cmd))
                 default: throw SkyDipBlock.unauthorized
                 }

@@ -66,6 +66,10 @@ extension Desk {
         let detail: String
         var alwaysReview = false
         switch command {
+        case .web(let request):
+            alwaysReview = true
+            let effect = request.query.map { "Search Google for “\($0)”" } ?? "Open this website"
+            detail = "\(effect) in the browser’s default profile.\n\n\(request.url.absoluteString)"
         case .draft(let value):
             alwaysReview = true
             detail = "Insert the following text without pressing Return.\n\n\(value)"

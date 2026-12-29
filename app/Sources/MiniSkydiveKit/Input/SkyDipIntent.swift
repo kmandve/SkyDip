@@ -10,7 +10,8 @@ public enum SkyDipIntent {
         "show ", "fill ", "mark ", "highlight ", "tell ", "compare ", "describe ", "explain ",
         "read ", "find ", "search ", "look ", "summarize ", "summarise ", "draft ", "make ",
         "sort ", "filter ", "focus ", "pull up ", "type ", "dictate ", "enter ", "replace ",
-        "use ", "check ", "navigate ", "locate ", "organize ", "browse ", "put ", "list "
+        "use ", "check ", "navigate ", "locate ", "organize ", "browse ", "put ", "list ",
+        "visit ", "take me to ", "google ", "go back", "go forward"
     ]
 
     static func literal(_ text: String) -> Bool {

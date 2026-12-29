@@ -92,7 +92,7 @@ public final class SkyDipInput: @unchecked Sendable {
             }
             guard let target, target.pid == scopedPID else { return .stale }
             switch command {
-            case .openApp, .calculate, .quitApp: return .unavailable
+            case .openApp, .calculate, .quitApp, .web: return .unavailable
             default: return SkyDipDesktop.perform(command, target, permit)
             }
         }
@@ -221,7 +221,7 @@ public final class SkyDipInput: @unchecked Sendable {
             guard count != 0, (-5...5).contains(count) else { return .unavailable }
         case .selectTab(let choice):
             guard choice.valid else { return .unavailable }
-        case .nextTab, .previousTab, .newTab, .closeTab: break
+        case .nextTab, .previousTab, .newTab, .closeTab, .browserBack, .browserForward, .web: break
         }
         let action: SkyDipCommand
         let repeats: Int
@@ -256,7 +256,7 @@ public final class SkyDipInput: @unchecked Sendable {
         let browser = SkyDipCommand.browsers.contains(bundle)
         switch action {
         case .openApp, .calculate: return true
-        case .newTab, .find, .closeTab: return browser
+        case .newTab, .find, .closeTab, .web, .browserBack, .browserForward: return browser
         case .selectProfile: return bundle == "com.google.Chrome"
         case .closeWindow(let id): return (id == nil || id == bundle) && SkyDipControls.allows(bundle)
         case .quitApp(let id): return id == bundle && bundle != "com.apple.finder" && SkyDipControls.allows(bundle)

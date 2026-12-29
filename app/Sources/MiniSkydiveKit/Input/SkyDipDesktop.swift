@@ -134,6 +134,10 @@ enum SkyDipDesktop {
             return tab(command, expected, window, permit)
         case .selectTab(let choice):
             return selectTab(choice, expected, window, permit)
+        case .web(let request):
+            return browse(request, expected, window, permit)
+        case .browserBack, .browserForward:
+            return history(back: command == .browserBack, expected, window, permit)
         case .closeWindow, .closeTab, .quitApp:
             return close(command, expected, window, permit)
         case .selectProfile(let profile, let owner):
@@ -418,6 +422,75 @@ enum SkyDipDesktop {
                   let role = AX.value(field, "AXRole") as? String else { return false }
             return ["AXTextField", "AXComboBox"].contains(role)
         }
+    }
+
+    /// Never use a tab title, typed address or the URL of a link in the page.
+    /// Do not follow descendants of a web area into frames or page content.
+    private static func document(_ window: AXUIElement) -> String? {
+        func address(_ value: AnyObject?) -> String? {
+            if let text = value as? String, !text.isEmpty { return text }
+            return (value as? URL)?.absoluteString
+        }
+        if let current = address(AX.value(window, "AXDocument")) { return current }
+        var found: String?
+        AX.search(window, limit: 95, seconds: 0.045) { node, role in
+            guard role == "AXWebArea", AX.value(node, "AXHidden") as? Bool != true,
+                  let current = address(AX.value(node, "AXURL")) else { return false }
+            found = current
+            return true
+        }
+        return found
+    }
+
+    private static func history(back: Bool, _ expected: SkyDipTarget,
+                                _ window: AXUIElement, _ permit: SkyDipPermit) -> SkyDipResult {
+        SkyDipInput.prepareBrowser(expected)
+        guard let before = document(window), let scheme = URL(string: before)?.scheme,
+              ["https", "http"].contains(scheme) else {
+            return .init(.denied, "I can’t verify the current web page. No shortcut sent.")
+        }
+        let original = tabStrip(window)
+        guard target(matching: expected.pid) == expected,
+              key(back ? kVK_ANSI_LeftBracket : kVK_ANSI_RightBracket, .maskCommand, expected, permit)
+        else { return .stale }
+        return verify(permit, seconds: 3, message: back ? "Went back." : "Went forward.") {
+            guard stillFocused(expected), let now = document(window), now != before,
+                  let scheme = URL(string: now)?.scheme, ["https", "http"].contains(scheme) else { return false }
+            if let original {
+                guard let active = tabs(original.group),
+                      CFEqual(active.tabs[active.selected], original.tabs[original.selected]) else { return false }
+            }
+            return true
+        }
+    }
+
+    /// Send a single reviewed HTTPS request to the currently running browser.
+    /// Never type in an address bar or press Return in a possibly changed field.
+    private static func browse(_ request: SkyDipWebRequest, _ expected: SkyDipTarget,
+                               _ window: AXUIElement, _ permit: SkyDipPermit) -> SkyDipResult {
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: expected.bundleID)
+        guard apps.count == 1, let app = apps.first, app.processIdentifier == expected.pid,
+              let url = app.bundleURL, Bundle(url: url)?.bundleIdentifier == expected.bundleID else {
+            return .init(.denied, "I can’t identify a single browser process.")
+        }
+        SkyDipInput.prepareBrowser(expected)
+        if let before = document(window), request.matches(before), target(matching: expected.pid) == expected {
+            return .init(.verified, "Already on that page.")
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = false
+        config.promptsUserIfNeeded = false
+        guard target(matching: expected.pid) == expected else { return .stale }
+        guard permit.issue({
+            NSWorkspace.shared.open([request.url], withApplicationAt: url, configuration: config) { _, _ in }
+        }) else { return .stopped }
+        let message = request.query == nil ? "Opened \(request.url.host ?? "the site")." : "Opened search results."
+        let result = verify(permit, seconds: 6, message: message) {
+            guard stillFocused(expected), let current = document(window) else { return false }
+            return request.matches(current)
+        }
+        if result.status == .unknown { return .init(.unknown, "Asked the browser to open it. I couldn’t confirm the address.") }
+        return result
     }
 
     private static func find(_ query: String, _ expected: SkyDipTarget, _ permit: SkyDipPermit) -> SkyDipResult {

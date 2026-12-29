@@ -611,6 +611,17 @@ final class Desk: ObservableObject {
         var prepared = command
         var needsReview = !confirmed
         guard drive else { throw SkyError("Control is off. Enable it in SkyDip settings.") }
+        if case .web = command, expected == nil, let foreground = NSWorkspace.shared.frontmostApplication,
+           foreground.processIdentifier == pid, !SkyDipWebRequest.supports(foreground.bundleIdentifier ?? "") {
+            // Use the default HTTPS browser, never a scheme handler suggested
+            // by the page. Only local activation precedes the URL review.
+            guard let web = URL(string: "https://example.org/"),
+                  let app = NSWorkspace.shared.urlForApplication(toOpen: web),
+                  let bundle = Bundle(url: app)?.bundleIdentifier, SkyDipWebRequest.supports(bundle)
+            else { throw SkyError("Bring Chrome or Safari forward and ask again.") }
+            return try await startSteps([.switchTo(bundle), .key(command)], scope: scope,
+                                        generation: generation, pid: pid)
+        }
         var target = expected
         switch command {
         case .openApp(let bundle):

@@ -7,6 +7,8 @@ public enum SkyDipCommand: Equatable, Sendable {
     case stop, pause, clearMarks
     case nextTab, previousTab, newTab
     case selectTab(SkyDipTabChoice)
+    case web(SkyDipWebRequest)
+    case browserBack, browserForward
     case closeTab, closeWindow(String?), quitApp(String)
     case selectProfile(SkyDipProfile, String)
     case find(String)
@@ -95,6 +97,8 @@ public enum SkyDipCommand: Equatable, Sendable {
              "open a new browser tab", "open a new tab and focus search",
              "open a new browser tab and focus search": return .newTab
         case "find", "find on page", "find in page": return .find("")
+        case "go back", "go back a page", "previous page", "browser back": return .browserBack
+        case "go forward", "go forward a page", "browser forward": return .browserForward
         case "close this window", "close the window", "close window", "close the current window",
              "close this app", "close the current app": return .closeWindow(nil)
         case "close this tab", "close the tab", "close tab", "close the current tab",
@@ -158,6 +162,7 @@ public enum SkyDipCommand: Equatable, Sendable {
                 return .openApp(bundle)
             }
         }
+        if !words.contains("actually"), let web = SkyDipWebRequest.parse(phrase) { return web }
         if words.contains("actually") || words.contains("terminal") || words.contains("shell") ||
             lower.contains("://") || lower.hasPrefix("run ") || lower.hasPrefix("write ") {
             return .blocked("Rephrase as one supported action.")
