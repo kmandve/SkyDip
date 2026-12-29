@@ -90,6 +90,12 @@ struct SkyDipWhisperTests {
         }
         let pack = try #require(installed)
         defer { pack.retire(immediate: true) }
+        // Optional matched diagnostic. The third recognizer uses the same
+        // saved bytes after release timing has stopped. Never run a command.
+        let compareThree = personal && env["SKYDIP_COMPARE_THREE"] == "1"
+        let third = compareThree ? try SkyDipVoiceMatrix.voicePack() : nil
+        if compareThree { try #require(third != nil && pack.engine == .qwen) }
+        defer { third?.retire(immediate: true) }
         let speech = SkyDipSpeech()
         speech.boostQuietSpeech = true
         speech.compareHeld = true
@@ -133,6 +139,14 @@ struct SkyDipWhisperTests {
             delay.append(elapsed)
             speech.stop()
             let selected = personal ? heard.map { WhisperRouting($0) } : nil
+            var thirdText: String?
+            if let third {
+                thirdText = await withCheckedContinuation { continuation in
+                    if !third.decode(clip.pcm, reply: { continuation.resume(returning: $0) }) {
+                        continuation.resume(returning: nil)
+                    }
+                }
+            }
             let reference = Self.words(clip.reference)
             var missed = [Int]()
             for (index, text) in [heard?.apple, heard?.second].enumerated() {
@@ -164,6 +178,21 @@ struct SkyDipWhisperTests {
                         conflicting += 1
                     }
                 default: review += 1
+                }
+                if compareThree, let heard {
+                    let variants = [heard.apple, heard.second ?? "", thirdText ?? ""]
+                    let distance = variants.map { Self.distance(reference, Self.words($0)) }
+                    let equal = variants.map { Self.matchingAction(clip.reference, $0) ? 1 : 0 }
+                    let pairwise = [(0, 1), (0, 2), (1, 2)].map {
+                        Self.distance(Self.words(variants[$0.0]), Self.words(variants[$0.1]))
+                    }
+                    let first = variants.map { Self.words($0).first == reference.first ? 1 : 0 }
+                    let last = variants.map { Self.words($0).last == reference.last ? 1 : 0 }
+                    let recognized = variants.map { VoiceReadback($0).kind == .command ? 1 : 0 }
+                    let routed: Int
+                    if case .route(let text) = decision { routed = text == heard.apple ? 1 : 2 }
+                    else { routed = 0 }
+                    print("score3 id=\(clip.id) errors=\(distance) equal=\(equal) pair=\(pairwise) first=\(first) last=\(last) direct=\(recognized) picked=\(routed)")
                 }
             }
             if heard?.engine == pack.engine { settled += 1 }
