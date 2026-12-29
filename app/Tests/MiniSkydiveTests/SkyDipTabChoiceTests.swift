@@ -31,6 +31,16 @@ struct SkyDipTabChoiceTests {
     }
 
     @Test func wholeTitleOrUniqueWordsOnly() throws {
+        #expect(SkyDipCommand.parse("Go to the other tab") == .selectTab(.other))
+        #expect(SkyDipCommand.parse("Switch back to the other tab") == .selectTab(.other))
+        #expect(SkyDipCommand.parse("Switch to the tab with my itinerary") == .selectTab(.title("itinerary")))
+        #expect(SkyDipCommand.parse("Take me to the tab showing the sales report") == .selectTab(.title("sales report")))
+        #expect(SkyDipCommand.parse("Switch to the tab named Other") == .selectTab(.title("other")))
+        #expect(try SkyDipTabChoice.other.resolve(["A", "B"], selected: 0) == 1)
+        #expect(try SkyDipTabChoice.other.resolve(["A", "B"], selected: 1) == 0)
+        #expect(throws: SkyDipBlock.ambiguous) { try SkyDipTabChoice.other.resolve(["A", "B", "C"], selected: 0) }
+        #expect(throws: SkyDipBlock.ambiguous) { try SkyDipTabChoice.other.resolve(["A", "B"], selected: nil) }
+        #expect(throws: SkyDipBlock.ambiguous) { try SkyDipTabChoice.other.resolve(["A"], selected: 0) }
         let titles = ["Meeting notes – Work", "SkyDip · GitHub", "Calendar", "Calendar – Alex", "My Inbox – Mail"]
         #expect(try SkyDipTabChoice.title("work").resolve(titles) == 0)
         #expect(try SkyDipTabChoice.title("github").resolve(titles) == 1)

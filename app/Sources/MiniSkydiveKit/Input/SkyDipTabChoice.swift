@@ -5,6 +5,7 @@ import Foundation
 public enum SkyDipTabChoice: Equatable, Sendable {
     case position(Int)
     case last
+    case other
     case title(String)
 
     private static let ordinals = ["first", "second", "third", "fourth", "fifth", "sixth",
@@ -18,7 +19,8 @@ public enum SkyDipTabChoice: Equatable, Sendable {
         else { return nil }
         var phrase = text
         var directed = false
-        for prefix in ["switch to ", "go to ", "take me to ", "select ", "jump to ", "show "] where phrase.hasPrefix(prefix) {
+        for prefix in ["switch to ", "go to ", "take me to ", "select ", "jump to ", "show ",
+                       "switch back to ", "go back to ", "take me back to "] where phrase.hasPrefix(prefix) {
             phrase.removeFirst(prefix.count)
             directed = true
             break
@@ -33,6 +35,12 @@ public enum SkyDipTabChoice: Equatable, Sendable {
                 target.removeFirst(lead.count)
                 return titleIsValid(target) ? .title(target) : nil
             }
+            for lead in ["showing ", "containing ", "with ", "that has "] where directed && target.hasPrefix(lead) {
+                target.removeFirst(lead.count)
+                if target.hasPrefix("my ") { target.removeFirst(3) }
+                else if target.hasPrefix("the ") { target.removeFirst(4) }
+                return titleIsValid(target) ? .title(target) : nil
+            }
             if target.hasPrefix("number ") { target.removeFirst(7) }
             if target.hasPrefix("#") { target.removeFirst() }
             if let n = cardinal.firstIndex(of: target) { return .position(n + 1) }
@@ -42,6 +50,7 @@ public enum SkyDipTabChoice: Equatable, Sendable {
         guard directed, phrase.hasSuffix(" tab") else { return nil }
         let value = String(phrase.dropLast(phrase.hasSuffix(" browser tab") ? 12 : 4))
         if value == "last" || value == "rightmost" { return .last }
+        if value == "other" { return .other }
         if value == "leftmost" { return .position(1) }
         if let n = ordinals.firstIndex(of: value) { return .position(n + 1) }
         if value.count >= 3, let n = number(String(value.dropLast(2))) {
@@ -61,7 +70,7 @@ public enum SkyDipTabChoice: Equatable, Sendable {
     var valid: Bool {
         switch self {
         case .position(let n): return (1...100).contains(n)
-        case .last: return true
+        case .last, .other: return true
         case .title(let label): return Self.titleIsValid(label)
         }
     }
@@ -72,13 +81,16 @@ public enum SkyDipTabChoice: Equatable, Sendable {
             && !value.unicodeScalars.contains(where: { $0.properties.isBidiControl || CharacterSet.controlCharacters.contains($0) })
     }
 
-    func resolve(_ labels: [String]) throws -> Int {
+    func resolve(_ labels: [String], selected: Int? = nil) throws -> Int {
         guard valid, !labels.isEmpty, labels.count <= 100 else { throw SkyDipBlock.invalid }
         switch self {
         case .position(let n):
             guard n <= labels.count else { throw SkyDipBlock.invalid }
             return n - 1
         case .last: return labels.count - 1
+        case .other:
+            guard labels.count == 2, let selected, labels.indices.contains(selected) else { throw SkyDipBlock.ambiguous }
+            return 1 - selected
         case .title(let title):
             let names = labels.map(SkyDipCandidate.normalized)
             guard !names.contains("") else { throw SkyDipBlock.ambiguous }

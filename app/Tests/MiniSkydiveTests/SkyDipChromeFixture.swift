@@ -77,6 +77,8 @@ struct SkyDipChromeFixture {
             }
             let last = try await speak("Go to the last tab")
             #expect(last == "Switched to tab 2." || last == "Already on tab 2.")
+            let other = try await speak("Go to the other tab")
+            #expect(other == "Switched to tab 1.")
             let closed = try await speak("Close this tab")
             #expect(closed == "Closed the tab.")
         }

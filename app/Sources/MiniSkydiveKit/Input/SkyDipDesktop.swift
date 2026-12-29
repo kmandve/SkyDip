@@ -367,8 +367,11 @@ enum SkyDipDesktop {
             }
         }
         let index: Int
-        do { index = try choice.resolve(names) }
+        do { index = try choice.resolve(names, selected: before.selected) }
         catch SkyDipBlock.ambiguous {
+            if choice == .other {
+                return .init(.denied, "I see \(before.tabs.count) tabs. Say the title or tab number.")
+            }
             return .init(.denied, "I can’t identify a single tab by that name. Say its number instead.")
         } catch {
             return .init(.denied, "No matching tab here. There are \(before.tabs.count) tabs in this window.")

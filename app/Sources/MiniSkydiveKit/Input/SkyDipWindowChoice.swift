@@ -43,7 +43,7 @@ public enum SkyDipWindowChoice: Equatable, Sendable {
             "list all windows", "show me my windows", "show me all my windows", "show me all windows",
             "list my windows", "show window picker", "window picker"].contains(phrase) { return .list }
         var directed = false
-        for lead in ["switch back to ", "switch to ", "move to ", "go back to ", "go to ", "take me to ",
+        for lead in ["switch back to ", "switch to ", "move to ", "go back to ", "go to ", "take me to ", "take me back to ",
                      "get me to ", "bring back ", "jump back to ", "return to ",
                      "jump to ", "select ", "bring ", "open ", "show ", "choose ", "focus "]
             where phrase.hasPrefix(lead) {
@@ -52,11 +52,15 @@ public enum SkyDipWindowChoice: Equatable, Sendable {
             break
         }
         if directed {
-            for lead in ["my ", "the "] where phrase.hasPrefix(lead) { phrase.removeFirst(lead.count) }
+            for lead in ["my ", "the ", "that "] where phrase.hasPrefix(lead) { phrase.removeFirst(lead.count) }
+            if ["window i was just on", "window i was just in", "window i was just using",
+                "window i was on", "window i was in", "window i had open", "window i just left"].contains(phrase) { return .recent }
+            if ["app i was just using", "app i was just in", "app i was using", "app i was in",
+                "app i just left"].contains(phrase) { return .otherApp }
         }
         switch phrase {
         case "switch windows", "change windows", "previous window", "next window", "last window",
-             "switch back", "last open window": return .recent
+             "switch back", "toggle windows", "toggle between windows", "last open window": return .recent
         case "previous app", "last app", "other app", "next app", "switch apps", "switch applications",
              "previous application", "last application", "switch app", "another app": return .otherApp
         case "other window", "another window": return .other(nil)
