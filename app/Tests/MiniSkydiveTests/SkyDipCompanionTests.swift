@@ -6,6 +6,25 @@ import Testing
 
 @MainActor
 struct SkyDipCompanionTests {
+    @Test func ambiguousSpeechHasNoActionOrModelAuthority() {
+        let desk = Desk()
+        desk.drive = true
+        desk.direct = true
+        desk.run("Switch to the next time.", spoken: true)
+        #expect(!desk.working && desk.suggestion == "Next tab" && desk.review == nil && !desk.didVerifyInput)
+        desk.stop()
+        #expect(desk.suggestion == nil)
+        desk.run("Previous time.", spoken: true)
+        #expect(!desk.working && desk.suggestion == "Previous tab")
+        desk.privacyPause()
+        #expect(desk.suggestion == nil)
+        for transcript in ["Next time we’ll open a new tab", "Next time?", "Change my time",
+                           "Do not go to the previous time", "Can we meet next time", "Open Chrome",
+                           "How do I switch to the next tab?", "Close this tag"] {
+            #expect(SkyDipSpeech.suggestedTab(for: transcript) == nil)
+        }
+    }
+
     @Test func safetyStatesAndLiveStatus() {
         let desk = Desk()
         #expect(CompanionPhase(desk).label == "Voice off")

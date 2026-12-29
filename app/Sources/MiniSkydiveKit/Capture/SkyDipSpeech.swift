@@ -77,6 +77,20 @@ public final class SkyDipSpeech {
             && ["time", "tap", "tag", "chat", "tad", "cab", "pad", "top"].contains(last)
     }
 
+    /// Offer a repair for an uncertain navigation transcript. The caller
+    /// must wait for an explicit user gesture and must not route this to AI.
+    public static func suggestedTab(for text: String) -> String? {
+        guard ambiguous(text) else { return nil }
+        let stem = wordsToVerify(text).dropLast().joined(separator: " ")
+        let proposal = SkyDipIntent.canonical(stem + " tab")
+        switch SkyDipCommand.parse(proposal) {
+        case .nextTab: return "Next tab"
+        case .previousTab: return "Previous tab"
+        case .newTab: return "New tab"
+        default: return nil
+        }
+    }
+
     /// Two independent recognizers must agree on the request except for the
     /// ambiguous sound. Never add a click, close, launch or free-form task.
     static func verified(_ primary: String, by other: String?) -> String {

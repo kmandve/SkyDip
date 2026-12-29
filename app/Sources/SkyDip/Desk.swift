@@ -85,6 +85,9 @@ final class Desk: ObservableObject {
     @Published var shareWindow = false
     @Published var fallbackReason = ""
     @Published var issue = false
+    @Published private(set) var suggestion: String?
+    private var suggestionPID: pid_t?
+    private var suggestionExpires: TimeInterval = 0
     @Published var didVerifyInput = false
     @Published var responseRoute: Route?
     var sentImage = false
@@ -143,6 +146,8 @@ final class Desk: ObservableObject {
             fallbackReason = ""
             issue = false
             didVerifyInput = false
+            suggestion = nil
+            suggestionPID = nil
             responseRoute = nil
         }
     }
@@ -176,6 +181,7 @@ final class Desk: ObservableObject {
         if screen && working { return "Reading active window" }
         if working { return "Working" }
         if canContinue { return "Paused" }
+        if suggestion != nil { return "Check what I heard" }
         if issue { return "Needs attention" }
         if mayCollapse { return status }
         if !answer.isEmpty { return routeLabel }
@@ -195,6 +201,7 @@ final class Desk: ObservableObject {
             self.reference = nil
             if !self.interrupting {
                 self.caption = ""
+                self.suggestion = nil
                 self.didVerifyInput = false
                 self.issue = false
                 self.sampleDuringSpeech()
@@ -441,6 +448,17 @@ final class Desk: ObservableObject {
         SkyDipIntent.replacement(in: text) != nil || ["only ", "except ", "skip "].contains(where: text.hasPrefix)
     }
 
+    func acceptSuggestion() {
+        guard let suggestion, !paused, !working, review == nil, drive else { return }
+        guard uptime <= suggestionExpires, let pid = suggestionPID,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            self.suggestion = nil
+            status = "Switch back and say the request again."
+            return
+        }
+        run(suggestion)
+    }
+
     func run(_ raw: String, spoken: Bool = false) {
         let text = SkyDipIntent.canonical(raw)
         guard !text.isEmpty, !paused else { return }
@@ -504,6 +522,13 @@ final class Desk: ObservableObject {
         interaction = id
         let generation = input.generation
         let pid = drive ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+        if spoken, let suggested = SkyDipSpeech.suggestedTab(for: text) {
+            suggestion = suggested
+            suggestionPID = pid
+            suggestionExpires = uptime + 15
+            status = "Did you mean “\(suggested.lowercased())”?"
+            return
+        }
         working = true
         status = "Checking the request…"
         lastRequestFinished = nil

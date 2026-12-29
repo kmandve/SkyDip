@@ -286,6 +286,8 @@ struct Companion: View {
                 Button("Voice settings", action: desk.showVoiceSettings).controlSize(.small)
             } else if !desk.drive {
                 Button("Set up", action: desk.showSettings).controlSize(.small).buttonStyle(.borderedProminent)
+            } else if let suggestion = desk.suggestion {
+                Button(suggestion, action: desk.acceptSuggestion).controlSize(.small).buttonStyle(.borderedProminent)
             } else if desk.canContinue && !desk.working {
                 Button("Discard") { desk.stop("Task discarded.") }.controlSize(.small)
                 Button("Continue") { desk.run("Continue task") }.controlSize(.small).buttonStyle(.borderedProminent)
