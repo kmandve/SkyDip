@@ -126,12 +126,12 @@ class Session:
             return await asyncio.to_thread(_mail, data)
         if method in ("workbook.inspect", "workbook.preview"):
             return await asyncio.to_thread(_workbook, method, data)
-        if method in ("vercel.check", "sail.check"):
-            from .providers import check_sail, check_vercel, ProviderError
+        if method in ("vercel.check", "sail.check", "vultr.check"):
+            from .providers import check_sail, check_vercel, check_vultr, ProviderError
             if set(data) != {"api_key"}:
                 raise Invalid("The access check accepts only an API key.")
             try:
-                check = check_sail if method == "sail.check" else check_vercel
+                check = {"sail.check": check_sail, "vercel.check": check_vercel, "vultr.check": check_vultr}[method]
                 return await check(_text(data, "api_key", 1024))
             except ProviderError as e:
                 raise Invalid(str(e)[:200]) from None
@@ -143,13 +143,15 @@ class Session:
         if not isinstance(options, dict) or options.get("consent") is not True:
             raise Invalid("Enable a verified free profile first.")
         provider = _text(options, "provider", 16)
-        if provider not in ("vercel", "sail") or options.get("dedicated_free") is not True or options.get("auto_billing") is not False:
+        if provider not in ("vercel", "sail", "vultr") or options.get("dedicated_free") is not True or options.get("auto_billing") is not False:
             raise Invalid("Only a dedicated free account with billing disabled is allowed.")
         if provider == "sail" and options.get("automatic_sail") is not True and options.get("sail_rates_verified") is not True:
             raise Invalid("Confirm Sail Starter ASAP pricing and no surcharges.")
         flag = "automatic_" + provider
-        if ("automatic_sail" if provider == "vercel" else "automatic_vercel") in options:
+        if any(key.startswith("automatic_") and key != flag for key in options):
             raise Invalid("Mismatched cloud settings.")
+        if provider == "vultr" and (options.get(flag) is not True or options.get("allow_images") is not False or "jpeg" in data):
+            raise Invalid("Vultr Free is available for text only.")
         automatic = options.get(flag, False)
         if automatic is not False and (
             automatic is not True or
@@ -179,6 +181,7 @@ class Session:
                 await self.close()
                 profile = Profile(provider=provider, automatic_vercel=automatic and provider == "vercel",
                                   automatic_sail=automatic and provider == "sail",
+                                  automatic_vultr=automatic and provider == "vultr",
                                   account="SkyDip" if automatic else _text(options, "account", 128),
                                   api_key=_text(options, "api_key", 1024),
                                   cycle_end=0 if automatic else options["cycle_end"],
@@ -191,7 +194,7 @@ class Session:
             # DeepSeek counts private reasoning against the completion
             # budget. Leave room for a complete action, even on low effort.
             tokens, deadline = (2048, 18.0) if effort == "high" else (256, 6.0)
-            if automatic and provider == "sail":
+            if automatic and provider in ("sail", "vultr"):
                 tokens, deadline = {"none": (512, 7.0), "low": (1024, 12.0),
                                     "high": (2048, 18.0)}[effort]
             answer = await self.provider.complete(prompt, images=images, effort=effort,

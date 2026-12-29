@@ -248,6 +248,46 @@ def test_sail_unknown_server_failure_stays_reserved(tmp_path):
     assert D(provider.budget()["pending"]) > 0
 
 
+def test_vultr_free_text_enrollment_and_price_lock(tmp_path):
+    from skydive_agent.skydip.providers import check_vultr
+    service = Service()
+    async def transport(request):
+        if request.url.path == "/v1/health":
+            assert request.headers["Authorization"] == "Bearer vultr-fixture"
+            return httpx.Response(200, json={"status": "healthy"})
+        return await service(request)
+    assert asyncio.run(check_vultr("vultr-fixture", transport=httpx.MockTransport(transport))) == {
+        "model": VULTR, "free": True}
+    assert not service.posts
+    p = profile("vultr", account="SkyDip", cycle_end=0, free_usd="0", automatic_vultr=True)
+    assert ask(service.client(tmp_path / "db", p), effort="none") == "café"
+    body = json.loads(service.posts[0].content)
+    assert body["model"] == VULTR and body["reasoning_effort"] == "low"
+    assert isinstance(body["messages"][0]["content"], str)
+    with pytest.raises(ProviderError):
+        ask(service.client(tmp_path / "db", p), images=(IMAGE,))
+    with pytest.raises(ProviderError):
+        replace(p, allow_images=True).validate()
+    for update in ({"requires_funding": True}, {"id": VULTR.split(":")[0]},
+                   {"pricing": {"prompt":"0","completion":"0","request":"0.001"}}):
+        old = service.vultr["data"][0].copy()
+        service.vultr["data"][0].update(update)
+        with pytest.raises(ProviderError):
+            ask(service.client(tmp_path / "db", p))
+        service.vultr["data"][0] = old
+    assert len(service.posts) == 1
+
+
+def test_vultr_key_cannot_be_validated_by_public_catalog():
+    from skydive_agent.skydip.providers import check_vultr
+    async def transport(request):
+        if request.url.path == "/v1/health":
+            return httpx.Response(401)
+        return await Service()(request)
+    with pytest.raises(ProviderError, match="key"):
+        asyncio.run(check_vultr("vultr-fixture", transport=httpx.MockTransport(transport)))
+
+
 def test_vultr_free_synthetic_only(tmp_path):
     service = Service()
     with pytest.raises(ProviderError):

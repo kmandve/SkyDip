@@ -67,7 +67,7 @@ extension Desk {
         if route != .local, consent, cloudAccess?.route == route {
             let image = frame
             let jpeg: Data?
-            if images && shareWindow && image != nil {
+            if images && shareWindow && route.permitsWindow && image != nil {
                 jpeg = await Task.detached(priority: .userInitiated) { image?.windowJPEG() }.value
             } else { jpeg = nil }
             try guardCurrent(scope)
@@ -113,7 +113,7 @@ extension Desk {
         if waiting > 0 {
             throw SkyError("\(route.rawValue) is at its request limit. Try again in \(waiting) seconds.", retryAfter: waiting)
         }
-        let permitsImages = images && shareWindow && crop != nil
+        let permitsImages = images && shareWindow && route.permitsWindow && crop != nil
         let grant = taskSharing
         let covered = grant?.allows(scope: scope, profile: access.id, target: target,
                                     images: false, now: uptime) == true
@@ -141,7 +141,7 @@ extension Desk {
                   await input.target() == target else { throw SkyDipBlock.changed }
         }
         try guardCurrent(scope)
-        let attachment = sendPixels && images && shareWindow ? crop : nil
+        let attachment = sendPixels && images && shareWindow && route.permitsWindow ? crop : nil
         let profile: JSONObject = [
             "provider": provider, "consent": true, "dedicated_free": true,
             "auto_billing": false, "allow_images": attachment != nil,
@@ -160,7 +160,9 @@ extension Desk {
         }
         try guardCurrent(scope)
         sentImage = attachment != nil
-        if let b = reply["budget"] as? [String: String] {
+        if route == .vultr {
+            spending = "Vultr Free · Text only"
+        } else if let b = reply["budget"] as? [String: String] {
             spending = "Free credits remaining in SkyDip · $\(b["remaining"] ?? "—")"
         }
         guard let value = reply["answer"] as? String else { throw SkyDipBlock.invalid }

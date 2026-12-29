@@ -60,6 +60,7 @@ struct OptionsView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: Self.width, height: Self.height)
+        .background(Color(nsColor: .windowBackgroundColor))
         .tint(MSDesign.indigo)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refreshPermissions() }
         .onDisappear { desk.rememberPreferences() }
@@ -179,6 +180,7 @@ struct OptionsView: View {
                 Picker("Reasoning", selection: $desk.route) {
                     Text("On this Mac").tag(Route.local)
                     Text("Sail").tag(Route.sail)
+                    Text("Vultr").tag(Route.vultr)
                     Text("Vercel").tag(Route.vercel)
                 }.pickerStyle(.segmented).labelsHidden()
                     .disabled(desk.working)

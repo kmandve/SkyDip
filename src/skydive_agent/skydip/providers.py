@@ -50,6 +50,7 @@ class Profile:
     sail_rates_verified: bool = False
     automatic_vercel: bool = False
     automatic_sail: bool = False
+    automatic_vultr: bool = False
 
     def validate(self) -> Account:
         # Admission APIs don't distinguish every billing source. Enrollment
@@ -60,6 +61,12 @@ class Profile:
         if (not isinstance(self.account, str) or not self.account.strip() or
                 not isinstance(self.api_key, str) or not re.fullmatch(r"[!-~]{1,4096}", self.api_key)):
             raise ProviderError("Missing provider account or key.")
+        if self.automatic_vultr is not False:
+            if (self.automatic_vultr is not True or self.provider != "vultr" or self.account != "SkyDip"
+                    or self.cycle_end != 0 or self.free_usd != "0" or self.allow_images is not False
+                    or self.automatic_vercel is not False or self.automatic_sail is not False):
+                raise ProviderError("Vultr Free is available for text only.")
+            return Account("vultr", "SkyDip", None, Decimal(0))
         if self.automatic_vercel is not False or self.automatic_sail is not False:
             if ((self.automatic_sail is not (self.provider == "sail")) or
                     (self.automatic_vercel is not (self.provider == "vercel")) or
@@ -129,6 +136,8 @@ def _verify_particle(catalog: dict, endpoints: dict, model: str, effort: str) ->
 async def _read_metadata(client: httpx.AsyncClient, path: str) -> dict:
     response = await client.get(path)
     if response.status_code != 200:
+        if response.request.url.host == "api.vultrinference.com" and response.status_code in (401, 403):
+            raise ProviderError("Vultr rejected this key. Use an active serverless inference key.")
         if response.request.url.host == "api.sailresearch.com":
             reasons = {
                 401: "Sail rejected this key. Paste an active key from Sail.",
@@ -150,6 +159,39 @@ async def _read_metadata(client: httpx.AsyncClient, path: str) -> dict:
     result = json.loads(response.content, parse_float=Decimal, object_pairs_hook=_unique_object)
     _check(isinstance(result, dict))
     return result
+
+
+def _verify_vultr(catalog: dict, effort: str) -> None:
+    model = _MODELS["vultr"][1]
+    row = _row(catalog["data"], "id", model)
+    prices = row["pricing"]
+    _check(model.endswith(":free") and row["requires_funding"] is False and
+           {"prompt", "completion"} <= prices.keys() and all(dollars(value) == 0 for value in prices.values()))
+    limits = row["rate_limits"]["text"]
+    _check(limits["requests_per_minute"] >= 30 and limits["concurrent_requests"] >= 4)
+    _check(effort in row["reasoning"]["supported_efforts"])
+
+
+async def check_vultr(api_key: str, *, transport: httpx.AsyncBaseTransport | None = None) -> dict:
+    if not isinstance(api_key, str) or not re.fullmatch(r"[!-~]{6,1024}", api_key) or api_key.startswith("vck_"):
+        raise ProviderError("Use a Vultr Serverless Inference key.")
+    origin, model = _MODELS["vultr"]
+    try:
+        async with asyncio.timeout(12), httpx.AsyncClient(
+            base_url=origin, transport=transport, trust_env=False, follow_redirects=False,
+            headers={"Authorization": "Bearer " + api_key}, timeout=httpx.Timeout(10, connect=4),
+        ) as client:
+            # The catalog is public, so check the protected health route too.
+            health, catalog = await asyncio.gather(
+                _read_metadata(client, "/v1/health"), _read_metadata(client, "/v1/models?format=openrouter"))
+            _check(isinstance(health.get("status"), str) and bool(health["status"]))
+            _verify_vultr(catalog, "low")
+            _verify_vultr(catalog, "high")
+            return {"model": model, "free": True}
+    except (TimeoutError, httpx.HTTPError):
+        raise ProviderError("Cannot reach Vultr. Check your connection and retry.") from None
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        raise ProviderError("Could not verify the Vultr Free model. Stay local.") from None
 
 
 async def _vercel_metadata(client: httpx.AsyncClient, cached: tuple[float, dict, dict] | None,
@@ -366,12 +408,7 @@ class Provider:
             _check(summary["available"] is True and summary["balance_unavailable"] is False)
             balance = dollars(summary["balance"]) / 100
         else:
-            row = _row((await _read_metadata(self._client, "/v1/models?format=openrouter"))["data"], "id", self._model)
-            _check(row["requires_funding"] is False and
-                   all(dollars(row["pricing"][k]) == 0 for k in ("prompt", "completion")))
-            limits = row["rate_limits"]["text"]
-            _check(limits["requests_per_minute"] >= 30 and limits["concurrent_requests"] >= 4)
-            _check(effort in row["reasoning"]["supported_efforts"])
+            _verify_vultr(await _read_metadata(self._client, "/v1/models?format=openrouter"), effort)
             return Decimal(0)
         self._balance = balance
         _check(Decimal(0) < balance <= 5)
@@ -384,7 +421,9 @@ class Provider:
         _check(prompt.strip() != "" and text_bytes <= 65536)
         _check(type(max_tokens) is int and 1 <= max_tokens <= 8192)
         _check(effort in ("none", "low", "high", "max"))
-        if profile.provider == "vultr" and synthetic is not True:
+        if profile.automatic_vultr and images:
+            raise ProviderError("Vultr Free is available for text only.")
+        if profile.provider == "vultr" and not profile.automatic_vultr and synthetic is not True:
             raise ProviderError("Vultr accepts synthetic experiments only. Media may be cached.")
         if images and (profile.allow_images is not True or len(images) > 6):
             raise ProviderError("Images require permission and a maximum of six attachments.")
@@ -482,6 +521,8 @@ class Provider:
         try:
             _check(math.isfinite(timeout) and 0 < timeout <= 120 and not self._client.is_closed)
             self._profile.validate()
+            if self._profile.automatic_vultr and effort == "none":
+                effort = "low"
             body, upper = self._body(prompt, images, effort, max_tokens, synthetic)
             cooldown = self._limited_until - time.monotonic()
             if cooldown > 0:

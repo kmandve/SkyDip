@@ -66,8 +66,9 @@ extension Desk {
         let key = try CloudAccess.validated(saved, for: provider)
         route = provider
         cloudAccess = CloudAccess(route: provider, key: key, balance: CloudEnrollment.balance(defaults))
+        savedAccessID = cloudAccess?.id
         consent = true
-        cloudMessage = "Saved in Keychain. Credit is checked before each request."
+        cloudMessage = "Saved in Keychain. Free access is checked before each request."
     }
 
     func restorePreferences(_ prefs: UserDefaults = .standard) {

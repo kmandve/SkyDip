@@ -6,6 +6,24 @@ import Testing
 
 @MainActor
 struct SkyDipCloudTests {
+    @Test func vultrFreeRequiresPinnedModelAndActiveKey() async throws {
+        let access = try await CloudAccess.check(.vultr, "vultr-test-key") { method, data in
+            #expect(method == "vultr.check" && data.keys.count == 1)
+            return ["model": "deepseek-v4.1-flash-1214:free", "free": true]
+        }
+        #expect(access.route == .vultr && !access.route.permitsWindow)
+        #expect(Route.sail.permitsWindow && Route.vercel.permitsWindow)
+        await #expect(throws: SkyDipBlock.invalid) {
+            try await CloudAccess.check(.vultr, "vultr-test-key") { _, _ in
+                ["model": "deepseek-v4.1-flash-1214", "free": true]
+            }
+        }
+        await #expect(throws: SkyDipBlock.invalid) {
+            try await CloudAccess.check(.vultr, "vultr-test-key") { _, _ in
+                ["model": Route.vultr.model, "free": false]
+            }
+        }
+    }
     @Test func accessCheckSendsOnlyTheKey() async throws {
         let access = try await CloudAccess.check(.vercel, "  vck_testFixture\n") { method, data in
             #expect(method == "vercel.check")

@@ -4,7 +4,8 @@ import MiniSkydiveKit
 import os
 
 enum Route: String, CaseIterable {
-    case local = "On this Mac", sail = "Sail", vercel = "Vercel"
+    case local = "On this Mac", sail = "Sail", vultr = "Vultr", vercel = "Vercel"
+    var permitsWindow: Bool { self == .sail || self == .vercel }
 }
 
 struct Review: Identifiable {
@@ -82,6 +83,7 @@ final class Desk: ObservableObject {
     @Published var answer = ""
     @Published var route: Route = .local
     @Published var cloudAccess: CloudAccess?
+    @Published var savedAccessID: UUID?
     @Published var cloudMessage = ""
     @Published var checkingAccess = false
     @Published var credential = ""
@@ -704,7 +706,7 @@ final class Desk: ObservableObject {
             }
             let context = String(decoding: encoded, as: UTF8.self)
             let canPoint = !readOnly && selecting && !marking && capture != nil &&
-                (route == .local ? SkyVision.supportsVision : shareWindow)
+                (route == .local ? SkyVision.supportsVision : shareWindow && route.permitsWindow)
             let allowed = readOnly ? "answer, clarify" : "answer, clarify" + (canPoint ? ", point" : "") +
                 (selecting ? ", choose" : "") + (drafting ? ", draft" : "") +
                 (navigate ? ", down, up, next, previous" : "")

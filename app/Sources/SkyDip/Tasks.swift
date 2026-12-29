@@ -199,7 +199,7 @@ extension Desk {
     }
 
     private func decision(_ goal: String, job: SkyDipProgress, page: TaskPage, scope: UUID) async throws -> SkyDipChoice {
-        let pixels = page.image != nil && (route == .local ? SkyVision.supportsVision : shareWindow)
+        let pixels = page.image != nil && (route == .local ? SkyVision.supportsVision : shareWindow && route.permitsWindow)
         let items = page.view.candidates
         let proposals = job.proposals(for: goal, candidates: items)
         // Never infer offered IDs from a count after filtering. URLs and

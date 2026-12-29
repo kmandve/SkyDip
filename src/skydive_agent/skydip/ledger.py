@@ -50,6 +50,8 @@ class Account:
     cap: Decimal
 
     def __post_init__(self) -> None:
+        if self.provider == "vultr" and self.expires is None and self.account == "SkyDip" and self.cap == Decimal(0):
+            return
         if self.expires is None and (
             self.provider not in ("vercel", "sail") or self.account != "SkyDip"
             or not isinstance(self.cap, Decimal) or dollars(self.cap) != _CAP
@@ -91,7 +93,7 @@ class Ledger:
                 reserved INTEGER NOT NULL, charged INTEGER NOT NULL,
                 status TEXT NOT NULL, generation TEXT)""")
             db.execute("CREATE INDEX IF NOT EXISTS by_cycle ON attempts(scope, cycle)")
-            if account.expires is None:
+            if account.expires is None and account.provider != "vultr":
                 db.execute("""CREATE TABLE IF NOT EXISTS vercel_balances(
                     attempt TEXT PRIMARY KEY, ceiling INTEGER NOT NULL, settled REAL)""")
             previous = db.execute(
@@ -119,7 +121,7 @@ class Ledger:
             (self.scope, self.cycle),
         ).fetchone()
         remaining = min(cap, self.cap)
-        if self.account.expires is None:
+        if self.account.expires is None and self.account.provider != "vultr":
             # Count every unresolved attempt, then count actual charges for
             # 32 days from settlement, including late reconciliations.
             cutoff = now - _WINDOW
@@ -216,7 +218,7 @@ class Ledger:
                 raise ProviderError("Invalid or already settled provider attempt.")
             db.execute("UPDATE attempts SET charged=?,status=? WHERE id=?",
                        (actual, "estimated" if estimated else "confirmed", attempt))
-            if self.account.expires is None:
+            if self.account.expires is None and self.account.provider != "vultr":
                 db.execute("UPDATE vercel_balances SET settled=? WHERE attempt=?",
                            (time.time(), attempt))
             if actual > row[0]:

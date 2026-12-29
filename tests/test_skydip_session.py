@@ -92,6 +92,29 @@ def calls(monkeypatch):
     return requests
 
 
+def test_only_automatic_text_requests_can_use_vultr(tmp_path, calls):
+    async def exercise():
+        session = Session(tmp_path / "db")
+        data = _reason()
+        data["profile"] = dict(provider="vultr", consent=True, dedicated_free=True, auto_billing=False,
+                               api_key="synthetic-key", automatic_vultr=True, allow_images=False)
+        try:
+            result = await session.handle("reason", data)
+            assert result["answer"] == '{"candidate":2}'
+            assert result["budget"]["remaining"] == "0"
+            assert calls[0][2] == dict(images=(), effort="low", max_tokens=1024, timeout=12.0)
+            with pytest.raises(Invalid):
+                await session.handle("reason", {**data, "jpeg": "/9j/2Q=="})
+            for edits in ({"allow_images": True}, {"automatic_sail": True}, {"automatic_vultr": False},
+                          {"provider": "sail"}, {"provider": "vercel"}):
+                with pytest.raises(Invalid):
+                    await session.handle("reason", {**data, "profile": {**data["profile"], **edits}})
+            assert len(calls) == 1
+        finally:
+            await session.close()
+    asyncio.run(exercise())
+
+
 def test_sail_respects_rate_limit_and_leaves_space_for_reasoning(tmp_path, monkeypatch):
     from skydive_agent.skydip.providers import RateLimit
     from skydive_agent.skydip.server import Limited
