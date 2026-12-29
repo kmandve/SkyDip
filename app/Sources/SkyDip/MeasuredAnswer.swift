@@ -14,8 +14,161 @@ extension GoalEvidence {
         if query.contains("time") || query.contains("when") {
             if let time = businessHours(query, lines) { return time }
         }
+        if query.hasPrefix("how many ") { return shortage(query, lines) ?? netCount(query, lines) }
+        if query.contains(" after ") || query.contains(" before ") {
+            if let time = availableTime(query, lines) { return time }
+        }
         guard query.hasPrefix("which ") else { return nil }
+        if query.contains(" per "), let result = unitRate(query, lines) { return result }
         return deliveredPrice(query, lines) ?? bundlePrice(query, lines)
+    }
+
+    private static let rateQuestion = regex(#"^which [a-z]+ (uses|has|costs|weighs) (?:the )?(least|lowest|less|lower|most|highest|more|higher)(?: ([a-z]+))? per ([a-z]{2,24})\??(?: (?:(?:give|return|reply with) )?(?:(?:just|only) (?:the )?(?:id|name|code)|(?:id|name|code) only)[.!]?)?$"#)
+    private static let ratioRow = regex(#"^([\p{L}][\p{L}0-9_-]{0,30}):? +([$€£]?)([0-9]{1,8}(?:\.[0-9]{1,4})?) *(mg|g|kg|mL|L|Wh|kWh|min|h)? +(?:for|over) +([0-9]{1,8}) +([a-z]{2,25})$"#)
+    // Compare by cross-multiplication. No binary floats, currency mixing,
+    // averaging unrelated quantities, or rounding of close contenders.
+    private static func unitRate(_ question: String, _ rows: [String]) -> String? {
+        guard (2...48).contains(rows.count), let q = groups(rateQuestion, question) else { return nil }
+        let small = ["least", "less", "lowest", "lower"].contains(q[1])
+        let allowed: Set<String>
+        switch q[2].isEmpty ? q[0] : q[2] {
+        case "costs", "cost", "price", "money": allowed = ["$", "£", "€"]
+        case "weight", "mass", "weighs", "packaging": allowed = ["mass"]
+        case "volume", "water", "fuel": allowed = ["volume"]
+        case "energy", "electricity": allowed = ["energy"]
+        case "time": allowed = ["time"]
+        default: return nil
+        }
+        let scales: [String: (String, Int)] = [
+            "mg": ("mass", 1), "g": ("mass", 1000), "kg": ("mass", 1_000_000),
+            "ml": ("volume", 1), "l": ("volume", 1000), "wh": ("energy", 1), "kwh": ("energy", 1000),
+            "min": ("time", 1), "h": ("time", 60)
+        ]
+        var seen = Set<String>(), units = Set<String>(), tied = false
+        var best: (amount: Decimal, count: Decimal, name: String)?
+        for row in rows {
+            guard let f = groups(ratioRow, row), seen.insert(f[0].lowercased()).inserted,
+                  SkyDipInput.safeLabel(f[0]), f[1].isEmpty != f[3].isEmpty,
+                  [q[3], q[3]+"s"].contains(f[5].lowercased()),
+                  let value = Decimal(string: f[2], locale: Locale(identifier: "en_US_POSIX")),
+                  let count = Int(f[4]), count > 0 else { return nil }
+            let scale = scales[f[3].lowercased()] ?? (f[1], 1)
+            guard allowed.contains(scale.0) else { return nil }
+            units.insert(scale.0)
+            let amount = value * Decimal(scale.1)
+            if let b = best {
+                let left = amount * b.count, right = b.amount * Decimal(count)
+                if left == right { tied = true; continue }
+                if small ? left > right : left < right { continue }
+            }
+            best = (amount, Decimal(count), f[0])
+            tied = false
+        }
+        return units.count == 1 && !tied ? best?.name : nil
+    }
+
+    private static let shortageQuestion = regex(#"^how many (?:more ([a-z]+) (?:are needed|do (?:we|i) need)|([a-z]+) are (?:missing|short)) for ([0-9]{1,6}) (?:full )?([a-z]{2,25})\??(?: (?:(?:just|only) (?:the )?number|number only)[.!]?)?$"#)
+    private static let stockRow = regex(#"^([a-z]+(?: [a-z]+){0,3}):? +([0-9]{1,8})$"#)
+    private static func shortage(_ query: String, _ rows: [String]) -> String? {
+        guard (2...24).contains(rows.count), let q = groups(shortageQuestion, query),
+              let size = Int(q[2]), size > 0 else { return nil }
+        let item = q[0].isEmpty ? q[1] : q[0]
+        let unit = q[3].hasSuffix("xes") ? String(q[3].dropLast(2)) :
+            q[3].hasSuffix("s") ? String(q[3].dropLast()) : q[3]
+        var per: Int?, available: Int?
+        for row in rows {
+            guard let f = groups(stockRow, row.lowercased()), let value = Int(f[1]) else { return nil }
+            if f[0] == "\(item) per \(unit)" {
+                guard per == nil, value > 0 else { return nil }
+                per = value
+            } else if ["in stock", "stock", "available", "\(item) available", "\(item) in stock",
+                       "stock of \(item)", "\(item) on hand"].contains(f[0]) {
+                guard available == nil else { return nil }
+                available = value
+            } else {
+                // Ignore only separate, plainly labelled inventory items.
+                guard row.contains(":"), !f[0].contains(" "), f[0].hasSuffix("s"),
+                      ![item, q[3], "returns", "losses", "reserves", "defects", "shortages",
+                        "backorders", "orders", "extras", "damages", "holds"].contains(f[0]) else { return nil }
+            }
+        }
+        guard let per, let available else { return nil }
+        return String(max(0, size * per - available))
+    }
+
+    private static let countQuestion = regex(#"^how many (?:completed |recorded |collected |total )?([a-z]{2,30}) (?:remain|are left|are there) (?:(?:after )?excluding |after removing |after )([a-z]+(?: [a-z]+)?)(?: are (?:excluded|removed))?\??(?: (?:(?:only|just) (?:the )?number|number only)[.!]?)?$"#)
+    private static let numberedItems = regex(#"^(recorded|collected|total|planned|target) ([0-9]{1,8}) ([a-z]+)$"#)
+    private static func netCount(_ query: String, _ rows: [String]) -> String? {
+        guard (2...4).contains(rows.count), let q = groups(countQuestion, query) else { return nil }
+        let item = q[0], exclusion = q[1]
+        guard !["planned", "recorded", "total", "target", "collected"].contains(exclusion),
+              !exclusion.contains(" ") || exclusion.hasSuffix(" " + item),
+              !query.contains(" after ") || query.contains("excluding ") || query.contains("removing ") ||
+              query.contains(" are excluded") || query.contains(" are removed") else { return nil }
+        var total: Int?, remove: Int?
+        for row in rows.map({ $0.lowercased() }) {
+            let key: String, value: Int
+            if let f = groups(numberedItems, row), f[2] == item, let amount = Int(f[1]) {
+                key = f[0] + " " + item
+                value = amount
+            } else if let f = groups(stockRow, row), let amount = Int(f[1]) {
+                key = f[0]
+                value = amount
+            } else { return nil }
+            if ["total ", "collected ", "recorded "].contains(where: { key == $0 + item }) {
+                guard total == nil else { return nil }
+                total = value
+            } else if key == exclusion || key == exclusion + " " + item {
+                guard remove == nil else { return nil }
+                remove = value
+            } else if key != "planned " + item && key != "target " + item { return nil }
+        }
+        guard let total, let remove, total >= remove else { return nil }
+        return String(total - remove)
+    }
+
+    private static let slotQuestion = regex(#"^(?:when is|what is|what's|show me|find) (?:the )?(first|next|earliest|last|latest) (?:open|available|free) (?:slot|appointment|time|opening) (after|before) (?:the )?([a-z]+(?: [a-z]+){0,3}|[0-9]{1,2}:[0-9]{2})\??(?: (?:(?:only|just) (?:the )?time|time only)[.!]?)?$"#)
+    private static let slotRow = regex(#"^([0-9]{1,2}):([0-9]{2}) +(free|open|available|taken|reserved|full|booked|busy|unavailable|closed)$"#)
+    private static let clockRow = regex(#"^([a-z]+(?: [a-z]+){0,3}) +([0-9]{1,2}):([0-9]{2})$"#)
+    /// Only explicit slots count. A gap in a calendar alone never establishes
+    /// availability. Exclude ties with conflicting status and busy intervals.
+    private static func availableTime(_ query: String, _ rows: [String]) -> String? {
+        guard let q = groups(slotQuestion, query) else { return nil }
+        let after = q[1] == "after"
+        guard q[0] != "next" || after else { return nil }
+        func minute(_ hour: String, _ part: String) -> Int? {
+            guard let h = Int(hour), let m = Int(part), (0..<24).contains(h), (0..<60).contains(m) else { return nil }
+            return h * 60 + m
+        }
+        var limit: Int?, times = [Int: Bool](), busy = [Range<Int>]()
+        if q[2].contains(":") {
+            let clock = q[2].components(separatedBy: ":")
+            guard let value = minute(clock[0], clock[1]) else { return nil }
+            limit = value
+        }
+        for row in rows.map({ $0.lowercased() }) {
+            if let event = groups(intervalRow, row) {
+                guard let start = minute(event[1], event[2]), let end = minute(event[3], event[4]),
+                      end > start else { return nil }
+                let name = event[0].trimmingCharacters(in: .whitespaces)
+                if name == q[2] {
+                    guard limit == nil else { return nil }
+                    limit = after ? end : start
+                } else { busy.append(start..<end) }
+            } else if let f = groups(slotRow, row), let t = minute(f[0], f[1]) {
+                let free = ["free", "open", "available"].contains(f[2])
+                if let old = times.updateValue(free, forKey: t), old != free { return nil }
+            } else {
+                guard let f = groups(clockRow, row), f[0] != q[2],
+                      ["morning", "afternoon", "evening", "start", "open"].contains(f[0]),
+                      minute(f[1], f[2]) != nil else { return nil }
+            }
+        }
+        guard let limit else { return nil }
+        let options = times.compactMap { time, free in free && (after ? time > limit : time < limit) ? time : nil }
+        guard let value = ["latest", "last"].contains(q[0]) ? options.max() : options.min(),
+              !busy.contains(where: { $0.contains(value) }) else { return nil }
+        return String(format: "%02d:%02d", value / 60, value % 60)
     }
 
     private static let intervalQuestion = regex(#"^how many minutes(?: (?:are (?:available|free|there)|of free time))? between (?:the )?([\p{L} -]{1,48}?) and (?:the )?([\p{L} -]{1,48}?)\??(?: (?:(?:reply|return|give|answer)(?: with)? )?(?:only|just) (?:a |the )?number)?[.!]?$"#)

@@ -4,6 +4,67 @@ import Testing
 import MiniSkydiveKit
 
 struct SkyDipGoalEvidenceTests {
+    @Test func availabilityUsesTheWholeEventAndIgnoresSortOrder() {
+        let question = "When is the next free appointment after lunch?"
+        let rows = ["15:00 available", "Lunch 12:10 to 13:00", "12:30 open", "13:10 full", "13:20 free"]
+        #expect(GoalEvidence.measuredAnswer(question, lines: rows) == "13:20")
+        #expect(GoalEvidence.measuredAnswer("What is the earliest open time after 12:30? Time only.",
+                                           lines: ["17:00 free", "9:00 free", "12:31 taken"]) == "17:00")
+        #expect(GoalEvidence.measuredAnswer("What is the last available slot before the design review?",
+                                           lines: ["8:15 free", "Design review 8:45–9:00", "8:55 free"]) == "08:15")
+        for extra in ["13:15 not free", "Lunch 10:00-12:00", "13:20 booked", "13:11 UTC+3", "13:91 free",
+                      "15:25 unavailable tomorrow", "closed until 16:00", "Deployment 13:10-14:00"] {
+            #expect(GoalEvidence.measuredAnswer(question, lines: rows + [extra]) == nil)
+        }
+        #expect(GoalEvidence.measuredAnswer("When is the next free appointment after lunch for a group of five?", lines: rows) == nil)
+        #expect(GoalEvidence.measuredAnswer(question, lines: ["Lunch 11:30", "12:00 available"]) == nil)
+    }
+
+    @Test func netCountsRequireAnExplicitTotalAndExactlyOneExclusion() {
+        let question = "How many responses are left after excluding duplicates? Just the number."
+        let rows = ["Total responses 174", "Duplicates: 23", "Target responses: 220"]
+        #expect(GoalEvidence.measuredAnswer(question, lines: rows) == "151")
+        #expect(GoalEvidence.measuredAnswer("How many orders remain after cancelled orders are excluded?",
+                                           lines: ["Recorded 61 orders", "Cancelled orders 5"]) == "56")
+        #expect(GoalEvidence.measuredAnswer("How many entries remain excluding invalid entries?",
+                                           lines: ["Collected 10 entries", "Invalid entries 10"]) == "0")
+        for extra in ["Discarded 1", "Pending: 3", "Duplicates 20", "Total responses 179",
+                      "exclude the first two", "Cancelled 5 invoices"] {
+            #expect(GoalEvidence.measuredAnswer(question, lines: rows + [extra]) == nil)
+        }
+        #expect(GoalEvidence.measuredAnswer(question, lines: ["Total responses 12", "Duplicates 15"]) == nil)
+        #expect(GoalEvidence.measuredAnswer(question, lines: ["Valid responses 12", "Duplicates 2"]) == nil)
+    }
+    @Test func independentRatesNeedMatchingDimensionsAndAllAlternatives() {
+        let goal = "Which delivery uses the least fuel per mile? Only the name."
+        let values = ["North: 2 L for 50 miles", "Canal: 950 mL for 20 miles", "Hill: 10 L for 200 miles"]
+        #expect(GoalEvidence.measuredAnswer(goal, lines: values) == "North")
+        #expect(GoalEvidence.measuredAnswer(goal, lines: Array(values.reversed())) == "North")
+        #expect(GoalEvidence.measuredAnswer("Which supplier costs more per seat? ID only.",
+                                           lines: ["T11 $58 for 4 seats", "Z83 $128 for 8 seats"]) == "Z83")
+        #expect(GoalEvidence.measuredAnswer("Which lot has lower weight per sample?",
+                                           lines: ["Alpha 1 kg for 10 samples", "Beta 150 g for 3 samples"]) == "Beta")
+        for extra in ["D 30 L for 0 miles", "D 40 L for 1000 miles", "Hill 3500 mL for 100 miles",
+                      "D 25 kWh for 10 miles", "D 0.1 L for 10 km", "D 1.5 L for 60 miles (estimate)", "…"] {
+            #expect(GoalEvidence.measuredAnswer(goal, lines: values + [extra]) == nil)
+        }
+        #expect(GoalEvidence.measuredAnswer("Which delivery uses the least fuel per mile excluding North?", lines: values) == nil)
+        #expect(GoalEvidence.measuredAnswer("Which delivery uses the least energy per mile?", lines: values) == nil)
+    }
+
+    @Test func shortagesGroundBothUnitsAndRejectInconsistentInventory() {
+        let goal = "How many more labels do we need for 9 boxes? Just the number."
+        let values = ["Labels per box: 7", "In stock: 50", "Pencils: 19"]
+        #expect(GoalEvidence.measuredAnswer(goal, lines: values) == "13")
+        #expect(GoalEvidence.measuredAnswer("How many more batteries are needed for 12 sensors? Number only.",
+                                           lines: ["Batteries per sensor 3", "Available: 50"]) == "0")
+        for extra in ["Stock 1", "Labels per box 8", "Reserve 4 labels", "10 boxes pending", "Bags per kit 80"] {
+            #expect(GoalEvidence.measuredAnswer(goal, lines: values + [extra]) == nil)
+        }
+        #expect(GoalEvidence.measuredAnswer(goal, lines: ["Labels per bag 7", "Stock 50"]) == nil)
+        #expect(GoalEvidence.measuredAnswer(goal, lines: ["Labels per box 7", "Stock of bags 60"]) == nil)
+        #expect(GoalEvidence.measuredAnswer("How many more labels do we need for 9 boxes if three are broken?", lines: values) == nil)
+    }
     @Test func directLookupNeedsASingleUserNamedFieldAndVisibleIdentifier() {
         let goal = "Use the reference ID on my receipt to search the delivery tracker."
         let rows = ["Receipt", "Reference ID: FX-3745", "Other: GQ-27"]
