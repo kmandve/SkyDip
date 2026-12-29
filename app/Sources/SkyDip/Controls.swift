@@ -264,6 +264,8 @@ struct OptionsView: View {
             }.onChange(of: desk.route) { _ in desk.resetProfile(); keyMessage = "" }
             if desk.route == .local {
                 Text("Uses Apple Intelligence when available. Shortcuts work independently. Speech and CSV files stay local.").font(.callout)
+            } else if desk.route == .vercel {
+                VercelSettings(desk: desk)
             } else {
                 Text("DeepSeek V4.1 Flash 1214 · Review the exact text and optional crop each time. They can contain personal data. Providers may retain requests.").font(.caption)
                 TextField("Dedicated free account ID", text: $desk.account)

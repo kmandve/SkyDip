@@ -61,6 +61,8 @@ final class Desk: ObservableObject {
     @Published var includeCrop = false
     @Published var answer = ""
     @Published var route: Route = .local
+    @Published var vercelAccess: VercelAccess?
+    @Published var vercelMessage = ""
     @Published var account = ""
     @Published var credential = ""
     @Published var allocation = ""
@@ -279,6 +281,8 @@ final class Desk: ObservableObject {
         sources = SkyDipSources()
         images = false
         credential = ""
+        vercelAccess = nil
+        vercelMessage = ""
         consent = false
         route = .local
         drive = false
@@ -317,6 +321,8 @@ final class Desk: ObservableObject {
         clearConversation()
         stop("Profile changed.")
         credential = ""
+        vercelAccess = nil
+        vercelMessage = ""
         consent = false
         allocation = ""
         account = ""
@@ -756,7 +762,10 @@ final class Desk: ObservableObject {
     }
 
     func remote(_ prompt: String, effort: String, target: SkyDipTarget?, scope: UUID, crop: Data? = nil) async throws -> String {
-        guard consent, reset > Date(), !account.isEmpty else { throw SkyError("Verify a free account in settings first.") }
+        guard consent, (route == .vercel && vercelAccess != nil) ||
+              (route == .sail && reset > Date() && !account.isEmpty) else {
+            throw SkyError("Check a free account in Reasoning first.")
+        }
         let provider = route.rawValue.lowercased()
         let profileID = account
         let expiry = Int(reset.timeIntervalSince1970)
@@ -771,13 +780,23 @@ final class Desk: ObservableObject {
               allocation == amount else { throw SkyDipBlock.changed }
         if let target, await input.target() != target { throw SkyDipBlock.changed }
         try guardCurrent(scope)
-        let value = credential.isEmpty ? Credentials.get(provider, account) : credential
-        guard let key = value, !key.isEmpty else { throw SkyError("Add the key for this account first.") }
-        let profile: JSONObject = [
-            "provider": provider, "api_key": key, "account": account, "consent": true,
-            "dedicated_free": true, "auto_billing": false, "allow_images": attachment != nil,
-            "cycle_end": expiry, "free_usd": amount, "sail_rates_verified": route == .sail
+        var profile: JSONObject = [
+            "provider": provider, "consent": true, "dedicated_free": true,
+            "auto_billing": false, "allow_images": attachment != nil
         ]
+        if route == .vercel {
+            guard let access = vercelAccess else { throw SkyDipBlock.changed }
+            profile["api_key"] = access.key
+            profile["automatic_vercel"] = true
+        } else {
+            let value = credential.isEmpty ? Credentials.get(provider, account) : credential
+            guard let key = value, !key.isEmpty else { throw SkyError("Add the key for this account first.") }
+            profile["api_key"] = key
+            profile["account"] = account
+            profile["cycle_end"] = expiry
+            profile["free_usd"] = amount
+            profile["sail_rates_verified"] = route == .sail
+        }
         status = "Checking free balance and requesting a decision…"
         var packet: JSONObject = ["profile": profile, "prompt": prompt, "effort": effort, "confirmed": true]
         if let attachment { packet["jpeg"] = attachment.base64EncodedString() }

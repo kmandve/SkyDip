@@ -20,16 +20,20 @@ extension Desk {
             defer { if interaction == scope { working = false; task = nil } }
             do {
                 try guardCurrent(scope)
-                let raw = try await remote(Self.sampleQuestion, effort: "low", target: nil, scope: scope)
+                let raw = try await remote(Self.sampleQuestion, effort: route == .vercel ? "none" : "low", target: nil, scope: scope)
                 try guardCurrent(scope)
                 // Never display or execute a tool proposal from a connection test.
                 let reply = try SkyDipChoice.decode(raw)
                 guard reply.action == .answer,
                       reply.text?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "green"
                 else { throw SkyError("The provider replied but failed the sample check.") }
-                status = "\(name) answered the sample correctly. Review the free credit balance in Settings."
+                status = "\(name) answered Green. Sample passed."
+                if route == .vercel { vercelMessage = status }
             } catch {
-                if interaction == scope { status = error.localizedDescription }
+                if interaction == scope {
+                    status = error.localizedDescription
+                    if route == .vercel { vercelMessage = status }
+                }
             }
         }
     }
