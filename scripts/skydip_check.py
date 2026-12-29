@@ -170,7 +170,7 @@ def execute(options, rows):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["smoke", "desktop", "regression", "release", "summary"])
+    parser.add_argument("mode", choices=["smoke", "desktop", "regression", "release", "summary", "guided"])
     parser.add_argument("--input", choices=["typed", "held", "handsfree"], default="held")
     parser.add_argument("--foreground", action="store_true", help="Allow this run to use only its throwaway Chrome instance")
     parser.add_argument("--count", type=int, choices=range(1, 101), default=1, metavar="1..100")
@@ -187,6 +187,12 @@ def main(argv=None):
         return 0
     if sys.platform != "darwin":
         parser.error("Run this check on an Apple silicon Mac")
+    if options.mode == "guided":
+        binary = Path.home() / "Applications/SkyDip.app/Contents/MacOS/SkyDip"
+        if not binary.is_file():
+            parser.error("Install SkyDip first, then start the guided check.")
+        print("Opening silent practice. Microphone access starts when you choose to listen.", flush=True)
+        return subprocess.run([str(binary), "--voice-check"], env=clean_environment(), check=False).returncode
     if options.mode == "desktop" and not options.foreground:
         parser.error("Use --foreground when the Mac is available. No microphone is used.")
     if not 0 < options.minimum <= 1:

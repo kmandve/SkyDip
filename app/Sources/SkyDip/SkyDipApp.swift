@@ -24,6 +24,12 @@ enum SkyDipApp {
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        if CommandLine.arguments.dropFirst().contains("--voice-check") {
+            let practice = VoicePracticeHost()
+            DispatchQueue.main.async { practice.show() }
+            withExtendedLifetime(practice) { app.run() }
+            return
+        }
         if CommandLine.arguments.count == 2, CommandLine.arguments.last == "--check-saved-sail" {
             app.setActivationPolicy(.prohibited)
             Task { @MainActor in
@@ -255,9 +261,19 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             if self.bar.isVisible { self.hideBar() } else { self.editRequest() }
         }
-        hotkeys.onToggleVoiceMute = { [weak self] in self?.openBar(); self?.desk.listen() }
+        hotkeys.onToggleVoiceMute = { [weak self] in
+            guard let self, self.desk.practice == nil else { return }
+            self.openBar()
+            self.desk.listen()
+        }
         hotkeys.onVoiceHold = { [weak self] down in
             guard let self else { return }
+            if let practice = self.desk.practice {
+                guard practice.mode == .held, self.options?.isKeyWindow == true else { return }
+                if down { practice.start(hold: true, desk: self.desk) }
+                else { practice.releaseHold() }
+                return
+            }
             if down {
                 guard !self.desk.listening, !self.desk.paused, self.desk.review == nil,
                       !self.desk.checkingAccess else { return }
@@ -356,6 +372,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func settings(_ tab: Int) {
         guard desk.review == nil else { return }
+        desk.endPractice()
         desk.mute()
         desk.stop(Desk.welcome, preserve: true)
         if options == nil {
@@ -373,15 +390,20 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         options?.makeKeyAndOrderFront(nil)
     }
     func windowWillClose(_ notification: Notification) {
+        desk.endPractice()
         desk.rememberPreferences()
         desk.closeMailbox()
         if !desk.paused && !desk.canContinue && !desk.issue { desk.status = Desk.welcome }
         if NSApp.isActive { NSApp.hide(nil) }
         openBar()
     }
-    func hideBar() { desk.mute(); desk.stop(); bar.orderOut(nil) }
+    func windowDidResignKey(_ notification: Notification) {
+        if let practice = desk.practice, practice.mode != .ambient, practice.ready { practice.stop() }
+    }
+    func hideBar() { desk.endPractice(); desk.mute(); desk.stop(); bar.orderOut(nil) }
     @objc func openBar() { NSApp.unhideWithoutActivation(); bar.orderFrontRegardless() }
     @objc func editRequest() {
+        desk.endPractice()
         if options?.isVisible == true {
             options?.orderOut(nil)
             desk.rememberPreferences()
@@ -395,9 +417,9 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func optionsMenu() { settings(0) }
     @objc func mailMenu() { settings(4) }
-    @objc func halt() { desk.mute(); desk.stop() }
+    @objc func halt() { desk.practice?.stop(); desk.mute(); desk.stop() }
     @objc func lock() { desk.privacyPause() }
-    @objc func displayChange() { desk.stop("Display changed."); place() }
+    @objc func displayChange() { desk.practice?.stop(); desk.stop("Display changed."); place() }
     @objc func togglePrivacy() { if desk.paused { desk.resume() } else { desk.privacyPause() }; openBar() }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {

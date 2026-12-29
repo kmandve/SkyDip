@@ -102,7 +102,8 @@ struct SkyDipVoiceMatrix {
                     else { actionable = parsed == nil && plan == nil && !canonical.lowercased().hasPrefix("click ") }
                 default: actionable = false
                 }
-                print("VOICE \(voice) \(index) exact=\(exact) local=\(actionable) ms=\(replay.ms) segments=\(replay.transcripts.count) transcript=\(text)")
+                let one = replay.transcripts.count == 1
+                print("VOICE \(voice) \(index) exact=\(one && exact) local=\(one && actionable) ms=\(replay.ms) segments=\(replay.transcripts.count) transcript=\(text)")
                 #expect(replay.transcripts.count == 1)
             }
         }

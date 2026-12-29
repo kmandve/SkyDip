@@ -141,6 +141,7 @@ extension Desk {
         drive = prefs.object(forKey: "AllowControl") as? Bool ?? AXIsProcessTrusted()
         direct = drive && prefs.bool(forKey: "DirectControl")
         showsCursor = prefs.object(forKey: "ShowAgentCursor") as? Bool ?? true
+        quietSpeech = prefs.object(forKey: "QuietVoiceBoost") as? Bool ?? true
         images = (prefs.object(forKey: "WindowVision") as? Bool ?? CGPreflightScreenCaptureAccess())
         reviewPerTask = prefs.object(forKey: "ReviewPerTask") as? Bool ?? true
         localFallback = prefs.object(forKey: "LocalFallback") as? Bool ?? true
@@ -155,6 +156,7 @@ extension Desk {
         prefs.set(drive, forKey: "AllowControl")
         prefs.set(direct && drive, forKey: "DirectControl")
         prefs.set(showsCursor, forKey: "ShowAgentCursor")
+        prefs.set(quietSpeech, forKey: "QuietVoiceBoost")
         prefs.set(images, forKey: "WindowVision")
         prefs.set(reviewPerTask, forKey: "ReviewPerTask")
         prefs.set(localFallback, forKey: "LocalFallback")

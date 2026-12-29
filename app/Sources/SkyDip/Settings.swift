@@ -8,6 +8,7 @@ struct OptionsView: View {
     static let height: CGFloat = 552
     @ObservedObject var desk: Desk
     @State var tab: Int
+    var testInputName: String? = nil
     @State private var access = AXIsProcessTrusted()
     @State private var capture = CGPreflightScreenCaptureAccess()
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -42,6 +43,8 @@ struct OptionsView: View {
                             Text("Microphone and vision paused").font(.headline)
                             Text("Resume to use SkyDip again.").foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let practice = desk.practice {
+                        VoicePracticeView(desk: desk, session: practice)
                     } else {
                         switch tab {
                         case 1: models
@@ -59,7 +62,7 @@ struct OptionsView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(MSDesign.indigo)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refreshPermissions() }
-        .onDisappear { desk.rememberPreferences() }
+        .onDisappear { desk.endPractice(); desk.rememberPreferences() }
     }
 
     private var sidebar: some View {
@@ -75,6 +78,7 @@ struct OptionsView: View {
             VStack(spacing: 4) {
                 ForEach(sections, id: \.id) { item in
                     Button {
+                        desk.endPractice()
                         if tab == 4 { desk.closeMailbox() }
                         tab = item.id
                     } label: {
@@ -178,6 +182,13 @@ struct OptionsView: View {
 
     private var voice: some View {
         Form {
+            Section {
+                LabeledContent("Input", value: testInputName ?? MicrophoneRoute.name())
+                Toggle("Boost quiet speech when holding to talk", isOn: $desk.quietSpeech)
+                    .onChange(of: desk.quietSpeech) { _ in desk.rememberPreferences() }
+                Button(action: desk.beginPractice) { Label("Check my voice", systemImage: "waveform") }
+                note("Try a request in your own words. Nothing runs and replies stay silent.")
+            }
             Section {
                 permission("Microphone", system: "mic", granted: microphone == .authorized) {
                     if microphone == .notDetermined {
@@ -304,6 +315,7 @@ struct OptionsView: View {
     }
 
     private func leaveSettings(editing: Bool = false) {
+        desk.endPractice()
         desk.rememberPreferences()
         desk.closeMailbox()
         NSApp.keyWindow?.orderOut(nil)

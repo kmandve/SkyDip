@@ -57,6 +57,8 @@ final class Desk: ObservableObject {
     var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     let service: Service
     let voice = SkyDipSpeech()
+    @Published var practice: VoicePractice?
+    @Published var quietSpeech = true
     @Published var useVoicePack = !UserDefaults.standard.bool(forKey: "AppleSpeechOnly") {
         didSet {
             UserDefaults.standard.set(!useVoicePack, forKey: "AppleSpeechOnly")
@@ -214,10 +216,15 @@ final class Desk: ObservableObject {
 
     func connect() {
         voice.onInputReady = { [weak self] ready in
+            if let practice = self?.practice { practice.inputReady(ready); return }
             guard let self, self.listening, !self.paused else { return }
             self.startingVoice = !ready
         }
-        voice.onLevel = { [weak self] value in self?.level = value }
+        voice.onLevel = { [weak self] value in
+            if let practice = self?.practice { practice.meter(value) }
+            else { self?.level = value }
+        }
+        voice.onVoicedSample = { [weak self] time in self?.practice?.voiced(time) }
         voice.onActivity = { [weak self] in
             guard let self, self.listening, !self.paused else { return }
             self.voiceTiming = RequestTrace()
@@ -237,6 +244,7 @@ final class Desk: ObservableObject {
             }
         }
         voice.onEmptyUtterance = { [weak self] in
+            if let practice = self?.practice { practice.empty(); return }
             guard let self, self.listening else { return }
             self.voiceTiming = nil
             self.observeTask?.cancel()
@@ -259,6 +267,7 @@ final class Desk: ObservableObject {
             self.reference = time
         }
         voice.onText = { [weak self] text, final in
+            if let practice = self?.practice { practice.heard(text, final: final); return }
             guard let self, self.listening, !self.paused else { return }
             if !final { self.voiceTiming?.record(.partial) }
             let intent = VoiceInterruption.detect(text, final: final)
@@ -302,6 +311,7 @@ final class Desk: ObservableObject {
             }
         }
         voice.onError = { [weak self] msg in
+            if let practice = self?.practice { practice.failed(msg); return }
             guard let self, self.listening else { return }
             self.mute()
             self.issue = true
@@ -310,7 +320,7 @@ final class Desk: ObservableObject {
     }
 
     func listen(hold: Bool = false, keyboard: Bool = false) {
-        guard !paused, !checkingAccess, review == nil else { return }
+        guard practice == nil, !paused, !checkingAccess, review == nil else { return }
         if listening { mute(); if !hold { return } }
         if hold && working { stop("Paused for a correction.", preserve: true) }
         listening = true
@@ -329,6 +339,7 @@ final class Desk: ObservableObject {
         status = hold ? "Release to finish." : "Speak a command. Esc stops input."
         voice.preferredName = displayName
         voice.useVoicePack = useVoicePack
+        voice.boostQuietSpeech = quietSpeech
         voice.start(pushToTalk: hold, locale: useSystemDictation ? .current : Locale(identifier: "en-US"))
     }
 
@@ -412,6 +423,7 @@ final class Desk: ObservableObject {
 
     func privacyPause() {
         SkyVision.cancelPrewarm()
+        endPractice()
         paused = true
         mute()
         voice.unloadVoicePack()
@@ -541,6 +553,7 @@ final class Desk: ObservableObject {
     }
 
     func run(_ raw: String, spoken: Bool = false, timing: RequestTrace? = nil) {
+        guard practice == nil else { return }
         var timing = timing ?? RequestTrace()
         timing.record(.commit)
         var launched = false
