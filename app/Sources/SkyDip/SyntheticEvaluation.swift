@@ -329,6 +329,12 @@ struct SyntheticEvaluation {
         do {
             _ = try await attempt.value
             outcome = surface.score(desk.answer, paused: desk.canContinue)
+            // Synthetic local runs only. Preserve the exact-match score
+            // and distinguish a formatting error from a wrong conclusion.
+            if access == nil, outcome == "wrong_answer",
+               ProcessInfo.processInfo.environment["SKYDIP_FIXTURE_ANSWERS"] == "1" {
+                print("synthetic_miss key=\(task.key) paused=\(desk.canContinue) text=\(String(desk.answer.prefix(200)).debugDescription)")
+            }
         } catch let error as SkyDipBlock {
             outcome = "blocked_\(String(describing: error))"
         } catch let error as SkyError {

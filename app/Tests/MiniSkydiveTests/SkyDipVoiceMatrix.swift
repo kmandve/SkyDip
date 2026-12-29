@@ -56,7 +56,11 @@ struct SkyDipVoiceMatrix {
         }
         let verifier = try Self.voicePack()
         defer { verifier?.retire(immediate: true) }
-        let voices = ["Samantha", "Daniel", "Karen", "Rishi", "Tessa"]
+        let voices = env["SKYDIP_MATRIX_EXTRA"] == "1"
+            ? ["Moira", "Aman", "Tara"] : ["Samantha", "Daniel", "Karen", "Rishi", "Tessa"]
+        let rate = Int(env["SKYDIP_MATRIX_RATE"] ?? "184") ?? 184
+        try #require((120...265).contains(rate))
+        if let speaker = env["SKYDIP_MATRIX_SPEAKER"] { try #require(voices.contains(speaker)) }
         for voice in voices {
             if let speaker = env["SKYDIP_MATRIX_SPEAKER"], speaker != voice { continue }
             for (index, phrase) in cases.enumerated() {
@@ -65,7 +69,7 @@ struct SkyDipVoiceMatrix {
                 if let verifier, env["SKYDIP_MATRIX_TRACE"] == "1" { source = Trace(verifier, "\(voice) \(index)") }
                 else { source = verifier }
                 let replay = try await Self.recognize(voice: voice, phrase: phrase, factory: factory,
-                                                      hold: env["SKYDIP_MATRIX_HOLD"] == "1", verifier: source)
+                                                      hold: env["SKYDIP_MATRIX_HOLD"] == "1", rate: rate, verifier: source)
                 let text = replay.transcripts.joined(separator: " / ")
                 let exact = Self.normalize(text) == Self.normalize(phrase)
                 let canonical = SkyDipIntent.canonical(text)

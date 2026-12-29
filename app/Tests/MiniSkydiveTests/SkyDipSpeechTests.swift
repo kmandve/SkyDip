@@ -14,10 +14,15 @@ struct SkyDipSpeechTests {
         var finishes = 0
         var cancelled = false
         var accepts = true
+        var lastSilentBlock = 0
 
         init(_ report: @escaping SkyDipSpeech.Report) { self.report = report }
         func append(_ buffer: AVAudioPCMBuffer) -> Bool {
             samples += Int(buffer.frameLength)
+            if let audio = buffer.int16ChannelData?[0],
+               UnsafeBufferPointer(start: audio, count: Int(buffer.frameLength)).allSatisfy({ $0 == 0 }) {
+                lastSilentBlock = Int(buffer.frameLength)
+            }
             return accepts
         }
         func checkpoint() { checkpoints += 1 }
@@ -115,6 +120,26 @@ struct SkyDipSpeechTests {
         #expect(r.finals.isEmpty)
         d.report(.finished("Next time"))
         #expect(r.finals == ["Next time"])
+    }
+
+    @Test func releaseFlushesTheFinalConsonantWithoutWaitingForMoreAudio() throws {
+        for tail in [0, 100, 240] {
+            let r = Replay(ptt: true)
+            let verifier = Verifier()
+            r.speech.checker = verifier
+            r.feed(ms: 450, amplitude: 1200)
+            r.feed(ms: tail)
+            let d = try #require(r.decoders.first)
+            let before = d.samples
+            r.speech.finish()
+            r.speech.finish()
+            #expect(d.samples == before + max(160 - tail, 0) * 16)
+            if tail < 160 { #expect(d.lastSilentBlock == (160 - tail) * 16) }
+            #expect(d.finishes == 1)
+            #expect((verifier.requests.first?.0 ?? Int.max) <= before * 2)
+            d.report(.finished("Open a new tab"))
+            #expect(r.finals == ["Open a new tab"])
+        }
     }
 
     @Test func heldCommandUsesOnlyCommittedSpeech() throws {

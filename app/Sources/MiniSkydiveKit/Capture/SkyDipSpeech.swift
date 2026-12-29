@@ -282,10 +282,20 @@ public final class SkyDipSpeech {
     }
 
     private func endPushToTalk() {
-        guard recognition != nil else {
+        guard let recognition else {
             stop()
             onEmptyUtterance?()
             return
+        }
+        // A release next to the last consonant can truncate Dictation's
+        // word boundary. Supply the missing silence in one decoder block.
+        // The mic is already closed. Never pad the recording or its clock.
+        let missing = Self.shortPause - gate.quietFrames
+        if missing > 0, let zeros = AVAudioPCMBuffer(pcmFormat: SkyDipSpeechConverter.format,
+                                                  frameCapacity: AVAudioFrameCount(missing)) {
+            zeros.frameLength = zeros.frameCapacity
+            zeros.int16ChannelData?[0].update(repeating: 0, count: missing)
+            guard recognition.append(zeros) else { return fail("Speech input fell behind. Please try again.") }
         }
         finalize()
     }
