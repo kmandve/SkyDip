@@ -63,3 +63,22 @@ def test_inherited_fixture_flags_and_secrets_do_not_leak(monkeypatch):
     env = check.clean_environment()
     assert not any(k in env for k in ("SAIL_API_KEY", "SKYDIP_AX_TAB_BENCHMARK", "SKYDIP_TEST_CHROME_PID"))
     assert env["SKYDIP_LOCAL_ONLY"] == "1"
+
+
+def test_resources_are_limited_to_the_app_and_its_tree():
+    values = check.sample_tree(10, "1 0 12000 13.3\n10 1 10240 1.5\n11 10 2560 0\n42 1 999999 455\n77 11 512 6")
+    assert values == {"cpu": 7.5, "rss_mb": 13.0, "processes": 3}
+    assert check.sample_tree(88, "1 0 12000 13.3") is None
+    assert check.power("Now drawing from 'AC Power'\nBattery (id=999) 78%;") == ("ac", 78)
+    assert check.power("no battery") == ("unknown", None)
+
+
+def test_endurance_fails_closed_on_unverified_summary():
+    sample = {"n": 27, "errors": 0, "p50_ms": 3, "p95_ms": 8}
+    result = {"wallMS": 30111.5, "pair": sample, "models": dict(sample, n=1), "recovery": dict(sample, n=1),
+              "thermal":[27,0,0,0],"lateRejected":27,"modelFailures":0,"pressureEvents":0}
+    assert check.endurance_result(result, 30)["outcome"] == "verified"
+    assert check.endurance_result(dict(result, lateRejected=26), 30)["outcome"] != "verified"
+    for bad in [dict(result, title="sensitive"), dict(result, pair={}), dict(result, wallMS=-1)]:
+        with pytest.raises(check.Harness):
+            check.endurance_result(bad, 30)

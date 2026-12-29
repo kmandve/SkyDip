@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run SkyDip development checks without saving raw Swift output or screen data."""
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -125,8 +126,104 @@ def swift(args, env, timeout=600):
                           stderr=subprocess.STDOUT, env=env, timeout=timeout, cwd=ROOT / "app", check=False)
 
 
+def sample_tree(pid, listing):
+    """Sum only the app and its current descendants. No process names or arguments."""
+    processes = {}
+    for line in listing.splitlines():
+        if line.strip():
+            child, parent, rss, cpu = line.split()
+            processes[int(child)] = (int(parent), int(rss), float(cpu))
+    if pid not in processes:
+        return None
+    owned = {pid}
+    while True:
+        descendants = {p for p, (parent, _, _) in processes.items() if parent in owned}
+        if descendants <= owned:
+            break
+        owned.update(descendants)
+    return {"cpu": round(sum(processes[p][2] for p in owned), 3),
+            "rss_mb": sum(processes[p][1] for p in owned) / 1024,
+            "processes": len(owned)}
+
+
+def power(output):
+    source = "ac" if "'AC Power'" in output else "battery" if "'Battery Power'" in output else "unknown"
+    match = re.search(r"\b(\d{1,3})%", output)
+    return source, int(match[1]) if match else None
+
+
+def endurance_result(data, seconds):
+    fields = {"wallMS", "pair", "models", "recovery", "thermal", "lateRejected", "modelFailures", "pressureEvents"}
+    require(type(data) is dict and set(data) == fields)
+    require(type(data["wallMS"]) in (int, float) and 0 < data["wallMS"] <= 86_400_000)
+    require(type(data["thermal"]) is list and len(data["thermal"]) == 4)
+    require(all(type(n) is int and 0 <= n <= 100_000 for n in
+                data["thermal"] + [data[k] for k in ("lateRejected", "modelFailures", "pressureEvents")]))
+    for key in ("pair", "models", "recovery"):
+        info = data[key]
+        require(type(info) is dict and "n" in info and "errors" in info)
+        require(type(info["n"]) is int and type(info["errors"]) is int and 0 <= info["errors"] <= info["n"] <= seconds)
+        times = {"p50_ms", "p95_ms"} if info["n"] > info["errors"] else set()
+        require(set(info) == {"n", "errors"} | times)
+        require(all(type(info[k]) in (int, float) and 0 <= info[k] <= 86_400_000 for k in times))
+        if times:
+            require(info["p50_ms"] <= info["p95_ms"])
+    n = data["pair"]["n"]
+    require(sum(data["thermal"]) == n and data["models"]["errors"] == data["modelFailures"])
+    good = (data["wallMS"] >= seconds * 1000 and n >= .8 * seconds and n == data["lateRejected"] and
+            all(data[k]["n"] and not data[k]["errors"] for k in ("pair", "models", "recovery")))
+    return {"kind": "endurance", "outcome": "verified" if good else "incomplete",
+            "seconds": seconds, "mixed": data}
+
+
+def endurance(options, rows, env):
+    binary = options.binary.resolve(strict=True)
+    require(binary.name == "SkyDip" and binary.parent.name == "MacOS", "expected_bundle")
+    subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(binary.parents[2])],
+                   env=env, capture_output=True, timeout=15, check=True)
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    env["LC_ALL"] = "C"
+    samples, powers, previous = [], [], -1
+    start = time.monotonic()
+    print(f"Starting {options.seconds}s of local offscreen work. No microphone or desktop control.", flush=True)
+    with subprocess.Popen([str(binary), "--endurance", str(options.seconds)], env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
+        try:
+            while True:
+                try:
+                    stdout, _ = proc.communicate(timeout=1 if not samples else 5)
+                    break
+                except subprocess.TimeoutExpired:
+                    delta = int(time.monotonic() - start)
+                    require(delta <= options.seconds + 120, "endurance_timeout")
+                    listing = subprocess.check_output(["/bin/ps", "-axo", "pid=,ppid=,rss=,%cpu="],
+                                                      text=True, env=env, timeout=5)
+                    stats = sample_tree(proc.pid, listing)
+                    if not stats:
+                        continue
+                    if delta // 60 != previous:
+                        previous = delta // 60
+                        source, charge = power(subprocess.check_output(["/usr/bin/pmset", "-g", "batt"],
+                                                                       text=True, env=env, timeout=5))
+                        powers.append({"seconds": delta, "source": source, "battery_percent": charge})
+                        print("sample", delta, source, stats, flush=True)
+                    samples.append({"seconds": delta, **stats})
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    reports = [line.split(" ", 1)[1] for line in stdout.splitlines() if line.startswith("SKYDIP_ENDURANCE ")]
+    require(samples and len(reports) == 1, "endurance_incomplete")
+    row = endurance_result(json.loads(reports[0]), options.seconds)
+    row.update(sha256=digest, power=powers, resources=samples,
+               usage={k: distribution([v[k] for v in samples]) for k in ("rss_mb", "cpu", "processes")})
+    rows.append(row)
+    require(proc.returncode == 0 or row["outcome"] != "verified", "endurance_exit")
+
+
 def execute(options, rows):
     env = clean_environment()
+    if options.mode == "endurance":
+        return endurance(options, rows, env)
     if options.mode == "desktop":
         require(options.foreground, "foreground_not_armed")
         if options.voice_root:
@@ -170,7 +267,10 @@ def execute(options, rows):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["smoke", "desktop", "regression", "release", "summary", "guided"])
+    parser.add_argument("mode", choices=["smoke", "desktop", "regression", "release", "summary", "guided", "endurance"])
+    parser.add_argument("--seconds", type=int, choices=range(30, 3601), default=3600, metavar="30..3600")
+    parser.add_argument("--binary", type=Path, default=Path.home() / "Applications/SkyDip.app/Contents/MacOS/SkyDip",
+                        help="Verified packaged executable for endurance mode")
     parser.add_argument("--input", choices=["typed", "held", "handsfree"], default="held")
     parser.add_argument("--foreground", action="store_true", help="Allow this run to use only its throwaway Chrome instance")
     parser.add_argument("--count", type=int, choices=range(1, 101), default=1, metavar="1..100")

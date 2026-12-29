@@ -82,10 +82,13 @@ enum SkyDipApp {
             app.run()
             return
         }
-        if CommandLine.arguments.contains(where: ["--benchmark", "--self-test", "--model-test", "--sustained-test"].contains) {
+        if CommandLine.arguments.contains(where: ["--benchmark", "--self-test", "--model-test", "--sustained-test", "--endurance"].contains) {
+            app.setActivationPolicy(.prohibited)
             Task { @MainActor in
                 do {
-                    if let i = CommandLine.arguments.firstIndex(of: "--sustained-test") {
+                    if let i = CommandLine.arguments.firstIndex(of: "--endurance") {
+                        try await SkyDipBench.endurance(seconds: Int(CommandLine.arguments.dropFirst(i + 1).first ?? "") ?? 0)
+                    } else if let i = CommandLine.arguments.firstIndex(of: "--sustained-test") {
                         try await SkyDipBench.sustained(seconds: Int(CommandLine.arguments.dropFirst(i + 1).first ?? "60") ?? 0)
                     } else if let i = CommandLine.arguments.firstIndex(of: "--benchmark") {
                         try await SkyDipBench.run(trials: Int(CommandLine.arguments.dropFirst(i + 1).first ?? "30") ?? 0)

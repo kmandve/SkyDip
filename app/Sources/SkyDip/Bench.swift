@@ -80,6 +80,98 @@ enum SkyDipBench {
         print("Offscreen tab + scroll pair \(String(decoding: report, as: UTF8.self)) thermal_states=\(thermal)")
     }
 
+    /// Long-running, offscreen work in the same process. Keep the first
+    /// failure and every sample count, including gaps caused by sleep.
+    static func endurance(seconds: Int) async throws {
+        guard SkyDipPolicy.localOnly, (30...3600).contains(seconds) else {
+            throw Failure("Use SKYDIP_LOCAL_ONLY=1 with 30 to 3600 seconds.")
+        }
+        let fixture = Fixture()
+        let target = SkyDipTarget(pid: 1, bundleID: "com.apple.Safari", windowTitle: "Fixture", bounds: fixture.root.bounds)
+        let input = SkyDipInput(observe: { target }) { command, _, active in
+            DispatchQueue.main.sync {
+                guard active() else { return SkyDipResult(.cancelled, "Stopped") }
+                return fixture.apply(command)
+            }
+        }
+        let started = ContinuousClock.now
+        var pairs = [Double](), reasoning = [Double](), recovery = [Double]()
+        var lastTick = -1, lateRejected = 0, serious = false, errors = 0
+        var thermal = [Int](repeating: 0, count: 4)
+        var nextModel = 4, nextRecovery = 14, nextOutput = 60
+        let memory = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        var pressure = 0
+        memory.setEventHandler {
+            pressure += 1
+            SkyVision.cancelPrewarm()
+            if memory.data.contains(.critical) { serious = true }
+        }
+        memory.resume()
+        defer { memory.cancel() }
+        while true {
+            try Task.checkCancellation()
+            let tick = Int(RequestTrace.milliseconds(started, .now) / 1000)
+            guard tick < seconds else { break }
+            guard tick > lastTick else {
+                try await Task.sleep(until: started.advanced(by: .seconds(lastTick + 1)), clock: .continuous)
+                continue
+            }
+            lastTick = tick
+            let state = ProcessInfo.processInfo.thermalState
+            guard !serious, state != .serious, state != .critical else { throw Failure("Resource pressure. Stopped.") }
+            thermal[min(3, max(state.rawValue, 0))] += 1
+            input.cancel()
+            fixture.reset()
+            let generation = input.generation
+            let start = ContinuousClock.now
+            for text in ["Switch to the next tab", "Scroll down twice"] {
+                guard let command = SkyDipCommand.parse(SkyDipIntent.canonical(text)) else { throw Failure("Grammar") }
+                let result = await input.execute(command, target: target, generation: generation)
+                guard result.verified else { throw Failure("Dispatch") }
+            }
+            guard fixture.applied == 3, fixture.matches(tab: 1, row: 2) else { throw Failure("Pixel mismatch") }
+            pairs.append(RequestTrace.milliseconds(start, .now))
+            input.cancel()
+            let late = await input.execute(.nextTab, target: target, generation: generation)
+            guard late.status == .cancelled && fixture.applied == 3 else { throw Failure("Late input") }
+            lateRejected += 1
+            if tick >= nextModel {
+                let then = ContinuousClock.now
+                do {
+                    try await checkReasoning()
+                    try await TaskChecks.run(model: true)
+                    reasoning.append(RequestTrace.milliseconds(then, .now))
+                } catch { errors += 1 }
+                nextModel = tick + 180
+            } else if tick >= nextRecovery {
+                let then = ContinuousClock.now
+                try await TaskChecks.run()
+                recovery.append(RequestTrace.milliseconds(then, .now))
+                nextRecovery = tick + 60
+            }
+            if tick >= nextOutput {
+                print("SKYDIP_INTERVAL \(tick) \(pairs.count) \(lateRejected) \(reasoning.count) \(errors)")
+                fflush(stdout)
+                nextOutput += 60
+            }
+        }
+        struct Run: Encodable {
+            let wallMS: Double
+            let pair, models, recovery: Samples
+            let thermal: [Int]
+            let lateRejected, modelFailures, pressureEvents: Int
+        }
+        let result = Run(wallMS: RequestTrace.milliseconds(started, .now),
+                         pair: Samples(pairs, attempts: pairs.count),
+                         models: Samples(reasoning, attempts: reasoning.count + errors),
+                         recovery: Samples(recovery, attempts: recovery.count), thermal: thermal,
+                         lateRejected: lateRejected, modelFailures: errors, pressureEvents: pressure)
+        print("SKYDIP_ENDURANCE \(String(decoding: try JSONEncoder().encode(result), as: UTF8.self))")
+        guard errors == 0, pairs.count >= seconds * 8 / 10, !reasoning.isEmpty, !recovery.isEmpty else {
+            throw Failure("Incomplete or incorrect mixed workload.")
+        }
+    }
+
     static func run(trials: Int) async throws {
         guard (1...1000).contains(trials) else { throw Failure("Choose 1 to 1000 trials.") }
         let fixture = Fixture()
