@@ -59,6 +59,8 @@ final class Desk: ObservableObject {
     let voice = SkyDipSpeech()
     @Published var practice: VoicePractice?
     @Published var quietSpeech = true
+    @Published var compareVoice = false
+    @Published var transcriptChoice: SkyDipSpeechChoice?
     @Published var useVoicePack = !UserDefaults.standard.bool(forKey: "AppleSpeechOnly") {
         didSet {
             UserDefaults.standard.set(!useVoicePack, forKey: "AppleSpeechOnly")
@@ -171,6 +173,7 @@ final class Desk: ObservableObject {
             didVerifyInput = false
             suggestion = nil
             suggestionPID = nil
+            transcriptChoice = nil
             responseRoute = nil
         }
     }
@@ -236,6 +239,7 @@ final class Desk: ObservableObject {
             self.origin = NSWorkspace.shared.frontmostApplication?.processIdentifier
             self.reference = nil
             if !self.interrupting {
+                self.transcriptChoice = nil
                 self.caption = ""
                 self.suggestion = nil
                 self.didVerifyInput = false
@@ -265,6 +269,28 @@ final class Desk: ObservableObject {
         voice.onReference = { [weak self] time in
             guard let self, self.listening, !self.paused else { return }
             self.reference = time
+        }
+        voice.onComparison = { [weak self] choice in
+            guard let self, !self.paused else { return }
+            if let practice = self.practice { practice.compare(choice); return }
+            guard self.listening, self.pushing else { return }
+            if choice.agree {
+                // Reuse the full interrupt, foreground and consent checks.
+                self.voice.onText?(choice.apple, true)
+                return
+            }
+            let safety = [choice.apple, choice.parakeet ?? ""].map { VoiceInterruption.detect($0, final: true) }
+            if safety.contains(.privacy) { self.privacyPause(); return }
+            if safety.contains(.stop) { self.mute(); self.stop("Stopped."); return }
+            self.mute()
+            guard !self.working, self.review == nil else { return }
+            self.interaction = UUID()
+            self.transcriptChoice = choice
+            self.answer = ""
+            self.caption = ""
+            self.status = choice.parakeet == nil ? "One transcript available. Check it before running." :
+                "Pick the words you meant, then press Return."
+            self.showBar()
         }
         voice.onText = { [weak self] text, final in
             if let practice = self?.practice { practice.heard(text, final: final); return }
@@ -324,6 +350,7 @@ final class Desk: ObservableObject {
         if listening { mute(); if !hold { return } }
         if hold && working { stop("Paused for a correction.", preserve: true) }
         listening = true
+        transcriptChoice = nil
         pushing = hold
         keyboardHold = hold && keyboard
         if hold {
@@ -340,7 +367,18 @@ final class Desk: ObservableObject {
         voice.preferredName = displayName
         voice.useVoicePack = useVoicePack
         voice.boostQuietSpeech = quietSpeech
+        voice.compareHeld = hold && compareVoice
         voice.start(pushToTalk: hold, locale: useSystemDictation ? .current : Locale(identifier: "en-US"))
+    }
+
+    func editTranscript(id: UUID, secondary: Bool) {
+        guard !paused, !listening, !working, review == nil, !checkingAccess,
+              let pair = transcriptChoice, pair.id == id,
+              let text = secondary ? pair.parakeet : Optional(pair.apple), !text.isEmpty else { return }
+        transcriptChoice = nil
+        status = Desk.welcome
+        prompt = text
+        editRequest()
     }
 
     func finishHold() {

@@ -93,4 +93,43 @@ struct SkyDipPracticeTests {
         #expect(VoiceReadback("Type the words open Chrome").kind == .dictation)
         #expect(VoiceReadback("Open Chrome then close Chrome").kind == .plan)
     }
+
+    @Test func compareOnlyStoresVotesAndDiscardedTranscriptsCannotAct() throws {
+        let desk = Desk(input: SkyDipInput(observe: { Issue.record("No observation"); return nil }) { _, _, _ in
+            Issue.record("No input")
+            return .unavailable
+        })
+        desk.connect()
+        desk.beginPractice()
+        let practice = try #require(desk.practice)
+        practice.prepareTrial(hold: true)
+        let spoken = SkyDipSpeechChoice(apple: "misheard", parakeet: "Open Chrome")
+        desk.voice.onComparison?(spoken)
+        #expect(practice.unrated && !practice.active && practice.pair?.apple == "misheard")
+        practice.vote(apple: false, parakeet: true)
+        #expect(practice.pair == nil && practice.preview.isEmpty && practice.rows.first?.route == .command)
+        #expect(practice.rows.first?.apple == false && practice.rows.first?.parakeet == true)
+        let data = try JSONEncoder().encode(practice.rows)
+        let json = String(decoding: data, as: UTF8.self)
+        #expect(!json.contains("misheard") && !json.contains("Chrome"))
+        desk.voice.onComparison?(spoken)
+        #expect(practice.pair == nil && !desk.working)
+        desk.endPractice()
+        desk.voice.onComparison?(spoken)
+        #expect(desk.transcriptChoice == nil && !desk.working)
+    }
+
+    @Test func alternateNeverExecutesAndPrivacyPauseInvalidatesTheChoice() {
+        let desk = Desk()
+        desk.connect()
+        desk.listening = true
+        desk.pushing = true
+        desk.voice.onActivity?()
+        let spoken = SkyDipSpeechChoice(apple: "Close Chrome", parakeet: "Open Chrome")
+        desk.voice.onComparison?(spoken)
+        #expect(desk.transcriptChoice != nil && !desk.listening && !desk.working && desk.review == nil)
+        desk.privacyPause()
+        desk.editTranscript(id: spoken.id, secondary: true)
+        #expect(desk.transcriptChoice == nil && desk.prompt.isEmpty && !desk.working)
+    }
 }

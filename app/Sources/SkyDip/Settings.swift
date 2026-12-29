@@ -186,6 +186,14 @@ struct OptionsView: View {
                 LabeledContent("Input", value: testInputName ?? MicrophoneRoute.name())
                 Toggle("Boost quiet speech when holding to talk", isOn: $desk.quietSpeech)
                     .onChange(of: desk.quietSpeech) { _ in desk.rememberPreferences() }
+                Toggle("Whisper mode", isOn: $desk.compareVoice)
+                    .disabled(desk.listening)
+                    .onChange(of: desk.compareVoice) { _ in desk.rememberPreferences() }
+                if desk.compareVoice {
+                    note(hasVoicePack && desk.useVoicePack ?
+                         "Hold to talk. Apple and Parakeet check short English requests. If they disagree, pick a transcript before running." :
+                         "Check the transcript before running. Enable the Parakeet voice pack for a second opinion.")
+                }
                 Button(action: desk.beginPractice) { Label("Check my voice", systemImage: "waveform") }
                 note("Try a request in your own words. Nothing runs and replies stay silent.")
             }

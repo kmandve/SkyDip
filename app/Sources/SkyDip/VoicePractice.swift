@@ -114,6 +114,7 @@ final class VoicePractice: ObservableObject {
         let quiet: Bool
         let pack: Bool
         let retried: Bool
+        let apple, parakeet: Bool?
         let route: VoiceReadback.Kind?
         let goal: Int
         let releaseToFinalMS: Int?
@@ -129,6 +130,7 @@ final class VoicePractice: ObservableObject {
     @Published private(set) var level: Float = 0
     @Published private(set) var preview = ""
     @Published private(set) var outcome: VoiceReadback?
+    @Published private(set) var pair: SkyDipSpeechChoice?
     @Published private(set) var note = ""
     @Published private(set) var rows = [Row]()
     @Published private(set) var index = 0
@@ -175,6 +177,7 @@ final class VoicePractice: ObservableObject {
         usedPack = desk.useVoicePack && SkyDipSpeech.voicePackInstalled
         engine.preferredName = desk.displayName
         engine.useVoicePack = desk.useVoicePack
+        engine.compareHeld = hold && usedPack
         engine.boostQuietSpeech = usedBoost
         prepareTrial(hold: hold)
         engine.start(pushToTalk: hold, locale: desk.useSystemDictation ? .current : Locale(identifier: "en-US"))
@@ -254,16 +257,40 @@ final class VoicePractice: ObservableObject {
         note = "No clear speech. Try holding a little longer."
     }
 
+    func compare(_ choices: SkyDipSpeechChoice) {
+        guard active, held, mode == .held else { return }
+        ended = now
+        stop()
+        preview = ""
+        pair = choices
+        unrated = true
+        note = "Which understood you?"
+    }
+
+    func vote(apple: Bool, parakeet: Bool) {
+        guard let pair, !active, unrated, !apple || !pair.apple.isEmpty,
+              !parakeet || pair.parakeet != nil else { return }
+        if apple || parakeet {
+            outcome = VoiceReadback(apple ? pair.apple : pair.parakeet ?? "")
+        }
+        record(apple || parakeet ? .right : .wrong, apple: apple, parakeet: parakeet)
+    }
+
     func failed(_ message: String) { stop(); note = message }
 
     func rate(_ score: Score) {
+        guard pair == nil else { return }
+        record(outcome == nil ? .missed : score, apple: nil, parakeet: nil)
+    }
+
+    private func record(_ score: Score, apple: Bool?, parakeet: Bool?) {
         guard unrated, !active, mode != .ambient else { return }
         func delta(_ start: TimeInterval?) -> Int? {
             guard let start, let ended, ended >= start else { return nil }
             return Int(((ended - start) * 1000).rounded())
         }
-        rows.append(Row(mode: mode, correct: outcome == nil ? .missed : score,
-                        challenge: challenge, quiet: usedBoost, pack: usedPack, retried: repeatingGoal, route: outcome?.kind,
+        rows.append(Row(mode: mode, correct: score, challenge: challenge, quiet: usedBoost, pack: usedPack,
+                        retried: repeatingGoal, apple: apple, parakeet: parakeet, route: outcome?.kind,
                         goal: index % Self.goals.count, releaseToFinalMS: delta(release), voiceEndToFinalMS: delta(lastVoice)))
         index += 1
         repeatingGoal = false
@@ -298,6 +325,7 @@ final class VoicePractice: ObservableObject {
         release = nil
         preview = ""
         outcome = nil
+        pair = nil
         unrated = false
         note = ""
     }

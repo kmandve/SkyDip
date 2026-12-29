@@ -43,7 +43,7 @@ struct Companion: View {
     private var hasText: Bool { !desk.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var shouldShow: Bool {
         if desk.paused { return false }
-        if desk.review != nil || desk.windowOffer != nil || desk.working || desk.canContinue || activity { return true }
+        if desk.review != nil || desk.transcriptChoice != nil || desk.windowOffer != nil || desk.working || desk.canContinue || activity { return true }
         guard !dismissed else { return false }
         return !desk.caption.isEmpty || !desk.answer.isEmpty || !desk.drive ||
             (desk.status != Desk.welcome && !desk.status.isEmpty && !desk.listening)
@@ -194,6 +194,28 @@ struct Companion: View {
     private var panel: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let review = desk.review { approval(review) }
+            else if let choice = desk.transcriptChoice {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Check what I heard").font(.headline)
+                        Spacer()
+                        CompanionTool("xmark", help: "Discard transcripts") {
+                            desk.transcriptChoice = nil
+                            desk.status = Desk.welcome
+                        }
+                    }
+                    Button { desk.editTranscript(id: choice.id, secondary: false) } label: {
+                        TranscriptRow(engine: "Apple", text: choice.apple, selectable: true)
+                    }.buttonStyle(.plain).disabled(choice.apple.isEmpty)
+                    if let other = choice.parakeet {
+                        Divider()
+                        Button { desk.editTranscript(id: choice.id, secondary: true) } label: {
+                            TranscriptRow(engine: "Parakeet", text: other, selectable: true)
+                        }.buttonStyle(.plain)
+                    }
+                    Text(desk.status).font(.callout).foregroundStyle(.secondary)
+                }
+            }
             else if let offer = desk.windowOffer {
                 WindowPicker(desk: desk, offer: offer)
             }

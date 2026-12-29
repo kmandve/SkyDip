@@ -171,8 +171,16 @@ struct SkyDipCompanionTests {
             let demo = VoicePracticeView(desk: desk, session: practice, standalone: true)
                 .frame(width: 526, height: 510).background(Color(nsColor: .windowBackgroundColor))
             try await draw("practice", demo, width: 526, scheme: scheme)
+            let pair = SkyDipSpeechChoice(apple: "Switch to the next time.", parakeet: "Switch to the next tab.")
+            practice.prepareTrial(hold: true)
+            practice.compare(pair)
+            try await draw("comparison", demo, width: 526, scheme: scheme)
             let bar = Companion(desk: desk, close: {}, resize: { _ in })
             try await draw("bar", bar, width: Companion.width, scheme: scheme)
+            desk.transcriptChoice = pair
+            desk.status = "Pick the words you meant, then press Return."
+            try await draw("transcript", bar, width: Companion.width, scheme: scheme)
+            desk.transcriptChoice = nil
             desk.didVerifyInput = true
             desk.caption = "Next tab"
             desk.status = "Switched tab."

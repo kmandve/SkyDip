@@ -43,17 +43,17 @@ struct VoicePracticeView: View {
             if session.mode == .ambient {
                 ambient
             } else {
-                guided
+                if let pair = session.pair { ballot(pair) }
+                else { guided }
             }
             Spacer(minLength: 0)
             HStack {
-                Text(session.mode == .ambient ? "One hour per session" : session.rows.isEmpty ?
-                    "Practice at your pace" : "\(session.rows.filter { $0.correct == .right }.count) of \(session.rows.count) understood")
+                Text(summary)
                     .fontWeight(.medium).monospacedDigit()
                 Spacer()
                 Button("Save metrics", action: session.saveMetrics)
                     .disabled(session.active || (session.rows.isEmpty && session.observationSeconds == 0))
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    .buttonStyle(SkyButton())
                     .help("Save ratings, counts and timing to Application Support/SkyDip/Reports.")
             }
             Text("Practice stays on this Mac. Nothing runs or plays aloud. Only ratings and timing can be saved.")
@@ -70,6 +70,39 @@ struct VoicePracticeView: View {
         held = false
         agreed = false
         session.restart()
+    }
+
+    private var summary: String {
+        if session.mode == .ambient { return "One hour per session" }
+        let rows = session.rows.filter { $0.mode == session.mode }
+        let pairs = rows.filter { $0.apple != nil }
+        if !pairs.isEmpty {
+            let a = pairs.filter { $0.apple == true }.count
+            let p = pairs.filter { $0.parakeet == true }.count
+            return "Apple \(a)/\(pairs.count)  ·  Parakeet \(p)/\(pairs.count)"
+        }
+        if rows.isEmpty { return "Practice at your pace" }
+        return "\(rows.filter { $0.correct == .right }.count) of \(rows.count) understood"
+    }
+
+    private func ballot(_ pair: SkyDipSpeechChoice) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Text("Which got your words right?").font(.system(size: 17, weight: .semibold, design: .rounded))
+            VStack(spacing: 10) {
+                TranscriptRow(engine: "Apple", text: pair.apple)
+                Divider()
+                TranscriptRow(engine: "Parakeet", text: pair.parakeet)
+            }.padding(16).background(SkyColor.inset, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+            HStack(spacing: 6) {
+                Button("Apple") { session.vote(apple: true, parakeet: false) }.disabled(pair.apple.isEmpty)
+                Button("Parakeet") { session.vote(apple: false, parakeet: true) }.disabled(pair.parakeet == nil)
+                Button("Both") { session.vote(apple: true, parakeet: true) }
+                    .disabled(pair.parakeet == nil || pair.apple.isEmpty)
+                Button("Neither") { session.vote(apple: false, parakeet: false) }
+                Spacer(minLength: 1)
+                Button("Try again", action: session.retry).buttonStyle(.plain).foregroundStyle(SkyColor.blue)
+            }.buttonStyle(SkyButton(inset: 11))
+        }
     }
 
     private var meter: some View {
@@ -136,7 +169,7 @@ struct VoicePracticeView: View {
                 }
                 Spacer()
                 if !session.active && !session.unrated { Button("Skip goal", action: session.skip) }
-            }.buttonBorderShape(.capsule).frame(height: 35)
+            }.buttonStyle(SkyButton()).frame(height: 35)
             HStack(spacing: 20) {
                 if session.mode == .held {
                     Toggle("Quiet boost", isOn: $desk.quietSpeech)
@@ -153,7 +186,7 @@ struct VoicePracticeView: View {
         Text(session.finishing ? "Finishing…" : (held || session.active) ? "Release to check" : "Hold to speak")
             .fontWeight(.semibold).foregroundStyle(Color.white)
             .padding(.horizontal, 18).frame(height: 35)
-            .background(MSDesign.indigo, in: Capsule())
+            .background(session.ready ? SkyColor.green : SkyColor.solidBlue, in: Capsule())
             .contentShape(Capsule())
             .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
                 if !held { held = true; session.start(hold: true, desk: desk) }
