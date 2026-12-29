@@ -15,7 +15,8 @@ struct WindowPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Windows", systemImage: "macwindow.on.rectangle").font(.headline)
+                Label(offer.closeAfterChoice == nil ? "Windows" : "Choose before closing",
+                      systemImage: "macwindow.on.rectangle").font(.headline)
                 Text("·  \(offer.entries.count)").font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Text("Say a number or click").font(.callout).foregroundStyle(.secondary)

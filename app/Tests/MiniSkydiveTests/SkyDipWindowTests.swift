@@ -70,6 +70,40 @@ struct SkyDipWindowTests {
         #expect(SkyDipWindowChoice.title("atlas").choices(items + [row(20, "Atlas map", 220)], from: nil).count == 2)
     }
 
+    @Test @MainActor func aNamedCloseCanReachAnAlreadyOpenAppButNeverLaunchIt() async throws {
+        let chrome = "com.google.Chrome"
+        let original = SkyDipTarget(pid: 9, bundleID: "com.apple.TextEdit", windowTitle: "Untitled", bounds: .zero)
+        let other = SkyDipTarget(pid: 8, bundleID: chrome, windowTitle: "Research", bounds: .zero)
+        let row = SkyDipWindow(target: other, app: "Google Chrome", minimized: false)
+        var current = original
+        var calls = [SkyDipCommand]()
+        let input = SkyDipInput(windows: [row], observe: { current }) { action, target, _ in
+            calls.append(action)
+            if action == .raiseWindow(other), target == original { current = other }
+            else if action != .closeWindow(chrome) || target != other { return .stale }
+            return .init(.verified, "Verified")
+        }
+        let desk = Desk(input: input)
+        desk.drive = true
+        desk.direct = true
+        desk.testSurface = { .init(target: $0, candidates: [], pointer: .zero) }
+        do {
+            _ = try await desk.closeNamed(.closeWindow("com.apple.Safari"), source: original, scope: desk.interaction,
+                                          generation: input.generation, pid: original.pid)
+            Issue.record("Should not open a missing app to close it")
+        } catch { }
+        #expect(calls.isEmpty)
+        let task = Task { try await desk.closeNamed(.closeWindow(chrome), source: original, scope: desk.interaction,
+                                                    generation: input.generation, pid: original.pid) }
+        defer { task.cancel(); desk.resolve(false) }
+        for _ in 0..<100 where desk.review == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(desk.review?.impact == .change && desk.review?.details.contains("Research") == true)
+        #expect(calls == [.raiseWindow(other)])
+        desk.resolve(false)
+        _ = try? await task.value
+        #expect(calls == [.raiseWindow(other)])
+    }
+
     @Test @MainActor func changeAndUseAnotherWindowWithoutChangingProcesses() async throws {
         let first = SkyDipTarget(pid: 1, bundleID: "com.google.Chrome", windowTitle: "First", bounds: .zero)
         let second = SkyDipTarget(pid: 1, bundleID: first.bundleID, windowTitle: "Other",

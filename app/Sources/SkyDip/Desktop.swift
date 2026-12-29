@@ -9,6 +9,7 @@ struct WindowOffer: Identifiable {
     let origin: SkyDipTarget?
     let pid: pid_t?
     let expires: TimeInterval
+    var closeAfterChoice: SkyDipCommand? = nil
 }
 
 enum DesktopContext {
@@ -64,7 +65,12 @@ extension Desk {
         if let offer {
             guard offer.pid == pid, uptime < offer.expires, origin == offer.origin,
                   case .number(let i) = choice, i > 0, i <= offer.entries.count else { throw SkyDipBlock.changed }
-            return try await raise(offer.entries[i-1], from: origin, scope: scope, generation: generation, pid: pid)
+            let row = offer.entries[i-1]
+            if let action = offer.closeAfterChoice {
+                return try await closeNamed(action, source: origin, scope: scope,
+                                            generation: generation, pid: pid, choice: row)
+            }
+            return try await raise(row, from: origin, scope: scope, generation: generation, pid: pid)
         }
         var app: String?
         if case .other(let id) = choice { app = id }
@@ -76,7 +82,13 @@ extension Desk {
         if choice != .list, matches.count == 1, let entry = matches.first {
             return try await raise(entry, from: origin, scope: scope, generation: generation, pid: pid)
         }
-        let list = WindowOffer(entries: matches.isEmpty ? rows : matches, origin: origin, pid: pid, expires: uptime + 30)
+        showWindows(WindowOffer(entries: matches.isEmpty ? rows : matches, origin: origin, pid: pid, expires: uptime + 30))
+        return matches.isEmpty ? "No exact match. Choose a window or say its number." :
+            "Choose a window or say its number."
+    }
+
+    private func showWindows(_ list: WindowOffer) {
+        clearWindows()
         windowOffer = list
         windowExpiry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(30)) } catch { return }
@@ -85,8 +97,48 @@ extension Desk {
             self.caption = ""
             self.status = Desk.welcome
         }
-        return matches.isEmpty ? "No exact match. Choose a window or say its number." :
-            "Choose a window or say its number."
+    }
+
+    /// Never launch a new copy in order to close it, and never let a named
+    /// close fall through to whatever happens to be in front.
+    func closeNamed(_ action: SkyDipCommand, source: SkyDipTarget?, scope: UUID,
+                    generation: UInt64, pid: pid_t?, choice: SkyDipWindow? = nil) async throws -> String {
+        let bundle: String
+        let quit: Bool
+        switch action {
+        case .closeWindow(let id?): bundle = id; quit = false
+        case .quitApp(let id): bundle = id; quit = true
+        default: throw SkyDipBlock.unauthorized
+        }
+        guard drive, testSurface != nil || requireAccess(), source == nil || source?.pid == pid,
+              !SkyVision.isExcluded(bundle, exclusions: exclusions) else { throw SkyDipBlock.unauthorized }
+        let row: SkyDipWindow
+        if let choice { row = choice }
+        else {
+            let options = await availableWindows(generation: generation, bundle: bundle)
+            try guardCurrent(scope)
+            guard let first = options.first else {
+                throw SkyError("No accessible window for that app. I left the current window alone.")
+            }
+            if options.count > 1 && (!quit || Set(options.map { $0.target.pid }).count > 1) {
+                showWindows(WindowOffer(entries: options, origin: source, pid: pid, expires: uptime + 30,
+                                        closeAfterChoice: action))
+                return "Choose the window to review."
+            }
+            row = first
+        }
+        guard row.target.bundleID == bundle else { throw SkyDipBlock.changed }
+        _ = try await raise(row, from: source, scope: scope, generation: generation, pid: pid)
+        guard let current = await input.target(), current.sameIdentity(as: row.target),
+              current.windowTitle == row.target.windowTitle else { throw SkyDipBlock.changed }
+        let effect = quit ? "Quit \(row.app), including its other windows?" : "Close this \(row.app) window?"
+        guard await ask(Review(title: effect, details: row.name, accept: quit ? "Quit app" : "Close window",
+                               note: "This window was in the background. Check it before confirming.", impact: .change))
+        else { throw CancellationError() }
+        try guardCurrent(scope)
+        guard await input.target() == current else { throw SkyDipBlock.changed }
+        return try await perform(action, expected: current, scope: scope, generation: generation,
+                                 pid: current.pid, confirmed: true)
     }
 
     func raise(_ row: SkyDipWindow, from source: SkyDipTarget?, scope: UUID, generation: UInt64,

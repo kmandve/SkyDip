@@ -690,6 +690,14 @@ final class Desk: ObservableObject {
         default:
             guard requireAccess() else { throw SkyError(status) }
             if target == nil { target = await input.target() }
+            if expected == nil {
+                switch command {
+                case .closeWindow(let bundle?) where bundle != target?.bundleID,
+                     .quitApp(let bundle) where bundle != target?.bundleID:
+                    return try await closeNamed(command, source: target, scope: scope, generation: generation, pid: pid)
+                default: break
+                }
+            }
             guard let current = target, current.pid == pid,
                   !SkyVision.isExcluded(current.bundleID, exclusions: exclusions)
             else { throw SkyDipBlock.changed }
