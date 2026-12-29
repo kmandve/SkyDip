@@ -13,7 +13,8 @@ struct SkyDipVoiceMatrix {
 
     @Test(.enabled(if: enabled))
     func phrases() async throws {
-        let factory = try #require(await SkyDipSpeech.installedAnalyzer(name: "Keiran Bell"))
+        let dictation = ProcessInfo.processInfo.environment["SKYDIP_MATRIX_ENGINE"] == "dictation"
+        let factory = try #require(await SkyDipSpeech.installedAnalyzer(name: "Keiran Bell", dictation: dictation))
         let cases = ["Open Chrome", "Close Chrome", "Click on the profile with my name on it",
                      "Click the profile for Keiran Bell", "Switch to the next tab", "Don't open Chrome",
                      "Can you open Google Chrome please", "Open Chrome then close Chrome"]

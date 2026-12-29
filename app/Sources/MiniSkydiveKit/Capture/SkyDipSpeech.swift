@@ -2,6 +2,22 @@ import AVFoundation
 import CoreMedia
 import Speech
 
+/// Adapted from MiniSkydive-Pro's microphone stall monitor. Callback
+/// delivery, including real silence, indicates a healthy audio route.
+struct SkyDipAudioHealth {
+    private var last: TimeInterval?
+    private var changes = [TimeInterval]()
+    mutating func started(at time: TimeInterval) { last = time }
+    mutating func received(at time: TimeInterval) { last = time }
+    func stalled(at time: TimeInterval) -> Bool { last.map { time - $0 > 3.5 } ?? false }
+    mutating func nextDelay(at time: TimeInterval) -> TimeInterval? {
+        changes.removeAll { time - $0 > 20 }
+        guard changes.count < 3 else { return nil }
+        changes.append(time)
+        return [0.25, 0.50, 1.0][changes.count - 1]
+    }
+}
+
 /// On-device dictation. The native command grammar is English. Partial text is for display only.
 /// Continuous listening rearms after each utterance. Release PTT with finish()
 /// and use stop() for Escape, including while the decoder is finalizing.
@@ -62,6 +78,8 @@ public final class SkyDipSpeech {
     }
 
     private var capture: SkyDipMicrophone?
+    private var health = SkyDipAudioHealth()
+    private var monitor: Task<Void, Never>?
     private var inputTask: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
     private var factory: Factory?
@@ -81,6 +99,7 @@ public final class SkyDipSpeech {
     public init() {}
 
     deinit {
+        monitor?.cancel()
         inputTask?.cancel()
         deadline?.cancel()
         capture?.close()
@@ -93,6 +112,7 @@ public final class SkyDipSpeech {
 
     public func start(pushToTalk: Bool, locale: Locale) {
         stop()
+        health = SkyDipAudioHealth()
         self.locale = locale
         self.pushToTalk = pushToTalk
         openMicrophone(afterRouteChange: false)
@@ -111,6 +131,8 @@ public final class SkyDipSpeech {
 
     public func stop() {
         generation &+= 1
+        monitor?.cancel()
+        monitor = nil
         inputTask?.cancel()
         inputTask = nil
         capture?.close()
@@ -131,7 +153,12 @@ public final class SkyDipSpeech {
         let owner = preferredName
         inputTask = Task { [weak self] in
             do {
-                if afterRouteChange { try await Task.sleep(for: .milliseconds(250)) }
+                if afterRouteChange {
+                    guard let delay = self?.health.nextDelay(at: ProcessInfo.processInfo.systemUptime) else {
+                        throw SpeechFailure("The microphone keeps disconnecting. Check Sound input and try again.")
+                    }
+                    try await Task.sleep(for: .seconds(delay))
+                }
                 try Task.checkCancellation()
                 try await Self.authorizeMicrophone()
                 try Task.checkCancellation()
@@ -146,8 +173,20 @@ public final class SkyDipSpeech {
                 let mic = try SkyDipMicrophone()
                 self?.factory = make
                 self?.capture = mic
+                self?.health.started(at: ProcessInfo.processInfo.systemUptime)
+                self?.monitor = Task { [weak self] in
+                    while !Task.isCancelled {
+                        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                        guard let self, self.generation == token, !self.releasing else { return }
+                        if self.health.stalled(at: ProcessInfo.processInfo.systemUptime) {
+                            self.capture?.close()
+                            return
+                        }
+                    }
+                }
                 for try await buffer in mic.buffers {
                     guard let self, self.generation == token else { return }
+                    self.health.received(at: ProcessInfo.processInfo.systemUptime)
                     self.consume(buffer.audio, blockEnd: buffer.end)
                 }
                 guard let self, self.generation == token else { return }
@@ -345,9 +384,18 @@ public final class SkyDipSpeech {
         }
     }
 
-    static func installedAnalyzer(locale: Locale = Locale(identifier: "en-US"), name: String = "") async -> Factory? {
+    static func installedAnalyzer(locale: Locale = Locale(identifier: "en-US"), name: String = "",
+                                  dictation: Bool = false) async -> Factory? {
         // FoundationModels serves only as a macOS 26 SDK availability check.
         #if compiler(>=6.2) && canImport(FoundationModels)
+        if #available(macOS 26.0, *), dictation {
+            let installed = await DictationTranscriber.installedLocales
+            if let tag = SkyDipLanguages.match(locale, among: installed.map(\.identifier).sorted()),
+               let match = installed.first(where: { $0.identifier == tag }) {
+                return { AnalyzerRecognition(locale: match, hints: hints(name: name), dictation: true, report: $0) }
+            }
+            return nil
+        }
         if #available(macOS 26.0, *), SpeechTranscriber.isAvailable {
             let installed = await SpeechTranscriber.installedLocales
             if let tag = SkyDipLanguages.match(locale, among: installed.map(\.identifier).sorted()),
@@ -618,10 +666,31 @@ private final class AnalyzerRecognition: SkyDipRecognition {
     private let report: SkyDipSpeech.Report
     private var frames: Int64 = 0
 
-    init(locale: Locale, hints: [String], report: @escaping SkyDipSpeech.Report) {
+    init(locale: Locale, hints: [String], dictation: Bool = false, report: @escaping SkyDipSpeech.Report) {
         self.report = report
-        let module = SpeechTranscriber(locale: locale, transcriptionOptions: [],
-            reportingOptions: [.volatileResults, .alternativeTranscriptions], attributeOptions: [.audioTimeRange])
+        typealias Receiver = @MainActor (CMTimeRange, AttributedString, Bool, [AttributedString]) -> Void
+        let consume: @MainActor (@escaping Receiver) async throws -> Void
+        let module: any SpeechModule
+        if dictation {
+            let recognizer = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [],
+                reportingOptions: [.volatileResults, .alternativeTranscriptions], attributeOptions: [.audioTimeRange])
+            module = recognizer
+            consume = { receive in
+                for try await result in recognizer.results {
+                    try Task.checkCancellation()
+                    receive(result.range, result.text, result.isFinal, result.alternatives)
+                }
+            }
+        } else {
+            let recognizer = SpeechTranscriber(locale: locale, preset: .timeIndexedProgressiveTranscription)
+            module = recognizer
+            consume = { receive in
+                for try await result in recognizer.results {
+                    try Task.checkCancellation()
+                    receive(result.range, result.text, result.isFinal, [])
+                }
+            }
+        }
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .bufferingOldest(128))
         input = continuation
         let context = AnalysisContext()
@@ -632,23 +701,22 @@ private final class AnalyzerRecognition: SkyDipRecognition {
         results = Task {
             do {
                 var transcript = SkyDipSpeechTranscript()
-                for try await result in module.results {
+                try await consume { interval, text, final, alternatives in
                     guard !Task.isCancelled else { return }
                     var reference: TimeInterval?
-                    if result.isFinal {
-                        for run in result.text.runs {
+                    if final {
+                        for run in text.runs {
                             guard let range = run.audioTimeRange,
-                                  SkyDipSpeechTranscript.refersToPointer(String(result.text[run.range].characters))
+                                  SkyDipSpeechTranscript.refersToPointer(String(text[run.range].characters))
                             else { continue }
                             reference = range.start.seconds + range.duration.seconds / 2
                             break
                         }
                     }
-                    let best = String(result.text.characters)
-                    let selected = result.isFinal ? SkyDipSpeech.preferred(best,
-                        alternatives: result.alternatives.map { String($0.characters) }) : best
-                    transcript.update(range: result.range, text: selected,
-                                      final: result.isFinal, reference: reference)
+                    let best = String(text.characters)
+                    let selected = final ? SkyDipSpeech.preferred(best,
+                        alternatives: alternatives.map { String($0.characters) }) : best
+                    transcript.update(range: interval, text: selected, final: final, reference: reference)
                     report(.partial(transcript.preview))
                 }
                 if !Task.isCancelled {
