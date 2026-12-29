@@ -4,15 +4,20 @@ set -euo pipefail
 umask 077
 fail() { printf 'SkyDip: %s\n' "$*" >&2; exit 1; }
 usage() {
-    echo 'Usage: app/scripts/skydip-build.sh [--install|--rollback|--remove]'
+    echo 'Usage: app/scripts/skydip-build.sh [--install|--install-verified SHA256|--rollback|--remove]'
     echo 'The default creates app/build/SkyDip.app. Other modes target ~/Applications.'
 }
-[[ $# -le 1 ]] || { usage >&2; exit 2; }
 mode=${1:-build}
+if [[ "$mode" == --install-verified ]]; then
+    [[ $# -eq 2 && "$2" =~ ^[[:xdigit:]]{64}$ ]] || { usage >&2; exit 2; }
+    expected=$(printf '%s' "$2" | tr 'A-F' 'a-f')
+elif [[ $# -gt 1 ]]; then
+    usage >&2; exit 2
+fi
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 case "$mode" in
     build) out="$root/app/build" ;;
-    --install|--rollback|--remove) out="$HOME/Applications" ;;
+    --install|--install-verified|--rollback|--remove) out="$HOME/Applications" ;;
     --help|-h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -82,7 +87,7 @@ PY
 }
 
 [[ ! -L "$out" && ! -L "$support" && ! -L "$runtime" ]] || fail "Use ordinary directories for the app and runtime."
-if [[ "$mode" == build || "$mode" == --install ]]; then
+if [[ "$mode" == build || "$mode" == --install || "$mode" == --install-verified ]]; then
     mkdir -p "$out" "$support"
 fi
 [[ -d "$out" && -O "$out" && -d "$support" && -O "$support" ]] || fail "No user-owned installation found."
@@ -126,35 +131,59 @@ case "$mode" in
         exit 0 ;;
 esac
 
-if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
-    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-fi
-cd "$root/app"
-xcrun swift build -c release --arch arm64 --product SkyDip
-bin=$(xcrun swift build -c release --arch arm64 --show-bin-path)
-lipo "$bin/SkyDip" -verify_arch arm64
-app="$stage/SkyDip.app"
-res="$app/Contents/Resources"
-pkg="$res/runtime/skydive_agent"
-mkdir -p "$app/Contents/MacOS" "$pkg/skydip"
-install -m 755 "$bin/SkyDip" "$app/Contents/MacOS/SkyDip"
-cp Resources/SkyDip-Info.plist "$app/Contents/Info.plist"
-plutil -lint "$app/Contents/Info.plist"
-cp "$root/LICENSE" "$res/LICENSE"
-cp "$root/examples/skydip/Sales.xlsx" "$res/Sales.xlsx"
-cp "$root/scripts/skydip_service.py" "$res/runtime/"
-cp "$root/scripts/skydip_voice.py" "$res/runtime/"
-cp "$root/src/skydive_agent/__init__.py" "$pkg/"
-cp "$root"/src/skydive_agent/skydip/*.py "$pkg/skydip/"
-printf '%s\n' "$identifier" > "$res/SkyDip.local"
-xcrun swift "$root/app/scripts/skydip_icon.swift" "$stage/AppIcon.iconset"
-iconutil -c icns "$stage/AppIcon.iconset" -o "$res/AppIcon.icns"
-prepare_runtime
+# Install a pretested ad hoc signature intact. Verify both before and after
+# staging, before changing the current installation or its rollback.
+verify_local() {
+    local bundle="$1" binary="$1/Contents/MacOS/SkyDip" found
+    [[ -d "$bundle" && ! -L "$bundle" && -O "$bundle" && -f "$binary" && -x "$binary" ]] ||
+        fail "Build SkyDip locally and test it before installing."
+    found=$(find "$bundle" -type l -print)
+    [[ -z "$found" ]] || fail "Unexpected link in the local build."
+    [[ "$(shasum -a 256 "$binary" | cut -d ' ' -f1)" == "$expected" ]] ||
+        fail "The local build differs from the tested executable. Installation stopped."
+    check_app "$bundle"
+    codesign --verify --deep --strict "$bundle"
+    codesign --verify --strict "$binary"
+    lipo "$binary" -verify_arch arm64
+}
 
-# Re-sign the SwiftPM executable in its final bundle layout and verify both.
-codesign --force --sign - --timestamp=none --identifier "$identifier" "$app/Contents/MacOS/SkyDip"
-codesign --verify --strict "$app/Contents/MacOS/SkyDip"
-codesign --force --sign - --timestamp=none --identifier "$identifier" "$app"
+app="$stage/SkyDip.app"
+if [[ "$mode" == --install-verified ]]; then
+    source_app="$root/app/build/SkyDip.app"
+    verify_local "$source_app"
+    ditto "$source_app" "$app"
+    verify_local "$app"
+    prepare_runtime
+else
+    if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
+        export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+    fi
+    cd "$root/app"
+    xcrun swift build -c release --arch arm64 --product SkyDip
+    bin=$(xcrun swift build -c release --arch arm64 --show-bin-path)
+    lipo "$bin/SkyDip" -verify_arch arm64
+    res="$app/Contents/Resources"
+    pkg="$res/runtime/skydive_agent"
+    mkdir -p "$app/Contents/MacOS" "$pkg/skydip"
+    install -m 755 "$bin/SkyDip" "$app/Contents/MacOS/SkyDip"
+    cp Resources/SkyDip-Info.plist "$app/Contents/Info.plist"
+    plutil -lint "$app/Contents/Info.plist"
+    cp "$root/LICENSE" "$res/LICENSE"
+    cp "$root/examples/skydip/Sales.xlsx" "$res/Sales.xlsx"
+    cp "$root/scripts/skydip_service.py" "$res/runtime/"
+    cp "$root/scripts/skydip_voice.py" "$res/runtime/"
+    cp "$root/src/skydive_agent/__init__.py" "$pkg/"
+    cp "$root"/src/skydive_agent/skydip/*.py "$pkg/skydip/"
+    printf '%s\n' "$identifier" > "$res/SkyDip.local"
+    xcrun swift "$root/app/scripts/skydip_icon.swift" "$stage/AppIcon.iconset"
+    iconutil -c icns "$stage/AppIcon.iconset" -o "$res/AppIcon.icns"
+    prepare_runtime
+
+    # Re-sign the SwiftPM executable in its final bundle layout and verify both.
+    codesign --force --sign - --timestamp=none --identifier "$identifier" "$app/Contents/MacOS/SkyDip"
+    codesign --verify --strict "$app/Contents/MacOS/SkyDip"
+    codesign --force --sign - --timestamp=none --identifier "$identifier" "$app"
+fi
 check_app "$app"
 
 if [[ -e "$target" ]]; then
