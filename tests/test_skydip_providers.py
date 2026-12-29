@@ -625,3 +625,96 @@ def test_sail_rejects_missing_credit_or_route(state, tmp_path, monkeypatch):
         asyncio.run(Session(tmp_path / "ledger").handle("sail.check", {"api_key": "sk-synthetic"}))
     assert "sk-synthetic" not in str(failure.value)
     assert calls and set(calls) == {"GET"}
+
+
+@pytest.mark.parametrize("name", ["vultr", "vercel", "sail"])
+@pytest.mark.parametrize("stage", ["GET", "POST"])
+def test_automatic_profiles_surface_cooldown_once_with_no_replay(tmp_path, name, stage):
+    from skydive_agent.skydip.providers import RateLimit
+    recorded = []
+    class Busy(Service):
+        async def __call__(self, request):
+            if request.method == stage:
+                recorded.append(request.method)
+                return httpx.Response(429, headers={"Retry-After": "1.1"})
+            return await super().__call__(request)
+    async def run():
+        service = Busy()
+        auto = Profile(provider=name, enabled=True, dedicated_free=True, auto_billing=False, account="SkyDip",
+                       api_key="test-only", **{"automatic_" + name: True})
+        client = service.client(tmp_path / "db", auto)
+        try:
+            if name == "sail" and stage == "POST":
+                client._rates_until = time.monotonic() + 100
+                service.sail["promotional"] = True
+            for _ in range(2):
+                with pytest.raises(RateLimit) as error:
+                    await client.complete("synthetic", effort="low")
+                assert error.value.seconds == 2
+            assert len(recorded) == (3 if stage == "GET" and name == "vercel" else
+                                     2 if stage == "GET" and name == "sail" else 1)
+        finally:
+            await client.aclose()
+    asyncio.run(run())
+
+
+def test_local_policy_blocks_even_direct_metadata_checks(monkeypatch):
+    from skydive_agent.skydip.providers import check_sail, check_vercel, check_vultr
+    monkeypatch.setenv("SKYDIP_LOCAL_ONLY", "1")
+    def reject(request):
+        pytest.fail("Local-only must never reach HTTP transport")
+    for f, key in [(check_sail, "test-only"), (check_vercel, "vck_fake"), (check_vultr, "test-only")]:
+        with pytest.raises(ProviderError, match="Local only"):
+            asyncio.run(f(key, transport=httpx.MockTransport(reject)))
+
+
+@pytest.mark.parametrize("model", [
+    VULTR.split(":")[0], VULTR + " ", VULTR.replace("flash", "fl4sh"),
+    VULTR.upper(), "deepseek:free", None,
+])
+def test_vultr_wire_body_must_have_exact_verified_id(tmp_path, model):
+    service = Service()
+    p = profile("vultr", account="SkyDip", cycle_end=0, free_usd="0", automatic_vultr=True)
+    client = service.client(tmp_path / "db", p)
+    client._model = model
+    with pytest.raises(ProviderError):
+        ask(client)
+    assert not service.posts
+
+
+@pytest.mark.parametrize("field", ["model", "models", "provider", "fallback", "fallbacks"])
+def test_vultr_transport_checks_final_payload_even_after_good_preflight(tmp_path, field):
+    service = Service()
+    p = profile("vultr", account="SkyDip", cycle_end=0, free_usd="0", automatic_vultr=True)
+    client = service.client(tmp_path / "db", p)
+    original = client._body
+    def changed(*args):
+        body, bound = original(*args)
+        body[field] = VULTR.split(":")[0]
+        return body, bound
+    client._body = changed
+    with pytest.raises(ProviderError):
+        ask(client)
+    assert not service.posts
+
+
+def test_vultr_free_price_is_checked_fresh_and_never_selects_paid_sibling(tmp_path):
+    async def run():
+        service = Service()
+        p = profile("vultr", account="SkyDip", cycle_end=0, free_usd="0", automatic_vultr=True)
+        client = service.client(tmp_path / "db", p)
+        row = service.vultr["data"][0]
+        paid = dict(row, id=VULTR.split(":")[0], pricing={"prompt":"0.00000015","completion":"0.0000006"})
+        service.vultr["data"].insert(0, paid)
+        try:
+            await client.complete("test")
+            assert json.loads(service.posts[0].content)["model"] == "deepseek-v4.1-flash-1214:free"
+            for change in [dict(pricing={"prompt":"0","completion":"0","extra":"1e-30"}),
+                           dict(requires_funding=True), dict(id="missing")]:
+                service.vultr["data"] = [paid, dict(row, **change)]
+                with pytest.raises(ProviderError):
+                    await client.complete("test")
+            assert len(service.posts) == 1
+        finally:
+            await client.aclose()
+    asyncio.run(run())

@@ -224,3 +224,14 @@ def test_reason_forwards_only_safe_provider_error(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Provider, "complete", reject)
     asyncio.run(exercise())
+
+
+def test_session_stops_before_any_credential_or_provider_check(tmp_path, monkeypatch, calls):
+    monkeypatch.setenv("SKYDIP_LOCAL_ONLY", "1")
+    async def run():
+        session = Session(tmp_path / "db")
+        for method in ["reason", "sail.check", "vercel.check", "vultr.check"]:
+            with pytest.raises(Invalid, match="Local only"):
+                await session.handle(method, _reason())
+        assert session.provider is None and not calls and not (tmp_path / "db").exists()
+    asyncio.run(run())

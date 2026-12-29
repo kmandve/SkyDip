@@ -11,17 +11,24 @@ import asyncio
 import base64
 import json
 import math
+import os
 import re
 import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import httpx
 
 from .ledger import Account, Ledger, ProviderError, dollars
+
+
+def _allow_service() -> None:
+    if os.environ.get("SKYDIP_LOCAL_ONLY") == "1":
+        raise ProviderError("Local only. Provider requests are disabled.")
 
 # Pinned retail prices per million tokens: uncached input, read, output.
 # A changed tariff requires fresh qualification instead of silent fallback.
@@ -53,6 +60,7 @@ class Profile:
     automatic_vultr: bool = False
 
     def validate(self) -> Account:
+        _allow_service()
         # Admission APIs don't distinguish every billing source. Enrollment
         # must confirm dedicated free-only use, no BYOK, fees, or auto-reload.
         if (self.provider not in _MODELS or self.enabled is not True or
@@ -134,7 +142,10 @@ def _verify_particle(catalog: dict, endpoints: dict, model: str, effort: str) ->
 
 
 async def _read_metadata(client: httpx.AsyncClient, path: str) -> dict:
+    _allow_service()
     response = await client.get(path)
+    if response.status_code == 429:
+        raise RateLimit.from_response(response)
     if response.status_code != 200:
         if response.request.url.host == "api.vultrinference.com" and response.status_code in (401, 403):
             raise ProviderError("Vultr rejected this key. Use an active serverless inference key.")
@@ -163,6 +174,7 @@ async def _read_metadata(client: httpx.AsyncClient, path: str) -> dict:
 
 def _verify_vultr(catalog: dict, effort: str) -> None:
     model = _MODELS["vultr"][1]
+    _check(model == "deepseek-v4.1-flash-1214:free")
     row = _row(catalog["data"], "id", model)
     prices = row["pricing"]
     _check(model.endswith(":free") and row["requires_funding"] is False and
@@ -172,12 +184,33 @@ def _verify_vultr(catalog: dict, effort: str) -> None:
     _check(effort in row["reasoning"]["supported_efforts"])
 
 
+async def _vultr_free_wire(request: httpx.Request) -> None:
+    """Last gate before transport. Validate *serialized* bytes independently of
+    the model registry, catalog selection and request builder. No aliases,
+    extra routing fields, redirects, alternate hosts or billable siblings.
+    """
+    _allow_service()
+    _check(request.url.scheme == "https" and request.url.host == "api.vultrinference.com"
+           and request.url.port in (None, 443) and not request.url.userinfo)
+    if request.method == "GET":
+        _check(request.url.raw_path in {b"/v1/health", b"/v1/models?format=openrouter"})
+        return
+    _check(request.method == "POST" and request.url.raw_path == b"/v1/chat/completions")
+    body = json.loads(request.content, object_pairs_hook=_unique_object)
+    _check(isinstance(body, dict) and set(body) == {"model", "messages", "stream", "stream_options",
+                                                    "max_tokens", "reasoning_effort"})
+    _check(body["model"] == "deepseek-v4.1-flash-1214:free")
+    _check(body["stream"] is True and body["stream_options"] == {"include_usage": True})
+
+
 async def check_vultr(api_key: str, *, transport: httpx.AsyncBaseTransport | None = None) -> dict:
+    _allow_service()
     if not isinstance(api_key, str) or not re.fullmatch(r"[!-~]{6,1024}", api_key) or api_key.startswith("vck_"):
         raise ProviderError("Use a Vultr Serverless Inference key.")
     origin, model = _MODELS["vultr"]
     try:
         async with asyncio.timeout(12), httpx.AsyncClient(
+            event_hooks={"request": [_vultr_free_wire]},
             base_url=origin, transport=transport, trust_env=False, follow_redirects=False,
             headers={"Authorization": "Bearer " + api_key}, timeout=httpx.Timeout(10, connect=4),
         ) as client:
@@ -218,6 +251,7 @@ async def _vercel_metadata(client: httpx.AsyncClient, cached: tuple[float, dict,
 
 
 async def check_vercel(api_key: str, *, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, str]:
+    _allow_service()
     """Metadata only. No enrollment, inference, spending ledger, or desktop data."""
     if not isinstance(api_key, str) or not re.fullmatch(r"vck_[!-~]{1,1020}", api_key):
         raise ProviderError("Use an AI Gateway key starting with vck_ and no spaces.")
@@ -273,6 +307,7 @@ async def _sail_metadata(client: httpx.AsyncClient, refresh_model: bool = True) 
 
 
 async def check_sail(api_key: str, *, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, str]:
+    _allow_service()
     if not isinstance(api_key, str) or not re.fullmatch(r"[!-~]{6,1024}", api_key) or api_key.startswith("vck_"):
         raise ProviderError("Paste a Sail API key without spaces.")
     origin, model = _MODELS["sail"]
@@ -351,9 +386,24 @@ class _Completion:
 class RateLimit(ProviderError):
     """A known refusal before inference. Only the retry delay crosses IPC."""
 
-    def __init__(self, delay: float):
-        self.seconds = max(1, math.ceil(delay)) if math.isfinite(delay) and delay >= 0 else 60
-        super().__init__(f"Sail is at its request limit. Try again in {self.seconds} seconds.")
+    def __init__(self, delay: float, name: str = "Sail"):
+        self.seconds = min(2**31 - 1, max(1, math.ceil(delay))) if math.isfinite(delay) and delay >= 0 else 60
+        super().__init__(f"{name} is at its request limit. Try again in {self.seconds} seconds.")
+
+    @classmethod
+    def from_response(cls, response: httpx.Response):
+        name = next((name.title() for name, (url, _) in _MODELS.items()
+                     if httpx.URL(url).host == response.request.url.host), "Provider")
+        retry = response.headers.get("Retry-After", "15")
+        try:
+            delay = float(retry)
+        except ValueError:
+            try:
+                stamp = parsedate_to_datetime(retry)
+                delay = max(1, stamp.timestamp() - time.time()) if stamp.tzinfo else 60
+            except (ValueError, TypeError, OverflowError, OSError):
+                delay = 60
+        return cls(delay, name)
 
 
 class _Transient(Exception):
@@ -372,6 +422,7 @@ class Provider:
         self._ledger = Ledger(ledger_path, account, None if max_usd is None else dollars(max_usd))
         self._client = httpx.AsyncClient(
             base_url=origin, transport=transport, http2=http2, trust_env=False,
+            event_hooks={"request": [_vultr_free_wire]} if profile.provider == "vultr" else None,
             follow_redirects=False, headers={"Authorization": "Bearer " + profile.api_key},
             timeout=httpx.Timeout(10, connect=3),
         )
@@ -488,9 +539,21 @@ class Provider:
         return result
 
     async def _post(self, body: dict, attempt: str, request_id: str) -> str:
+        _allow_service()
         headers = {"Idempotency-Key": request_id} if self._profile.provider == "sail" else {}
         async with self._client.stream("POST", "/v1/chat/completions", json=body, headers=headers) as response:
             status = response.status_code
+            automatic = self._profile.automatic_sail or self._profile.automatic_vultr or self._profile.automatic_vercel
+            if automatic and status == 429:
+                # Let the reviewed native router select an eligible backup
+                # immediately. Only release a reservation with known cost.
+                if self._profile.provider in {"sail", "vultr"}:
+                    self._ledger.settle(attempt, Decimal(0))
+                raise RateLimit.from_response(response)
+            if automatic and 500 <= status < 600:
+                # Acceptance/cost is uncertain. Never silently issue a
+                # second completion or move the request to another server.
+                raise ProviderError("Provider temporarily unavailable.")
             if status in (429, 500, 502, 503, 504):
                 try:
                     delay = float(response.headers.get("Retry-After", "0.2"))
@@ -526,7 +589,7 @@ class Provider:
             body, upper = self._body(prompt, images, effort, max_tokens, synthetic)
             cooldown = self._limited_until - time.monotonic()
             if cooldown > 0:
-                raise RateLimit(cooldown)
+                raise RateLimit(cooldown, self._profile.provider.title())
             request_id = uuid.uuid4().hex
             async with asyncio.timeout(timeout) as timer:
                 for retry in (False, True):
@@ -542,6 +605,9 @@ class Provider:
                         ):
                             raise ProviderError("Provider temporarily unavailable.") from None
                         await asyncio.sleep(failure.delay)
+        except RateLimit as error:
+            self._limited_until = max(self._limited_until, time.monotonic() + error.seconds)
+            raise
         except TimeoutError:
             raise ProviderError("Provider deadline reached.") from None
         except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError, RecursionError):

@@ -120,6 +120,8 @@ class Session:
             self.provider = self._profile = None
 
     async def handle(self, method: str, data: dict) -> dict:
+        if os.environ.get("SKYDIP_LOCAL_ONLY") == "1" and (method == "reason" or method.endswith(".check")):
+            raise Invalid("Local only. Provider requests are disabled.")
         if method == "reconcile":
             return await asyncio.to_thread(_reconcile, data)
         if method == "mail.inspect":
