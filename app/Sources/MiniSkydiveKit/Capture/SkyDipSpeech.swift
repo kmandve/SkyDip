@@ -38,6 +38,29 @@ public final class SkyDipSpeech {
         return terms
     }
 
+    /// Only resolve a very close navigation hypothesis if the recognizer
+    /// independently offered the complete tab command. Never synthesize an
+    /// application, close, edit or click from a lower-ranked transcript.
+    static func preferred(_ primary: String, alternatives: [String]) -> String {
+        func words(_ text: String) -> [String] {
+            text.lowercased().split { !$0.isLetter }.map(String.init)
+        }
+        guard !primary.contains("?"), alternatives.count > 1 else { return primary }
+        let first = words(primary)
+        guard first.count >= 2, let last = first.last,
+              ["time", "chat", "tap", "tag", "tad", "pad", "top", "cab"].contains(last),
+              ["next", "previous"].contains(first[first.count - 2]) else { return primary }
+        for candidate in alternatives.dropFirst().prefix(5) {
+            let guess = words(candidate)
+            guard first.dropLast() == guess.dropLast(), guess.last == "tab" else { continue }
+            switch SkyDipCommand.parse(SkyDipIntent.canonical(candidate)) {
+            case .nextTab, .previousTab: return candidate
+            default: break
+            }
+        }
+        return primary
+    }
+
     private var capture: SkyDipMicrophone?
     private var inputTask: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -597,7 +620,8 @@ private final class AnalyzerRecognition: SkyDipRecognition {
 
     init(locale: Locale, hints: [String], report: @escaping SkyDipSpeech.Report) {
         self.report = report
-        let module = SpeechTranscriber(locale: locale, preset: .timeIndexedProgressiveTranscription)
+        let module = SpeechTranscriber(locale: locale, transcriptionOptions: [],
+            reportingOptions: [.volatileResults, .alternativeTranscriptions], attributeOptions: [.audioTimeRange])
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .bufferingOldest(128))
         input = continuation
         let context = AnalysisContext()
@@ -620,7 +644,10 @@ private final class AnalyzerRecognition: SkyDipRecognition {
                             break
                         }
                     }
-                    transcript.update(range: result.range, text: String(result.text.characters),
+                    let best = String(result.text.characters)
+                    let selected = result.isFinal ? SkyDipSpeech.preferred(best,
+                        alternatives: result.alternatives.map { String($0.characters) }) : best
+                    transcript.update(range: result.range, text: selected,
                                       final: result.isFinal, reference: reference)
                     report(.partial(transcript.preview))
                 }

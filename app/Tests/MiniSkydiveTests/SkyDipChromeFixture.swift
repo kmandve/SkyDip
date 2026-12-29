@@ -15,8 +15,11 @@ struct SkyDipChromeFixture {
         let env = ProcessInfo.processInfo.environment
         let pid = try #require(Int32(env["SKYDIP_TEST_CHROME_PID"] ?? ""))
         let path = try #require(env["SKYDIP_TEST_CHROME_ROOT"])
-        let root = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-        try #require(root.path.hasPrefix("/private/tmp/") || root.path.hasPrefix("/private/var/folders/"))
+        let canonical = try #require(realpath(path, nil))
+        defer { free(canonical) }
+        let resolved = String(cString: canonical)
+        try #require(resolved.hasPrefix("/private/tmp/") || resolved.hasPrefix("/private/var/folders/"))
+        let root = URL(fileURLWithPath: resolved)
         let lock = try FileManager.default.destinationOfSymbolicLink(atPath: root.appendingPathComponent("SingletonLock").path)
         try #require(lock.hasSuffix("-\(pid)"))
         func state() throws -> [String: Any] {

@@ -102,6 +102,7 @@ enum SkyVision {
 
     static func inspect(_ target: SkyDipTarget, pointer: CGPoint, time: TimeInterval) throws -> SkyDipView {
         let window = try safeWindow(target)
+        SkyDipInput.prepareBrowser(target)
         let fields = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXPosition", "AXSize",
                       "AXChildren", "AXHidden", "AXProtectedContent", "AXURL"] as CFArray
         var queue = [window], found: [SkyDipCandidate] = []

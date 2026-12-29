@@ -76,9 +76,14 @@ enum ChromePicker {
         let application = AXUIElementCreateApplication(expected.pid)
         // The picker exists before its web view has finished populating.
         var visible: (AXUIElement, [Card])?
-        let ready = SkyDipDesktop.verify(permit, seconds: 2.4, message: "") {
+        var requested = false
+        let ready = SkyDipDesktop.verify(permit, seconds: 4, message: "") {
             guard SkyDipDesktop.target(matching: expected.pid)?.sameIdentity(as: expected) == true else { return false }
             visible = cards(in: window, permit: permit)
+            if visible == nil && !requested && permit.active {
+                requested = true
+                SkyDipInput.prepareBrowser(expected)
+            }
             return visible != nil
         }
         guard permit.active else { return .stopped }
@@ -112,5 +117,23 @@ enum ChromePicker {
                   after.contains(where: { CFEqual($0, active) }) else { return false }
             return current.bundleID == expected.bundleID && AX.value(active, "AXSubrole") as? String == "AXStandardWindow"
         }
+    }
+}
+
+extension SkyDipInput {
+    /// Chromium can expose only window chrome until an accessibility
+    /// client requests web content. This is scoped to the foreground app.
+    /// Observe the actual elements to determine readiness. Some releases
+    /// return a timeout even when the renderer has accepted the request.
+    public static func prepareBrowser(_ target: SkyDipTarget) {
+        guard ["com.google.Chrome", "com.google.Chrome.canary", "org.chromium.Chromium",
+               "com.microsoft.edgemac", "com.brave.Browser"].contains(target.bundleID),
+              let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier == target.pid, front.bundleIdentifier == target.bundleID,
+              AXIsProcessTrusted() else { return }
+        let app = AXUIElementCreateApplication(target.pid)
+        let flag = "AXEnhancedUserInterface"
+        guard AX.value(app, flag) as? Bool == false else { return }
+        _ = AXUIElementSetAttributeValue(app, flag as CFString, kCFBooleanTrue)
     }
 }

@@ -6,6 +6,15 @@ import Testing
 struct SkyDipEverydayTests {
     private let chrome = "com.google.Chrome"
 
+    @MainActor @Test func navigationAlternatives() {
+        let phrase = "Switch to the next time."
+        let tab = "Switch to the next tab."
+        #expect(SkyDipSpeech.preferred(phrase, alternatives: [phrase, tab]) == tab)
+        #expect(SkyDipSpeech.preferred(phrase, alternatives: [phrase]) == phrase)
+        #expect(SkyDipSpeech.preferred("Don't switch to the next time", alternatives: [phrase, tab]) != tab)
+        #expect(SkyDipSpeech.preferred("Close crime", alternatives: ["Close crime", "Close Chrome"]) == "Close crime")
+    }
+
     @Test func conversationalCommands() throws {
         for phrase in ["Can you open Google Chrome, please?", "Could you open up Chrome for me?",
                        "SkyDip, launch Chrome.", "bring Chrome to the front", "Please open Chrome"] {
