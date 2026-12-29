@@ -15,7 +15,7 @@ struct OptionsView: View {
 
     private let sections: [(id: Int, title: String, symbol: String)] = [
         (0, "General", "switch.2"), (2, "Voice", "waveform"), (1, "Reasoning", "brain"),
-        (3, "Privacy", "hand.raised"), (4, "Mail", "envelope")
+        (3, "Privacy", "hand.raised"), (4, "Mail", "envelope"), (5, "Shortcuts", "keyboard")
     ]
 
     var body: some View {
@@ -53,6 +53,7 @@ struct OptionsView: View {
                         case 2: voice
                         case 3: privacy
                         case 4: MailboxView(desk: desk)
+                        case 5: shortcuts
                         default: general
                         }
                     }
@@ -74,7 +75,7 @@ struct OptionsView: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("SkyDip").font(.system(size: 16, weight: .semibold))
-                    Text(desk.paused ? "Paused" : (desk.route == .local ? "On this Mac" : "DeepSeek · " + desk.route.rawValue))
+                    Text(desk.paused ? "Paused" : (desk.route == .local || !desk.consent ? "On this Mac" : "DeepSeek · " + desk.route.rawValue))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(.horizontal, 4).padding(.top, 10)
@@ -129,19 +130,51 @@ struct OptionsView: View {
                     }
                 Toggle("Direct control", isOn: $desk.direct).disabled(!desk.drive)
                     .onChange(of: desk.direct) { _ in desk.stop("Control mode changed."); desk.rememberPreferences() }
-                note("Direct control lets SkyDip click and fill empty fields without asking at every step. Use it in trusted windows. Press Esc to stop.")
+                note("Direct control skips review for ordinary clicks, tab and window closes, and empty fields. Press Esc to stop.")
             } header: { Text("Desktop control") }
             Section {
                 TextField("My profile name", text: $desk.displayName, prompt: Text("Name on the profile"))
-                note("Used on this Mac for “choose the profile with my name on it.” Enter the exact name shown in Chrome.")
+                note("Use the name shown on your Chrome profile. Say “choose my profile” when the picker is open.")
             } header: { Text("Personalization") }
+            Section {
+                Button { tab = 2 } label: {
+                    HStack {
+                        Label("Voice", systemImage: "mic")
+                        Spacer()
+                        Text(microphone == .authorized ? "Microphone allowed" : "Set up microphone")
+                            .foregroundStyle(.secondary).font(.callout)
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Button { tab = 3 } label: {
+                    HStack {
+                        Label("Window images", systemImage: "viewfinder")
+                        Spacer()
+                        Text(capture && desk.images ? "Available" : "Set up vision")
+                            .foregroundStyle(.secondary).font(.callout)
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            } header: { Text("Access") }
+        }.formStyle(.grouped)
+    }
+
+    private var shortcuts: some View {
+        Form {
             Section {
                 shortcut("Show or hide SkyDip", "⌃ ⌥ ⌘ S")
                 shortcut("Hold to talk", desk.holdShortcutAvailable ? "⌃ ⌥ ⌘ Space" : "Use the bar")
                 shortcut("Toggle listening", "⌃ ⌥ ⌘ V")
                 shortcut("Pause privately", "⌃ ⌥ ⌘ P")
                 shortcut("Stop immediately", "Esc")
-            } header: { Text("Shortcuts") }
+            } header: { Text("From any app") }
+            Section {
+                example("Open Chrome, then click the profile with my name on it")
+                example("Switch to the next tab")
+                example("Compare these two tabs and tell me which is cheaper")
+                example("Summarize this and put it in Notes")
+                example("Continue task")
+            } header: { Text("Try saying") }
         }.formStyle(.grouped)
     }
 
@@ -156,18 +189,17 @@ struct OptionsView: View {
                 LabeledContent("Recognizer", value: engine)
                 Toggle("Use the Mac’s language for dictation", isOn: $desk.useSystemDictation)
                     .disabled(desk.listening)
-                note("Speech stays on your Mac. Use English for desktop shortcuts. Continuous listening starts only when you turn it on.")
+                note("Speech stays on your Mac. Use English for desktop commands.")
             } header: { Text("On-device speech") }
             Section {
                 Toggle("Speak replies when the microphone is off", isOn: $desk.aloud)
                     .onChange(of: desk.aloud) { _ in desk.rememberPreferences() }
-                note("Hold the talk button for a single request. For a conversation, click the microphone once to start listening and again to mute.")
+                note("Hold to talk for one request. For a conversation, click the microphone once to listen and again to mute.")
             } header: { Text("Conversation") }
             Section {
-                example("Open Chrome, then click the profile with my name on it")
-                example("Switch to the next tab")
-                example("Compare these two tabs and tell me which is cheaper")
-            } header: { Text("Try saying") }
+                shortcut("Hold to talk", desk.holdShortcutAvailable ? "⌃ ⌥ ⌘ Space" : "Use the bar")
+                shortcut("Toggle listening", "⌃ ⌥ ⌘ V")
+            } header: { Text("Voice shortcuts") }
         }.formStyle(.grouped)
             .task(id: desk.useSystemDictation) {
                 engine = await SkyDipSpeech.engineName(locale: desk.useSystemDictation ? .current : Locale(identifier: "en-US"))

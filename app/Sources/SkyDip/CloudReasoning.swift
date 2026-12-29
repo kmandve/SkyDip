@@ -96,6 +96,7 @@ extension Desk {
         if let target, await input.target() != target { throw SkyDipBlock.changed }
         let raw = try await SkyVision.local(prompt: prompt, frame: frame, actions: actions ?? [.answer, .clarify])
         try guardCurrent(scope)
+        responseRoute = .local
         if !SkyVision.supportsVision, let choice = try? SkyDipChoice.decode(raw), choice.action == .point {
             throw SkyDipBlock.unauthorized
         }
@@ -160,6 +161,7 @@ extension Desk {
         }
         try guardCurrent(scope)
         sentImage = attachment != nil
+        responseRoute = route
         if route == .vultr {
             spending = "Vultr Free · Text only"
         } else if let b = reply["budget"] as? [String: String] {

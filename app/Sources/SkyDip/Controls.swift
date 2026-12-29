@@ -34,6 +34,8 @@ struct Companion: View {
     @State private var activity = false
     @State private var dismissed = false
     @State private var details = false
+    @State private var copied = false
+    @State private var hover = false
     @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -61,11 +63,18 @@ struct Companion: View {
                 .onChange(of: proxy.size.height) { resize($0) }
         })
         .onChange(of: desk.interaction) { _ in dismissed = false; details = false; activity = false }
+        .onChange(of: desk.answer) { _ in copied = false }
         .onChange(of: desk.caption) { _ in dismissed = false }
         .onChange(of: desk.review?.id) { _ in details = false }
         .onChange(of: desk.status) { _ in dismissed = false }
         .onChange(of: desk.paused) { yes in
             if yes { held = false; activity = false; typing = false }
+        }
+        .task(id: desk.mayCollapse && !activity && !hover && !typing) {
+            guard desk.mayCollapse && !activity && !hover && !typing else { return }
+            let scope = desk.interaction
+            do { try await Task.sleep(for: .milliseconds(1900)) } catch { return }
+            if desk.interaction == scope && desk.mayCollapse { dismissed = true }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shouldShow)
         .tint(MSDesign.indigo)
@@ -116,7 +125,7 @@ struct Companion: View {
                 } else if !desk.listening || held {
                     holdButton
                 } else {
-                    Text(desk.route == .local ? "On device" : desk.route.rawValue)
+                    Text(desk.route == .local || !desk.consent ? "On device" : desk.route.rawValue)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
             }
@@ -172,24 +181,44 @@ struct Companion: View {
             else {
                 HStack(spacing: 7) {
                     if desk.working { ProgressView().controlSize(.small) }
-                    else {
-                        Image(systemName: desk.canContinue ? "pause.circle" : desk.screen ? "viewfinder" : "waveform")
-                            .foregroundStyle(desk.canContinue ? MSDesign.amber : MSDesign.indigoHi)
+                    else if desk.canContinue || desk.issue {
+                        Image(systemName: desk.canContinue ? "pause.circle.fill" : "exclamationmark.circle")
+                            .foregroundStyle(MSDesign.amber)
+                    } else if desk.mayCollapse {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(MSDesign.emerald)
+                    } else {
+                        Image(systemName: desk.answer.isEmpty ? "waveform" : "text.bubble")
+                            .foregroundStyle(MSDesign.indigoHi)
                     }
-                    Text(desk.screen ? "Reading active window" : (desk.working ? "Working" : desk.label))
+                    Text(verbatim: desk.outcomeTitle)
                         .font(.system(size: 12, weight: .semibold))
-                    if !desk.stepsDone.isEmpty {
+                        .lineLimit(2)
+                    if !desk.stepsDone.isEmpty && !desk.mayCollapse {
                         Text("·  \(desk.stepsDone.count) verified").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if !desk.working && !desk.answer.isEmpty {
+                        CompanionTool(copied ? "checkmark" : "doc.on.doc", help: copied ? "Copied" : "Copy answer") {
+                            NSPasteboard.general.clearContents()
+                            copied = NSPasteboard.general.setString(desk.answer, forType: .string)
+                        }
+                    }
+                    if !desk.working && !desk.caption.isEmpty && !desk.canContinue {
+                        CompanionTool("pencil", help: "Edit this request") {
+                            if desk.listening { desk.mute() }
+                            desk.prompt = desk.caption
+                            typing = true
+                        }
+                    }
                     if desk.working && desk.activeProgress?.resumable == true {
                         Button("Pause") { desk.stop("Task paused.", preserve: true) }.controlSize(.small)
                     } else if !desk.working && !desk.canContinue {
                         CompanionTool("xmark", help: "Dismiss result") { activity = false; dismissed = true }
                     }
                 }
-                if !desk.caption.isEmpty {
+                if !desk.caption.isEmpty && (!desk.mayCollapse || activity) {
                     Text(verbatim: desk.caption).font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(desk.answer.isEmpty ? Color.primary : Color.secondary)
                         .lineLimit(3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
                 if !desk.answer.isEmpty {
@@ -199,7 +228,9 @@ struct Companion: View {
                     }.frame(maxHeight: 190).fixedSize(horizontal: false, vertical: true)
                 }
                 if activity {
-                    if desk.stepsDone.isEmpty {
+                    if desk.stepsDone.isEmpty && desk.didVerifyInput {
+                        Label(desk.status, systemImage: "checkmark.circle.fill").font(.callout)
+                    } else if desk.stepsDone.isEmpty {
                         Text("No verified actions in this request.").foregroundStyle(.secondary).font(.callout)
                     } else {
                         ScrollView {
@@ -223,24 +254,43 @@ struct Companion: View {
                 if !desk.fallbackReason.isEmpty {
                     Text(desk.fallbackReason).foregroundStyle(.secondary).font(.caption).lineLimit(2)
                 }
-                HStack(spacing: 8) {
-                    Text(verbatim: desk.status).font(.callout).foregroundStyle(.secondary)
-                        .textSelection(.enabled).lineLimit(4).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 6)
-                    if !desk.drive {
-                        Button("Enable control", action: desk.showSettings).controlSize(.small)
-                    } else if desk.canContinue && !desk.working {
-                        Button("Discard") { desk.stop("Task discarded.") }.controlSize(.small)
-                        Button("Continue") { desk.run("Continue task") }.controlSize(.small).buttonStyle(.borderedProminent)
-                    }
+                if showStatus {
+                    footer
                 }
             }
         }
-        .padding(.horizontal, 18).padding(.vertical, 14)
+        .onHover { hover = $0 }
+        .onDisappear { hover = false }
+        .padding(.horizontal, 18).padding(.vertical, desk.mayCollapse && !activity ? 7 : 14)
         .frame(width: Self.width - 42, alignment: .leading)
         .background(solid ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.regularMaterial),
                     in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(.primary.opacity(0.12), lineWidth: 0.8))
+        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.primary.opacity(0.12), lineWidth: 0.7))
+    }
+
+    private var showStatus: Bool {
+        if desk.mayCollapse { return false }
+        if desk.working || desk.issue || desk.canContinue || !desk.drive || desk.answer.isEmpty { return true }
+        return !["Response ready.", "Answer ready.", "On this Mac · Response ready."].contains(desk.status)
+            && !desk.status.contains("Model response ·")
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: !desk.drive && desk.status == Desk.welcome ?
+                 "Enable control to use commands like “Open Chrome”." : desk.status)
+                .font(.callout).foregroundStyle(.secondary)
+                .textSelection(.enabled).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            if desk.issue && desk.status.localizedCaseInsensitiveContains("microphone") {
+                Button("Voice settings", action: desk.showVoiceSettings).controlSize(.small)
+            } else if !desk.drive {
+                Button("Set up", action: desk.showSettings).controlSize(.small).buttonStyle(.borderedProminent)
+            } else if desk.canContinue && !desk.working {
+                Button("Discard") { desk.stop("Task discarded.") }.controlSize(.small)
+                Button("Continue") { desk.run("Continue task") }.controlSize(.small).buttonStyle(.borderedProminent)
+            }
+        }
     }
 
     private func approval(_ review: Review) -> some View {

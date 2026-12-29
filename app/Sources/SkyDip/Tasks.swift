@@ -712,6 +712,7 @@ extension Desk {
                 let result = await input.execute(next, target: target, generation: generation)
                 try guardCurrent(scope)
                 if result.verified {
+                    didVerifyInput = true
                     if model, case .goal(let goal) = step, !page.lines.isEmpty {
                         job.rememberObservation(condensed(GoalEvidence.forMemory(page.lines, goal: goal), bytes: 720))
                     }

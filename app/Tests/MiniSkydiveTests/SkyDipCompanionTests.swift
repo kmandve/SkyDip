@@ -28,6 +28,28 @@ struct SkyDipCompanionTests {
         #expect(CompanionPosition.fit(CGPoint(x: -1400, y: 67), size: size, on: display) == CGPoint(x: -1400, y: 67))
     }
 
+    @Test func shortAcknowledgmentsDoNotHideQuestionsOrProblems() {
+        let desk = Desk()
+        desk.drive = true
+        desk.caption = "Switch tabs"
+        desk.route = .sail
+        desk.didVerifyInput = true
+        desk.status = "Switched tab."
+        #expect(desk.mayCollapse && desk.outcomeTitle == "Switched tab.")
+        #expect(desk.routeLabel == "On this Mac")
+        desk.working = true
+        #expect(!desk.mayCollapse)
+        desk.working = false
+        desk.responseRoute = .sail
+        desk.answer = "The first offer."
+        #expect(!desk.mayCollapse && desk.routeLabel == "DeepSeek · Sail")
+        desk.answer = ""
+        desk.issue = true
+        #expect(!desk.mayCollapse && desk.outcomeTitle == "Needs attention")
+        desk.interaction = UUID()
+        #expect(!desk.didVerifyInput && !desk.issue && desk.responseRoute == nil)
+    }
+
     static nonisolated let snapshots = ProcessInfo.processInfo.environment["SKYDIP_RENDER_DIRECTORY"]
     @Test(.enabled(if: snapshots != nil))
     func offscreenPreviews() async throws {
@@ -70,6 +92,12 @@ struct SkyDipCompanionTests {
             desk.route = .sail
             let bar = Companion(desk: desk, close: {}, resize: { _ in })
             try await draw("bar", bar, width: Companion.width, scheme: scheme)
+            desk.didVerifyInput = true
+            desk.caption = "Next tab"
+            desk.status = "Switched tab."
+            try await draw("receipt", bar, width: Companion.width, scheme: scheme)
+            desk.didVerifyInput = false
+            desk.responseRoute = .sail
             desk.caption = "Which train gets me there before noon?"
             desk.answer = "Take the 9:15 express. It arrives at 11:35, with 25 minutes to spare."
             desk.status = "Answer ready."
@@ -79,7 +107,7 @@ struct SkyDipCompanionTests {
             try await draw("review", bar, width: Companion.width, scheme: scheme)
             desk.review = nil
             desk.working = false
-            for tab in [0, 1, 2] {
+            for tab in [0, 1, 2, 5] {
                 try await draw("settings-\(tab)", OptionsView(desk: desk, tab: tab), width: OptionsView.width, scheme: scheme)
             }
         }

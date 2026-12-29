@@ -133,6 +133,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         desk.showBar = { [weak self] in self?.openBar() }
         desk.showSettings = { [weak self] in self?.settings(0) }
+        desk.showVoiceSettings = { [weak self] in self?.settings(2) }
         desk.showMail = { [weak self] in self?.settings(4) }
         desk.hideMarks = { [weak self] in
             self?.highlighters.forEach { $0.orderOut(nil) }
@@ -306,7 +307,7 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func settings(_ tab: Int) {
         guard desk.review == nil else { return }
         desk.mute()
-        desk.stop("Choose a setting or return to your app.")
+        desk.stop(Desk.welcome, preserve: true)
         if options == nil {
             let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: OptionsView.width, height: OptionsView.height),
                                styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
@@ -321,7 +322,12 @@ final class SkyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         options?.makeKeyAndOrderFront(nil)
     }
-    func windowWillClose(_ notification: Notification) { desk.rememberPreferences(); desk.closeMailbox(); openBar() }
+    func windowWillClose(_ notification: Notification) {
+        desk.rememberPreferences()
+        desk.closeMailbox()
+        if !desk.paused && !desk.canContinue && !desk.issue { desk.status = Desk.welcome }
+        openBar()
+    }
     func hideBar() { desk.mute(); desk.stop(); bar.orderOut(nil) }
     @objc func openBar() { NSApp.unhideWithoutActivation(); bar.orderFrontRegardless() }
     @objc func optionsMenu() { settings(0) }

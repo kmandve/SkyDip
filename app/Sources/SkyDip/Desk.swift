@@ -78,6 +78,9 @@ final class Desk: ObservableObject {
     @Published var localFallback = true
     @Published var shareWindow = false
     @Published var fallbackReason = ""
+    @Published var issue = false
+    @Published var didVerifyInput = false
+    @Published var responseRoute: Route?
     var sentImage = false
     var taskSharing: TaskSharing?
     @Published var answer = ""
@@ -95,6 +98,7 @@ final class Desk: ObservableObject {
     }
     @Published var invoices = InvoiceForm()
     var showSettings: () -> Void = {}
+    var showVoiceSettings: () -> Void = {}
     var showBar: () -> Void = {}
     var hideMarks: () -> Void = {}
     var mark: (CGRect) -> Void = { _ in }
@@ -131,6 +135,9 @@ final class Desk: ObservableObject {
             taskSharing = nil
             sentImage = false
             fallbackReason = ""
+            issue = false
+            didVerifyInput = false
+            responseRoute = nil
         }
     }
     private var approval: CheckedContinuation<Bool, Never>?
@@ -149,6 +156,27 @@ final class Desk: ObservableObject {
         return route == .local ? "Ready locally" : "Ready"
     }
 
+    var routeLabel: String {
+        guard let route = responseRoute, route != .local else { return "On this Mac" }
+        return "DeepSeek · " + route.rawValue
+    }
+
+    var mayCollapse: Bool {
+        didVerifyInput && !issue && !working && !paused && !canContinue && drive && review == nil &&
+            answer.isEmpty && pending == nil && sources.entries.isEmpty && fallbackReason.isEmpty && stepsDone.count <= 1
+    }
+
+    var outcomeTitle: String {
+        if screen && working { return "Reading active window" }
+        if working { return "Working" }
+        if canContinue { return "Paused" }
+        if issue { return "Needs attention" }
+        if mayCollapse { return status }
+        if !answer.isEmpty { return routeLabel }
+        if !drive { return "Set up desktop control" }
+        return label
+    }
+
     func connect() {
         voice.onLevel = { [weak self] value in self?.level = value }
         voice.onActivity = { [weak self] in
@@ -159,7 +187,12 @@ final class Desk: ObservableObject {
             if self.output.isSpeaking { self.output.stop() }
             self.origin = NSWorkspace.shared.frontmostApplication?.processIdentifier
             self.reference = nil
-            if !self.interrupting { self.caption = ""; self.sampleDuringSpeech() }
+            if !self.interrupting {
+                self.caption = ""
+                self.didVerifyInput = false
+                self.issue = false
+                self.sampleDuringSpeech()
+            }
         }
         voice.onEmptyUtterance = { [weak self] in
             guard let self, self.listening else { return }
@@ -225,6 +258,7 @@ final class Desk: ObservableObject {
         voice.onError = { [weak self] msg in
             guard let self, self.listening else { return }
             self.mute()
+            self.issue = true
             self.status = msg
         }
     }
@@ -523,6 +557,7 @@ final class Desk: ObservableObject {
                 if self.aloud && !self.listening { self.output.speakNative(text: String((self.answer.isEmpty ? msg : self.answer).prefix(400))) }
             } catch {
                 if self.interaction == id && !Task.isCancelled {
+                    self.issue = !(error is CancellationError)
                     self.status = error.localizedDescription
                 }
             }
@@ -572,6 +607,7 @@ final class Desk: ObservableObject {
         signposts.endInterval("Native dispatch and verification", span)
         try guardCurrent(scope)
         guard result.verified else { throw SkyError(result.message) }
+        didVerifyInput = true
         return result.message
     }
 
