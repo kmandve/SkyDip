@@ -33,6 +33,13 @@ enum GoalEvidence {
     }
     static func firstTab(_ goal: String) -> SkyDipCommand? {
         let text = goal.lowercased().trimmingCharacters(in: .whitespaces)
+        for prefix in ["in the ", "on the "] where text.hasPrefix(prefix) {
+            let rest = text.dropFirst(prefix.count)
+            for (start, action) in [("previous tab", SkyDipCommand.previousTab), ("next tab", .nextTab)]
+                where rest.hasPrefix(start + ", ") || rest.hasPrefix(start + " ") {
+                return action
+            }
+        }
         for separator in [", ", " then ", " and ", ". "] {
             if let split = text.range(of: separator),
                let action = SkyDipCommand.parse(String(text[..<split.lowerBound])) {

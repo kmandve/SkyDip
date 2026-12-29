@@ -87,7 +87,7 @@ struct SkyDipVoiceMatrix {
 
     static func recognize(voice: String, phrase: String, factory: @escaping SkyDipSpeech.Factory,
                           hold: Bool = false, rate: Int = 184,
-                          desk: Desk? = nil) async throws -> (transcripts: [String], ms: Int) {
+                          desk: Desk? = nil) async throws -> (transcripts: [String], ms: Int, lastSample: ContinuousClock.Instant) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aiff")
         defer { try? FileManager.default.removeItem(at: url) }
         let say = Process()
@@ -141,6 +141,6 @@ struct SkyDipVoiceMatrix {
             if !errors.isEmpty || (!finals.isEmpty && i > end + Int(0.52 * hz)) { break }
         }
         #expect(errors.isEmpty)
-        return (finals, ms)
+        return (finals, ms, lastSample)
     }
 }

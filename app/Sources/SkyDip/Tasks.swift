@@ -511,7 +511,9 @@ extension Desk {
                 case .consult(let goal), .goal(let goal):
                     if job.history.isEmpty, job.adjustments.isEmpty, case .goal = step,
                        let action = GoalEvidence.firstTab(goal) {
-                        page = try await snapshot(job, scope: scope, pixels: false, targetOnly: true)
+                        // A request can reference material on both sides of a
+                        // tab switch. Keep bounded source text, never its image.
+                        page = try await snapshot(job, scope: scope, pixels: false)
                         next = action
                         // An explicit leading tab switch is already grounded.
                         // Keep the same goal active for the new page.

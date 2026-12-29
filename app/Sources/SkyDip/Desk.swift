@@ -52,6 +52,7 @@ final class Desk: ObservableObject {
     let voice = SkyDipSpeech()
     let output = SpeechOutputEngine()
     let signposts = OSSignposter(subsystem: "io.github.kmandve.SkyDip", category: "interaction")
+    private(set) var lastRequestFinished: ContinuousClock.Instant?
     @Published var prompt = ""
     @Published var caption = ""
     nonisolated static let welcome = "Try “next tab” or type a request."
@@ -458,6 +459,7 @@ final class Desk: ObservableObject {
         let pid = drive ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         working = true
         status = "Checking the request…"
+        lastRequestFinished = nil
         let start = signposts.beginInterval("Committed request")
         task = Task { [weak self] in
             guard let self else { return }
@@ -511,6 +513,7 @@ final class Desk: ObservableObject {
                 }
             }
             if self.interaction == id {
+                self.lastRequestFinished = .now
                 self.previous = self.inProgress
                 self.inProgress = nil
                 self.working = false

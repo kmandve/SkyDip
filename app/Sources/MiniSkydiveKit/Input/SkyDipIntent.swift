@@ -4,12 +4,18 @@ import Foundation
 /// Run only on the user's committed words. Do not interpret quoted text,
 /// content from the desktop or model output as an app command.
 public enum SkyDipIntent {
-    private static let imperatives = [
+    static let imperatives = [
         "open ", "launch ", "bring ", "start ", "close ", "quit ", "click ", "choose ", "pick ",
         "select ", "tap ", "switch ", "go to ", "change ", "move to ", "scroll ", "press ",
         "show ", "fill ", "mark ", "highlight ", "tell ", "compare ", "describe ", "explain ",
-        "read ", "find ", "search ", "look ", "summarize ", "summarise ", "draft ", "make "
+        "read ", "find ", "search ", "look ", "summarize ", "summarise ", "draft ", "make ",
+        "sort ", "filter ", "focus ", "pull up ", "type ", "dictate ", "enter ", "replace ",
+        "use ", "check ", "navigate ", "locate ", "organize ", "browse ", "put ", "list "
     ]
+
+    static func literal(_ text: String) -> Bool {
+        ["type ", "write the word ", "write the words ", "dictate "].contains(where: text.lowercased().hasPrefix)
+    }
 
     public static func canonical(_ original: String) -> String {
         let raw = original.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -23,7 +29,7 @@ public enum SkyDipIntent {
                 break
             }
         }
-        if ["type ", "dictate ", "write ", "fill ", "replace ", "enter "].contains(where: value.lowercased().hasPrefix) {
+        if literal(value) || ["write ", "fill ", "replace ", "enter "].contains(where: value.lowercased().hasPrefix) {
             return value
         }
         for prefix in ["can you ", "could you ", "would you ", "will you ", "i want you to ", "i need you to "] {
@@ -38,6 +44,16 @@ public enum SkyDipIntent {
             if value.hasSuffix("?") { value.removeLast() }
             break
         }
+        if literal(value) { return value }
+        // Preserve a final dictation clause verbatim. It can contain words
+        // such as “then” or “open” without creating a second command.
+        for joiner in [" and then ", " then ", " and ", ", "] {
+            guard let split = value.range(of: joiner, options: .caseInsensitive) else { continue }
+            let tail = String(value[split.upperBound...])
+            guard literal(tail) else { continue }
+            let head = String(value[..<split.lowerBound]).trimmingCharacters(in: ends)
+            if case .openApp = SkyDipCommand.parse(head) { return head + " then " + tail }
+        }
         if value.contains("?") { return raw }
         value = value.trimmingCharacters(in: ends)
         for suffix in [" please", ", please", " for me", " for me please", " for me, please"] {
@@ -48,13 +64,20 @@ public enum SkyDipIntent {
         if value.lowercased().hasPrefix("bring "), value.lowercased().hasSuffix(" to the front") {
             value = "open " + value.dropFirst(6).dropLast(13)
         }
-        for (prefix, replacement) in [("open up ", "open "), ("pull up ", "open "),
+        for (prefix, replacement) in [("open up ", "open "), ("pull up ", "open "), ("bring up ", "open "),
+                                       ("switch over to ", "switch to "), ("focus ", "switch to "),
                                        ("click on ", "click "), ("tap on ", "click "),
                                        ("tap ", "click "), ("pick ", "choose ")] {
             if value.lowercased().hasPrefix(prefix) {
                 value = replacement + value.dropFirst(prefix.count)
                 break
             }
+        }
+        if value.lowercased().hasPrefix("go to ") {
+            let rest = String(value.dropFirst(6))
+            let head = rest.range(of: #"(?i)(?:, | and | then )"#, options: .regularExpression)
+                .map { String(rest[..<$0.lowerBound]) } ?? rest
+            if SkyDipApplications.resolve(head) != nil { value = "switch to " + rest }
         }
         // 'And' in a title, a search or dictated prose must stay literal.
         if ["open ", "launch ", "switch to ", "start "].contains(where: value.lowercased().hasPrefix) {

@@ -51,8 +51,11 @@ struct SkyDipChromeFixture {
             while desk.working, ContinuousClock.now < deadline, desk.review == nil {
                 try await Task.sleep(for: .milliseconds(10))
             }
-            print("CHROME voice=\(replay.transcripts[0]) final_ms=\(replay.ms) total_with_synthesis=\(start.duration(to: .now)) status=\(desk.status)")
             try #require(desk.review == nil && !desk.working)
+            let finished = try #require(desk.lastRequestFinished)
+            let d = replay.lastSample.duration(to: finished).components
+            let elapsed = Int(Double(d.seconds) * 1000 + Double(d.attoseconds) / 1e15)
+            print("CHROME voice=\(replay.transcripts[0]) final_ms=\(replay.ms) result_ms=\(elapsed) total_with_synthesis=\(start.duration(to: .now)) status=\(desk.status)")
             return desk.status
         }
         let selected = try await speak("Click on the profile with my name on it")
@@ -62,8 +65,10 @@ struct SkyDipChromeFixture {
         if env["SKYDIP_CHROME_TABS"] == "1" {
             let opened = try await speak("Open a new tab")
             #expect(opened == "New tab ready for search.")
-            let switched = try await speak("Switch to the next tab")
-            #expect(switched == "Switched tab.")
+            for attempt in 0..<3 {
+                let switched = try await speak(attempt == 1 ? "Go to the previous tab" : "Switch to the next tab")
+                #expect(switched == "Switched tab.")
+            }
             let closed = try await speak("Close this tab")
             #expect(closed == "Closed the tab.")
         }

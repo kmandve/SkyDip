@@ -18,6 +18,22 @@ enum SkyDipApp {
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        if CommandLine.arguments.contains("--prepare-commands") {
+            app.setActivationPolicy(.prohibited)
+            Task {
+                do {
+                    try await SkyDipSpeech.prepareCommands()
+                    print("Prepared on-device command phrases.")
+                    exit(0)
+                } catch {
+                    let e = error as NSError
+                    fputs("Command vocabulary unavailable (\(e.domain) \(e.code)).\n", stderr)
+                    exit(1)
+                }
+            }
+            app.run()
+            return
+        }
         if CommandLine.arguments.contains("--connect-sail") || CommandLine.arguments.contains("--evaluate-sail") {
             app.setActivationPolicy(.prohibited)
             guard CommandLine.arguments.count == 3,

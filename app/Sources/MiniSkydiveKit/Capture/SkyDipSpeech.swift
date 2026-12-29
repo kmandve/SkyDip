@@ -390,6 +390,16 @@ public final class SkyDipSpeech {
         return "System recognizer"
     }
 
+    public static func prepareCommands() async throws {
+        #if compiler(>=6.2) && canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            _ = try await SkyDipVocabulary.prepare(locale: Locale(identifier: "en-US"))
+            return
+        }
+        #endif
+        throw CocoaError(.featureUnsupported)
+    }
+
     static func installedAnalyzer(locale: Locale = Locale(identifier: "en-US"), name: String = "",
                                   dictation: Bool? = nil, shortForm: Bool = false, vocabulary: URL? = nil) async -> Factory? {
         // FoundationModels serves only as a macOS 26 SDK availability check.

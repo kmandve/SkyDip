@@ -6,6 +6,13 @@ extension SkyDipIntent {
     public static func plan(_ raw: String) throws -> [SkyDipStep]? {
         let text = canonical(raw)
         let lower = text.lowercased()
+        if let split = text.range(of: " then ", options: .caseInsensitive) {
+            let tail = String(text[split.upperBound...])
+            if literal(tail), case .openApp(let bundle) = SkyDipCommand.parse(String(text[..<split.lowerBound])),
+               case .draft(let literal) = SkyDipCommand.parse(tail) {
+                return [.switchTo(bundle), .key(.draft(literal))]
+            }
+        }
         guard !text.isEmpty, text.utf8.count <= 4096, !text.contains("?"),
               !text.contains("\n"), !text.contains(";"),
               !["type ", "write the words ", "dictate ", "draft ", "compose ", "rewrite "].contains(where: lower.hasPrefix)
@@ -17,10 +24,22 @@ extension SkyDipIntent {
         // numbered disambiguation, a remembered pointer and OCR fallback.
         if !lower.contains(" then "), SkyDipCommand.parse(text) != nil, !complexSearch(lower) { return nil }
 
-        let clauses = text.replacingOccurrences(of: " and then ", with: " then ", options: .caseInsensitive)
+        let clauses = text.replacingOccurrences(of: ", then ", with: " then ", options: .caseInsensitive)
+            .replacingOccurrences(of: " and then ", with: " then ", options: .caseInsensitive)
             .replacingOccurrences(of: " then ", with: "\n", options: .caseInsensitive)
             .components(separatedBy: "\n")
         guard clauses.count <= SkyDipStep.maxSteps else { throw SkyDipBlock.limit }
+        // Keep a free-form sequence with implied verbs together. The model
+        // still cannot launch apps, type arbitrary text, or grant permissions.
+        if clauses.count > 1, let first = clauses.first, SkyDipCommand.parse(first) == nil,
+           applicationPrefix(first) == nil, looksLikeGoal(lower), !reservedSyntax(lower),
+           clauses.dropFirst().allSatisfy({ part in
+               let value = canonical(part)
+               return !reservedSyntax(value.lowercased()) && !literal(value) &&
+                   SkyDipCommand.parse(value) == nil && applicationPrefix(value) == nil
+           }), clauses.dropFirst().contains(where: { !looksLikeGoal($0.lowercased()) }) {
+            return [.goal(text)]
+        }
         var result = [SkyDipStep]()
         var explicit = clauses.count > 1
         var index = 0
@@ -88,6 +107,16 @@ extension SkyDipIntent {
                   let id = SkyDipApplications.resolve(String(tail[..<range.lowerBound])) else { continue }
             return (id, String(tail[range.upperBound...]))
         }
+        // Spoken dictation often omits punctuation after the app name.
+        if phrase.hasPrefix("in ") {
+            let tail = String(text.dropFirst(3))
+            for boundary in tail.indices.filter({ tail[$0] == " " }).prefix(6).reversed() {
+                let rest = String(tail[tail.index(after: boundary)...])
+                guard imperatives.contains(where: rest.lowercased().hasPrefix),
+                      let bundle = SkyDipApplications.resolve(String(tail[..<boundary])) else { continue }
+                return (bundle, rest)
+            }
+        }
         return nil
     }
 
@@ -102,13 +131,19 @@ extension SkyDipIntent {
         // “can you explain …” never grants click authority.
         let words = text.split { !$0.isLetter }
         guard let first = words.first,
-              !words.contains(where: { ["delete", "install", "purchase", "send", "transfer", "submit", "pay", "password", "shell"].contains($0) })
+              !words.contains(where: { ["delete", "install", "purchase", "buy", "send", "transfer", "submit", "pay", "password", "shell", "token"].contains($0) })
         else { return false }
+        if ["in the previous tab", "in the next tab", "on the previous tab", "on the next tab",
+            "go to the previous tab", "go to the next tab", "scroll down to ", "scroll up to "]
+            .contains(where: text.hasPrefix) { return true }
+        if first == "use" { return text.contains(" to ") }
+        if first == "put" { return text.contains(" in ") || text.contains(" into ") }
+        if first == "dismiss" { return text.hasPrefix("dismiss the ") }
         if ["sort", "filter", "locate", "navigate", "organize", "organise", "arrange", "browse", "search", "look",
             "check", "expand", "collapse", "inspect", "uncheck", "enable", "disable", "toggle", "explore",
             "review", "list", "gather", "collect", "set", "change", "make", "create"].contains(first) { return true }
         if first == "show" { return text.contains(" and ") || text.hasPrefix("show me the ") }
-        if first == "open" { return text.hasPrefix("open the ") || text.contains(" and ") }
+        if first == "open" { return text.hasPrefix("open the ") || text.hasPrefix("open my ") || text.contains(" and ") }
         if ["click", "select", "choose", "press", "fill", "enter"].contains(first) {
             return [" and ", " that ", " which ", " cheapest ", " available ", " earliest ", " latest ",
                     " fastest ", " highest ", " lowest ", " next to ", " above ", " below ", " right of ",
