@@ -444,6 +444,31 @@ public struct SkyDipProgress: Sendable {
                 if !matches.isEmpty { allowed[kind] = matches; break }
             }
         }
+        // After a named control disappears, a *different* noun from the
+        // user's request may identify the next page's control (for example
+        // "tracking" in "View tracking"). Never substitute a similar name,
+        // a numeric variant, a field, a hidden instruction or an earlier ID.
+        if let names = allowed[.choose], let request = requests.first, !completedControls.isEmpty,
+           names.isDisjoint(with: candidates.map { words($0.label) }),
+           ![" without ", " except ", " avoid ", " skip ", " never ", " not ", " only click "]
+                .contains(where: request.contains) {
+            let completed = Set(completedControls.flatMap { words($0.label).split(separator: " ").map(String.init) })
+            let ignore: Set<String> = ["the", "and", "for", "from", "with", "that", "this", "after", "before",
+                "then", "into", "about", "its", "out", "all", "among", "only", "just", "tell", "give", "name",
+                "number", "return", "show", "open", "use", "press", "choose", "click", "select", "check", "look",
+                "find", "view", "get", "see", "page", "link", "button", "answer", "read", "report", "details"]
+            let remaining = Set(request.split(separator: " ").map(String.init)).subtracting(completed).subtracting(ignore)
+            let options = candidates.compactMap { item -> String? in
+                guard action(item) == .choose else { return nil }
+                let name = words(item.label)
+                let terms = name.split(separator: " ").map(String.init)
+                guard terms.count <= 4, !terms.contains(where: { $0.contains(where: \.isNumber) }),
+                      completed.isDisjoint(with: terms),
+                      terms.contains(where: { $0.count >= 3 && remaining.contains($0) }) else { return nil }
+                return name
+            }
+            if options.count == 1 { allowed[.choose]?.insert(options[0]) }
+        }
         // A user can request pagination. A matching control is eligible
         // again only if a later page supplies distinct evidence at dispatch.
         let repeating = requests.contains { $0.contains(" until ") || $0.contains(" each page ") }

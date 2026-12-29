@@ -81,6 +81,7 @@ struct SkyDipEverydayEvaluation {
             #expect(task.pages.count == task.expected.count + 1)
             #expect(!task.pages.isEmpty)
             #expect(task.answer != nil || task.expected.isEmpty)
+            #expect((try? task.routed()) != nil, "\(task.key)")
         }
     }
 

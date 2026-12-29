@@ -138,6 +138,9 @@ extension GoalEvidence {
     static func annotated(_ lines: [String], for goal: String) -> [String] {
         let request = goal.lowercased()
         var output = comparison(goal) ? sums(lines) : lines
+        if let i = matchingRecord(lines, request: request) {
+            output[i] += " [matches requested phrase]"
+        }
         if let notes = timeTable(lines, request: request) {
             for (index, note) in notes { output[index] += note }
         }
@@ -160,6 +163,29 @@ extension GoalEvidence {
             }
         }
         return output
+    }
+
+    /// Keep row/column associations intact on small displays. The hint adds
+    /// no action authority and never replaces the other visible evidence.
+    private static func matchingRecord(_ lines: [String], request: String) -> Int? {
+        guard lines.count <= 160, request.utf8.count <= 4096 else { return nil }
+        func words(_ text: String) -> [Substring] {
+            text.lowercased().split { !$0.isLetter && !$0.isNumber }
+        }
+        let query = " " + words(request).joined(separator: " ") + " "
+        var found: Int?
+        for i in lines.indices {
+            let row = lines[i]
+            guard row.utf8.count <= 200, let cut = row.firstIndex(of: ":") else { continue }
+            let key = String(row[..<cut])
+            let parts = words(key)
+            guard (2...6).contains(parts.count), query.contains(" " + parts.joined(separator: " ") + " ") else { continue }
+            guard found == nil, SkyDipInput.safeLabel(key),
+                  !SkyVision.containsURL(row), !row.contains("@"),
+                  !row[row.index(after: cut)...].trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+            found = i
+        }
+        return found
     }
 
     /// Compare 24-hour times on the same row as the transfer count. These

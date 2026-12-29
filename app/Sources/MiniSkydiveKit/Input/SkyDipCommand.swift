@@ -79,6 +79,10 @@ public enum SkyDipCommand: Equatable, Sendable {
         let first = words.first ?? ""
         let question = raw.contains("?") ||
             ["how", "why", "who", "where", "what", "when", "should", "would", "could", "can", "is"].contains(first)
+        // "Open" can be a status and "Send" a button in a question. Keep
+        // declarative questions on the read-only path, without a tool verb.
+        if ["which", "what", "when", "who", "where", "why"].contains(first),
+           !raw.contains("\n"), !raw.contains(";"), !words.contains("then") { return nil }
         if question && !words.contains(where: { ["open", "launch", "switch", "click", "send", "press", "run"].contains($0) }) {
             return nil // app permits only read-only model answers to questions
         }

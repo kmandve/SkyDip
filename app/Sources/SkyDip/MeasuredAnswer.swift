@@ -9,12 +9,67 @@ extension GoalEvidence {
         guard (1...100).contains(lines.count), goal.utf8.count <= 1000,
               lines.allSatisfy({ $0.utf8.count <= 240 }) else { return nil }
         let query = goal.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.contains("minutes"), let gap = intervalGap(query, lines) { return gap }
         if query.contains("percent") || query.contains("%") { return percentage(query, lines) }
         if query.contains("time") || query.contains("when") {
             if let time = businessHours(query, lines) { return time }
         }
         guard query.hasPrefix("which ") else { return nil }
-        return deliveredPrice(query, lines)
+        return deliveredPrice(query, lines) ?? bundlePrice(query, lines)
+    }
+
+    private static let intervalQuestion = regex(#"^how many minutes(?: (?:are (?:available|free|there)|of free time))? between (?:the )?([\p{L} -]{1,48}?) and (?:the )?([\p{L} -]{1,48}?)\??(?: (?:(?:reply|return|give|answer)(?: with)? )?(?:only|just) (?:a |the )?number)?[.!]?$"#)
+    private static let intervalRow = regex(#"^([\p{L} -]{1,48}?):? +(\d{1,2}):(\d{2}) *(?:to|[-–—]) *(\d{1,2}):(\d{2})$"#)
+
+    /// Restrict arithmetic to a complete two-event agenda for a single day.
+    /// Unknown time zones, extra appointments and overlaps need interpretation.
+    private static func intervalGap(_ query: String, _ lines: [String]) -> String? {
+        guard lines.count == 2, let names = groups(intervalQuestion, query), names[0] != names[1] else { return nil }
+        var times = [String: (Int, Int)]()
+        for row in lines {
+            guard let m = groups(intervalRow, row.lowercased()), names.contains(m[0]),
+                  let a = Int(m[1]), let b = Int(m[2]), let c = Int(m[3]), let d = Int(m[4]),
+                  a < 24, b < 60, c < 24, d < 60, a * 60 + b < c * 60 + d else { return nil }
+            times[m[0]] = (a * 60 + b, c * 60 + d)
+        }
+        guard let one = times[names[0]], let two = times[names[1]] else { return nil }
+        let difference = max(one.0, two.0) - min(one.1, two.1)
+        guard difference >= 0 else { return nil }
+        return String(difference) + (query.contains("number") ? "" : (difference == 1 ? " minute" : " minutes"))
+    }
+
+    private static let quantityQuestion = regex(#"^which (?:[a-z]+ ){1,4}is (?:the )?(?:cheapest|least expensive) for ([a-z]+|[0-9]{1,4}) ([a-z]+)\?(?: (?:(?:give|answer|reply|return)(?: with)? )?(?:just|only) (?:its|the) name[.!]?)?$"#)
+    private static let rateRow = regex(#"^([\p{L} -]{1,40}?) (?:costs? )?([$£€]?)(\d{1,7}(?:\.\d{1,2})?) (?:per ([a-z]+)|for (?:a )?(?:pack|bundle) of ([a-z]+|\d{1,4})(?: ([a-z]+))?)$"#)
+
+    /// Compare whole packs, not advertised prices. A period rate without
+    /// a duration is a lower bound only. It cannot win this comparison.
+    private static func bundlePrice(_ query: String, _ lines: [String]) -> String? {
+        func count(_ text: String) -> Int? {
+            if let n = Int(text), (1...9999).contains(n) { return n }
+            return ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+                    "eleven", "twelve"].firstIndex(of: text.lowercased()).map { $0 + 1 }
+        }
+        guard (2...32).contains(lines.count), let q = groups(quantityQuestion, query),
+              let quantity = count(q[0]), q[1].count >= 3 else { return nil }
+        let unit = q[1].hasSuffix("s") ? String(q[1].dropLast()) : q[1]
+        var names = Set<String>(), currencies = Set<String>(), floors = [Decimal]()
+        var prices = [(Decimal, String)]()
+        for line in lines {
+            guard let f = groups(rateRow, line), SkyDipInput.safeLabel(f[0]),
+                  names.insert(f[0].lowercased()).inserted,
+                  let rate = Decimal(string: f[2], locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+            currencies.insert(f[1])
+            if let size = count(f[4]) {
+                guard f[5].isEmpty || [unit, unit + "s"].contains(f[5].lowercased()) else { return nil }
+                prices.append((rate * Decimal((quantity + size - 1) / size), f[0]))
+            } else if f[3].lowercased() == unit { prices.append((rate * Decimal(quantity), f[0])) }
+            else if ["day", "week", "month", "year"].contains(f[3].lowercased()) { floors.append(rate) }
+            else { return nil }
+        }
+        guard currencies.count == 1, prices.count >= 2 else { return nil }
+        prices.sort { $0.0 < $1.0 }
+        guard prices[0].0 < prices[1].0, floors.allSatisfy({ $0 > prices[0].0 }) else { return nil }
+        return prices[0].1
     }
 
     private static let shareQuestion = regex(#"^what (?:percentage|percent|%)(?: of (?:the |these )?[a-z]+)? (?:is|are) ([a-z]+(?: [a-z]+)?)\??(?: (?:give|return|reply|answer|report)(?: with)? (?:just|only) (?:the )?number)?[.!]?$"#)

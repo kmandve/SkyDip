@@ -33,6 +33,9 @@ struct AnswerRequest: Sendable {
         if request.contains("both ") || request.contains("common ") {
             directions += "\nCompare only the specified groups. Common items must appear in every requested group."
         }
+        if context.contains("[matches requested phrase]") {
+            directions += "\nA row marked [matches requested phrase] has a label the user named. Read the associated value on that same row, without copying the annotation. Check any additional conditions."
+        }
         let prompt = directions + "\nEvidence:\n" + context + "\nUser request:\n" + question
         guard prompt.utf8.count <= 12_000 else { throw SkyDipBlock.limit }
         return prompt

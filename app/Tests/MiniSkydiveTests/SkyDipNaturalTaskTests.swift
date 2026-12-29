@@ -39,6 +39,10 @@ struct SkyDipNaturalTaskTests {
     }
 
     @Test func conversationAndMultipleApps() throws {
+        for question in ["Which issues are still open?", "What time does the shop open?", "Where is the Send button?"] {
+            #expect(SkyDipCommand.parse(question) == nil)
+            #expect(try SkyDipIntent.plan(question) == nil)
+        }
         for phrase in ["Can you please just open Chrome for me?", "Open open Chrome", "Hey, open Chrome.",
                        "Hey SkyDip, could you quickly open Chrome?", "Launch, launch Chrome", "Open the Chrome app"] {
             #expect(SkyDipCommand.parse(SkyDipIntent.canonical(phrase)) == .openApp(chrome), "\(phrase)")

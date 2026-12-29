@@ -184,4 +184,24 @@ struct SkyDipTaskTests {
         ]
         #expect(job.proposals(for: goal, candidates: items) == [2: .choose, 3: .fill])
     }
+
+    @Test func laterStagesCanMatchANewNounButMayNotRepeatAnOldControl() throws {
+        let goal = "Open the shipping details and check the tracking page for the parcel"
+        func button(_ label: String) -> SkyDipCandidate {
+            SkyDipCandidate(label: label, role: "AXButton", bounds: target.bounds)
+        }
+        let first = button("Shipping details"), next = button("View tracking")
+        var job = SkyDipProgress(start: target, steps: [.goal(goal)])
+        #expect(job.proposals(for: goal, candidates: [first, next]) == [1: .choose])
+        try job.begin("shipping")
+        try job.verify(.init(.verified, "Moved"), advance: false, control: first)
+        #expect(job.proposals(for: goal, candidates: [button("New shipping details"), next]) == [2: .choose])
+        for items in [[button("New shipping details")], [button("Tracking help"), next],
+                      [button("Delete tracking")], [button("Check details")], [button("Tracking 123")],
+                      [button("Open page")]] {
+            #expect(job.proposals(for: goal, candidates: items).isEmpty)
+        }
+        #expect(job.proposals(for: "Check shipping details only", candidates: [next]).isEmpty)
+        #expect(job.proposals(for: "Open shipping details without tracking", candidates: [next]).isEmpty)
+    }
 }

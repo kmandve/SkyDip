@@ -4,6 +4,42 @@ import Testing
 import MiniSkydiveKit
 
 struct SkyDipGoalEvidenceTests {
+    @Test func evidencePairsRespectWholeNamesAndIgnoreConflictingValues() {
+        let request = "Check the team planning meeting. Give just its location."
+        let records = ["Staff meeting: Gallery", "Team planning meeting: Theatre", "Other: Office"]
+        let result = GoalEvidence.annotated(records, for: request)
+        #expect(result[0] == records[0] && result[2] == records[2])
+        #expect(result[1].contains("matches requested phrase"))
+        for words in [records + ["Team planning meeting: Other"], ["Planning: Theatre"], ["Meeting: Office"],
+                      ["Team planning meeting: https://example.org"], ["Team planning: Theatre", "Team planning meeting: Hall"]] {
+            #expect(GoalEvidence.annotated(words, for: request) == words)
+        }
+    }
+    @Test func eventGapsRequireEntireIntervalsAndDistinctNames() {
+        let goal = "How many minutes are free between the standup and lunch? Just the number."
+        let rows = ["Lunch 12:15–13:00", "Standup: 11:05 to 11:55"]
+        #expect(GoalEvidence.measuredAnswer(goal, lines: rows) == "20")
+        #expect(GoalEvidence.measuredAnswer("How many minutes between lunch and the standup?", lines: rows) == "20 minutes")
+        for invalid in [["Lunch 12:15-13:00", "Standup 12:11–12:20"], ["Standup 11:20-12:00", "Lunch 12:70-13:00"],
+                        rows + ["Optional call 11:56-12:05"], rows + ["Lunch 14:00-15:00"], rows + ["Lunch moved to 2pm"]] {
+            #expect(GoalEvidence.measuredAnswer(goal, lines: invalid) == nil)
+        }
+        #expect(GoalEvidence.measuredAnswer("How many minutes between lunch and coffee?", lines: rows) == nil)
+    }
+
+    @Test func compareBundleTotalsWithExactUnitsAndCurrency() {
+        let goal = "Which plan is cheapest for 7 rides? Just its name."
+        let rows = ["Metro costs $5 per ride", "Coast costs $14 for a pack of four"]
+        #expect(GoalEvidence.measuredAnswer(goal, lines: rows) == "Coast")
+        #expect(GoalEvidence.measuredAnswer("Which pass is cheapest for three rides?", lines: rows) == "Coast")
+        #expect(GoalEvidence.measuredAnswer("Which plan is cheapest for five rides?", lines: rows) == "Metro")
+        for extra in ["Loop costs $14 for a pack of 4", "Other costs €2 per ride", "Plus costs $10 per month",
+                      "Deal costs $11 for a pack of 0", "Third costs $2 per visit", "Prices subject to change"] {
+            #expect(GoalEvidence.measuredAnswer(goal, lines: rows + [extra]) == nil)
+        }
+        #expect(GoalEvidence.measuredAnswer(goal, lines: rows + ["Plus costs $41 per month"]) == "Coast")
+        #expect(GoalEvidence.measuredAnswer("Which plan is cheapest for five rides without tax?", lines: rows) == nil)
+    }
     @Test func labelledNumberRequiresUnambiguousUnqualifiedDigits() {
         let question = "Find the correct stream. Report just the channel number."
         #expect(GoalEvidence.exactAnswer(question, lines: ["Live", "Channel 104"]) == "104")
