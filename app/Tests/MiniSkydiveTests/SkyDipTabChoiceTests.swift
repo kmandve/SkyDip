@@ -3,6 +3,35 @@ import Testing
 @testable import MiniSkydiveKit
 
 struct SkyDipTabChoiceTests {
+    @Test func proofUsesOnlyOrderedTabIdentitiesAndTheSelectedItem() throws {
+        let before = try #require(SkyDipTabWitness([41, 42, 43], selected: 1))
+        #expect(SkyDipTabWitness([41, 41], selected: 1) == nil)
+        #expect(SkyDipTabWitness([41], selected: 1) == nil)
+        #expect(before.proves(.select(2), after: SkyDipTabWitness([41, 42, 43], selected: 2)))
+        #expect(!before.proves(.select(2), after: SkyDipTabWitness([42, 41, 43], selected: 2)))
+        #expect(!before.proves(.select(2), after: SkyDipTabWitness([41, 42, 43], selected: 1)))
+        #expect(!before.proves(.select(2), after: nil))
+        #expect(before.proves(.open, after: SkyDipTabWitness([41, 42, 77, 43], selected: 2)))
+        #expect(!before.proves(.open, after: SkyDipTabWitness([41, 42, 43, 77], selected: 1)))
+        #expect(!before.proves(.open, after: SkyDipTabWitness([41, 42, 43, 66, 77], selected: 4)))
+        #expect(!before.proves(.open, after: SkyDipTabWitness([41, 43, 42, 77], selected: 3)))
+        #expect(before.proves(.close, after: SkyDipTabWitness([41, 43], selected: 1)))
+        #expect(!before.proves(.close, after: SkyDipTabWitness([41, 42], selected: 1)))
+        #expect(!before.proves(.close, after: SkyDipTabWitness([41, 77], selected: 0)))
+        #expect(!before.proves(.close, after: before))
+    }
+
+    @Test func scrollEvidenceRejectsInvalidRangesAndUnrelatedMotion() {
+        let down = SkyDipScrollSignal(direction: 1, value: 0.5, minimum: 0, maximum: 1)
+        #expect(down?.advanced(to: 0.6) == true)
+        #expect(down?.advanced(to: 0.3) == false)
+        #expect(down?.advanced(to: 0.5) == false)
+        #expect(down?.advanced(to: 2) == false)
+        #expect(SkyDipScrollSignal(direction: 1, value: 1, minimum: 0, maximum: 1) == nil)
+        #expect(SkyDipScrollSignal(direction: -1, value: 0, minimum: 0, maximum: 1) == nil)
+        #expect(SkyDipScrollSignal(direction: 1, value: .nan, minimum: 0, maximum: 1) == nil)
+        #expect(SkyDipScrollSignal(direction: -1, value: 27, minimum: 0, maximum: 300)?.advanced(to: 13) == true)
+    }
     @Test func naturalTabRequestsStayLocal() throws {
         for request in ["Go to tab 3", "Switch to the third tab", "Tab number three", "Switch to tab three",
                         "Could you switch to the 3rd tab?", "Select the third browser tab", "Take me to tab #3"] {

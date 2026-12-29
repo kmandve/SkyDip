@@ -272,7 +272,9 @@ enum SkyDipDesktop {
             guard status == .success || status == .cannotComplete else { return .unconfirmed }
             return verify(permit, seconds: 1.6, message: "Closed the window.", matches: vanished)
         case .closeTab:
-            guard let before = tabStrip(window), target(matching: expected.pid) == expected else {
+            guard let before = readyTabs(window, expected, permit), let proof = before.proof,
+                  proof.proves(.select(before.selected), after: tabs(before.group)?.proof),
+                  target(matching: expected.pid) == expected else {
                 return .init(.denied, "I can’t identify the active tab in this window.")
             }
             let selected = before.tabs[before.selected]
@@ -280,8 +282,7 @@ enum SkyDipDesktop {
             else { return .stale }
             return verify(permit, seconds: 1.4, message: "Closed the tab.") {
                 if before.tabs.count == 1 { return vanished() }
-                guard let after = tabs(before.group), after.tabs.count == before.tabs.count - 1 else { return false }
-                return !after.tabs.contains(where: { CFEqual($0, selected) })
+                return stillFocused(expected) && proof.proves(.close, after: tabs(before.group)?.proof)
             }
         default: return .unavailable
         }
@@ -320,12 +321,19 @@ enum SkyDipDesktop {
         }
     }
 
-    /// Prefer actual tab selection. AXDocument can establish that navigation
-    /// occurred when an application exposes no tab strip to Accessibility.
+    private struct TabID: Hashable {
+        let node: AXUIElement
+        static func == (lhs: Self, rhs: Self) -> Bool { CFEqual(lhs.node, rhs.node) }
+        func hash(into hasher: inout Hasher) { hasher.combine(CFHash(node)) }
+    }
+
     private struct Tabs {
         let group: AXUIElement
         let tabs: [AXUIElement]
         let selected: Int
+        var proof: SkyDipTabWitness<TabID>? {
+            SkyDipTabWitness(tabs.map { TabID(node: $0) }, selected: selected)
+        }
     }
 
     private static func tabs(_ node: AXUIElement) -> Tabs? {
@@ -358,10 +366,23 @@ enum SkyDipDesktop {
         return before
     }
 
+    private static func readyTabs(_ window: AXUIElement, _ expected: SkyDipTarget, _ permit: SkyDipPermit) -> Tabs? {
+        if let current = tabStrip(window) { return current }
+        guard permit.active, stillFocused(expected) else { return nil }
+        SkyDipInput.prepareBrowser(expected)
+        var found: Tabs?
+        _ = verify(permit, seconds: 0.24, message: "") {
+            guard stillFocused(expected) else { return true }
+            found = tabStrip(window)
+            return found != nil
+        }
+        return found
+    }
+
     private static func selectTab(_ choice: SkyDipTabChoice, _ expected: SkyDipTarget,
                                   _ window: AXUIElement, _ permit: SkyDipPermit) -> SkyDipResult {
-        guard let before = tabStrip(window) else {
-            return .init(.denied, "I can’t see the tab bar in this window. Try “next tab”.")
+        guard let before = readyTabs(window, expected, permit), let proof = before.proof else {
+            return .init(.denied, "I can’t see the tab bar in this window. Show it and try again.")
         }
         func label(_ tab: AXUIElement) -> String {
             let info = AX.attributes(tab, ["AXTitle", "AXDescription"])
@@ -395,8 +416,7 @@ enum SkyDipDesktop {
         guard AX.inWindow(selected, expected),
               let role = AX.value(selected, "AXRole") as? String, ["AXRadioButton", "AXTab"].contains(role),
               names[index].isEmpty || label(selected) == names[index],
-              let current = tabs(before.group), current.tabs.count == before.tabs.count,
-              current.selected == before.selected, CFEqual(current.tabs[index], selected),
+              let current = tabs(before.group), proof.proves(.select(before.selected), after: current.proof),
               target(matching: expected.pid) == expected else { return .stale }
         if index == current.selected { return .init(.verified, "Already on tab \(index + 1).") }
         var status = AXError.failure
@@ -410,40 +430,67 @@ enum SkyDipDesktop {
         guard status == .success || status == .cannotComplete else { return .unavailable }
         return verify(permit, message: "Switched to tab \(index + 1).") {
             guard stillFocused(expected), let after = tabs(before.group) else { return false }
-            return CFEqual(after.tabs[after.selected], selected)
+            return proof.proves(.select(index), after: after.proof)
         }
     }
 
     private static func tab(_ command: SkyDipCommand, _ expected: SkyDipTarget,
                             _ window: AXUIElement, _ permit: SkyDipPermit) -> SkyDipResult {
-        let before = tabStrip(window)
-        let oldDocument = AX.value(window, "AXDocument") as? String
+        guard let before = readyTabs(window, expected, permit), let proof = before.proof else {
+            return .init(.denied, "I can’t identify the selected tab. Show the tab bar and try again.")
+        }
         let isNew = command == .newTab
         let backwards = command == .previousTab
+        let count = before.tabs.count
+        let wanted = (before.selected + (backwards ? count - 1 : 1)) % count
+        guard isNew || wanted != before.selected else {
+            return .init(.denied, "This window has only one tab.")
+        }
         let flags: CGEventFlags = isNew ? .maskCommand : (backwards ? [.maskControl, .maskShift] : .maskControl)
-        guard target(matching: expected.pid) == expected,
-              key(isNew ? kVK_ANSI_T : kVK_Tab, flags, expected, permit) else { return .stale }
-        let switched = verify(permit, message: isNew ? "New tab." : "Switched tab.") {
-            guard stillFocused(expected) else { return false }
-            if let before, let after = tabs(before.group) {
-                if isNew { return after.tabs.count == before.tabs.count + 1 }
-                let n = before.tabs.count
-                let wanted = (before.selected + (backwards ? n - 1 : 1)) % n
-                return n == after.tabs.count && wanted != before.selected &&
-                    CFEqual(after.tabs[after.selected], before.tabs[wanted])
-            }
-            guard let oldDocument, !oldDocument.isEmpty,
-                  let newDocument = AX.value(window, "AXDocument") as? String else { return false }
-            return !newDocument.isEmpty && newDocument != oldDocument
+        let point = isNew ? nil : AX.center(before.tabs[wanted], in: expected.bounds)
+        guard proof.proves(.select(before.selected), after: tabs(before.group)?.proof),
+              target(matching: expected.pid) == expected,
+              key(isNew ? kVK_ANSI_T : kVK_Tab, flags, expected, permit, at: point) else { return .stale }
+        var created: TabID?
+        let switched = verify(permit, seconds: isNew ? 1.3 : 0.65, message: isNew ? "New tab." : "Switched tab.") {
+            guard stillFocused(expected), let after = tabs(before.group)?.proof,
+                  proof.proves(isNew ? .open : .select(wanted), after: after) else { return false }
+            if isNew { created = after.ordered[after.selected] }
+            return true
         }
-        guard isNew, switched.verified else { return switched }
-        // A browser may focus page content in a newly configured start tab.
-        guard key(kVK_ANSI_L, .maskCommand, expected, permit) else { return .unconfirmed }
-        return verify(permit, message: "New tab ready for search.") {
-            guard stillFocused(expected), let field = AX.focused(expected),
-                  let role = AX.value(field, "AXRole") as? String else { return false }
-            return ["AXTextField", "AXComboBox"].contains(role)
+        guard isNew, switched.verified, let created else { return switched }
+        func sameTab() -> Bool {
+            guard stillFocused(expected), let after = tabs(before.group)?.proof else { return false }
+            return after.ordered[after.selected] == created && proof.proves(.open, after: after)
         }
+        guard sameTab() else { return .unconfirmed }
+        // Keep page inputs out of the address-bar check, even if the page
+        // happens to contain a field named “Search or enter website name”.
+        if !addressFieldFocused(expected) {
+            guard key(kVK_ANSI_L, .maskCommand, expected, permit) else { return .unconfirmed }
+        }
+        return verify(permit, seconds: 0.8, message: "New tab ready for search.") {
+            sameTab() && addressFieldFocused(expected)
+        }
+    }
+
+    private static func addressFieldFocused(_ expected: SkyDipTarget) -> Bool {
+        guard var field = AX.focused(expected),
+              let role = AX.value(field, "AXRole") as? String, ["AXTextField", "AXComboBox"].contains(role)
+        else { return false }
+        let attrs = AX.attributes(field, ["AXIdentifier", "AXDescription", "AXTitle", "AXPlaceholderValue"])
+        let address = attrs.values.compactMap { $0 as? String }.contains { label in
+            let text = label.lowercased().filter(\.isLetter)
+            return ["address", "omnibox", "urlbar", "websitename", "smartsearch", "locationbar"].contains(where: { text.contains($0) })
+        }
+        for _ in 0..<14 {
+            guard let parent = AX.element(AX.value(field, "AXParent")),
+                  let role = AX.value(parent, "AXRole") as? String else { return false }
+            if role == "AXWebArea" || role == "AXDialog" || role == "AXSheet" { return false }
+            if role == "AXWindow" || role == "AXToolbar" { return address }
+            field = parent
+        }
+        return false
     }
 
     /// Never use a tab title, typed address or the URL of a link in the page.
@@ -541,11 +588,24 @@ enum SkyDipDesktop {
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
         let mouse = CGEvent(source: nil)?.location ?? center
         let point = bounds.insetBy(dx: 10, dy: 35).contains(mouse) ? mouse : center
-        guard var element = AX.hit(point, expected) else { return .stale }
+        guard let initial = AX.hit(point, expected) else { return .stale }
+        var element = initial
         let until = ProcessInfo.processInfo.systemUptime + 0.040
         var bar: AXUIElement?
+        var anchor: (node: AXUIElement, origin: CGPoint, parent: AXUIElement)?
         for _ in 0..<16 {
-            let attrs = AX.attributes(element, ["AXVerticalScrollBar", "AXParent"])
+            let attrs = AX.attributes(element, ["AXVerticalScrollBar", "AXParent", "AXRole", "AXPosition"])
+            if anchor == nil, let role = attrs["AXRole"] as? String,
+               ["AXRow", "AXCell", "AXStaticText", "AXHeading", "AXLink", "AXImage", "AXButton"].contains(role),
+               let parent = AX.element(attrs["AXParent"]) {
+                var origin = CGPoint.zero
+                if AX.read(attrs["AXPosition"], type: .cgPoint, into: &origin), expected.bounds.contains(origin) {
+                    anchor = (element, origin, parent)
+                }
+            }
+            // Never prove a nested scroll with the outer window’s bar.
+            if AX.element(attrs["AXVerticalScrollBar"]) == nil,
+               let role = attrs["AXRole"] as? String, ["AXScrollArea", "AXWebArea"].contains(role) { break }
             if let scrollBar = AX.element(attrs["AXVerticalScrollBar"]) {
                 bar = scrollBar
                 break
@@ -553,17 +613,42 @@ enum SkyDipDesktop {
             guard let parent = AX.element(attrs["AXParent"]), ProcessInfo.processInfo.systemUptime < until else { break }
             element = parent
         }
-        let before = bar.flatMap { (AX.value($0, "AXValue") as? NSNumber)?.doubleValue }
+        let signal: SkyDipScrollSignal?
+        if let bar {
+            let info = AX.attributes(bar, ["AXValue", "AXMinValue", "AXMaxValue"])
+            guard let value = (info["AXValue"] as? NSNumber)?.doubleValue else {
+                return .init(.denied, "I can’t measure this scroll area. Point at the content and try again.")
+            }
+            signal = SkyDipScrollSignal(direction: count, value: value,
+                minimum: (info["AXMinValue"] as? NSNumber)?.doubleValue ?? 0,
+                maximum: (info["AXMaxValue"] as? NSNumber)?.doubleValue ?? 1)
+            guard signal != nil else {
+                return .init(.denied, "I can’t scroll farther in this area.")
+            }
+        } else {
+            signal = nil
+            guard anchor != nil else {
+                return .init(.denied, "Point at a line or row in the area to scroll.")
+            }
+        }
         guard let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                                   wheel1: count > 0 ? -380 : 380, wheel2: 0, wheel3: 0),
-              target() == expected, AX.hit(point, expected) != nil else { return .stale }
+              target() == expected, let hit = AX.hit(point, expected), CFEqual(hit, initial) else { return .stale }
         wheel.location = point
         wheel.setIntegerValueField(.eventSourceUserData, value: MiniSkydiveConstants.syntheticEventTag)
         guard permit.issue(at: point, kind: .scroll, { wheel.postToPid(expected.pid) }) else { return .stopped }
-        guard let bar, let before else { return .unconfirmed }
         return verify(permit, message: count > 0 ? "Scrolled down." : "Scrolled up.") {
-            guard stillFocused(expected), let current = AX.value(bar, "AXValue") as? NSNumber else { return false }
-            return count > 0 ? current.doubleValue > before : current.doubleValue < before
+            guard stillFocused(expected) else { return false }
+            if let bar, let signal, let current = AX.value(bar, "AXValue") as? NSNumber {
+                return signal.advanced(to: current.doubleValue)
+            }
+            guard signal == nil, let anchor, AX.inWindow(anchor.node, expected) else { return false }
+            let info = AX.attributes(anchor.node, ["AXParent", "AXPosition"])
+            var new = CGPoint.zero
+            guard let parent = AX.element(info["AXParent"]), CFEqual(parent, anchor.parent),
+                  AX.read(info["AXPosition"], type: .cgPoint, into: &new),
+                  abs(new.x - anchor.origin.x) <= 1, abs(new.y - anchor.origin.y) < 900 else { return false }
+            return count > 0 ? new.y < anchor.origin.y - 2 : new.y > anchor.origin.y + 2
         }
     }
 
